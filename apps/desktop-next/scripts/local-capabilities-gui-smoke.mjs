@@ -72,9 +72,10 @@ try {
   page.setDefaultTimeout(10000)
   await page.locator('.task-welcome').waitFor()
   const view = page.locator('.local-capabilities')
-  const group = view.locator('details')
-  const skills = group.nth(0)
-  const servers = group.nth(1)
+  const panel = view.getByRole('tabpanel')
+  const showTab = async tab => { await view.locator('#settings-capability-tab-' + tab).click() }
+  const skills = panel
+  const servers = panel
   const open = async (locale, width) => {
     await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 825), width)
     await page.evaluate(lang => {
@@ -86,10 +87,11 @@ try {
     await page.locator('.settings-category-list').getByRole('button', {
       name: locale === 'zh-CN' ? '设备与权限' : 'Device & permissions', exact: true,
     }).click()
-    await view.locator('.capability-summary').waitFor()
+    await view.getByRole('tablist').waitFor()
     assert.equal(await view.getByRole('alert').count(), 0)
-    assert.equal(await group.count(), 2)
-    for (const item of [skills, servers]) await item.locator('summary').press('Enter')
+    assert.equal(await view.getByRole('tab').count(), 3)
+    for (const tab of ['skills', 'mcp']) await view.locator('#settings-capability-tab-' + tab).click()
+    await view.locator('#settings-capability-tab-skills').click()
   }
   const screenshot = async name => {
     if (!capture) return
@@ -100,6 +102,7 @@ try {
     })
   }
   await open('zh-CN', 1180)
+  await showTab('skills')
   const row = (group, name) => group.locator('.settings-row').filter({ hasText: name })
   const sharedRow = row(skills, 'organize-notes')
   const dedicatedRow = row(skills, 'weekly-report')
@@ -119,6 +122,7 @@ try {
   await dedicatedRow.locator('[aria-checked=true]').waitFor()
   await skills.getByRole('searchbox').fill('')
   await skills.locator('select').selectOption('linked')
+  await showTab('mcp')
   const mcp = row(servers, 'notes')
   const importMcp = mcp.getByRole('button', { name: '导入 notes' })
   await importMcp.click()
@@ -133,8 +137,12 @@ try {
   await mcp.locator('[aria-checked=false]').waitFor()
   await mcp.getByRole('switch').click()
   await mcp.locator('[aria-checked=true]').waitFor()
+  await showTab('skills')
   assert.equal(await skills.locator('.settings-row').count(), 1)
   await skills.locator('select').selectOption('global')
+  await showTab('mcp')
+  await skills.locator('select').selectOption('global').catch(() => {})
+  await showTab('skills')
   await screenshot('linked')
   await assert.rejects(readFile(ready), { code: 'ENOENT' })
   const workspace = join(directory, 'workspace')
@@ -162,6 +170,7 @@ try {
   }, id), false)
   console.log('Real local worker advertised the linked skill and requested the linked MCP tool list')
   await open('en-US', 880)
+  await showTab('skills')
   await skills.getByRole('searchbox').fill('weekly')
   await dedicatedRow.getByRole('button', { name: 'Unlink weekly-report' }).waitFor()
   assert.equal(await view.evaluate(el => el.scrollWidth <= el.clientWidth), true)
@@ -169,9 +178,11 @@ try {
   const changed = source.replace('private-argument', 'changed-argument')
   await writeFile(file, changed)
   await view.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await showTab('mcp')
   await servers.locator('[data-state=changed]').waitFor()
   await mcp.getByRole('button', { name: 'Unlink notes' }).click()
   await mcp.getByRole('button', { name: 'Import notes' }).waitFor()
+  await showTab('skills')
   await dedicatedRow.getByRole('button', { name: 'Unlink weekly-report' }).click()
   await dedicatedRow.getByRole('button', { name: 'Import weekly-report' }).waitFor()
   assert.equal(await readFile(join(shared, 'SKILL.md'), 'utf8'), notes)

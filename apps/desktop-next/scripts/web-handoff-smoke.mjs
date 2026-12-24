@@ -219,19 +219,16 @@ try {
   })
   await editorClosed
   assert.equal(await page.locator('#settings-panel-device').isVisible(), true)
-  const summary = page.locator('.capability-summary')
-  await summary.waitFor()
-  const counts = (await summary.locator('span').allTextContents()).slice(0, 2).map(text => Number.parseInt(text, 10))
-  assert.ok(counts.length === 2 && counts.every(Number.isInteger))
-  const available = counts.filter(count => count > 0)
-  const groups = page.locator('.capability-details')
-  assert.equal(await groups.count(), available.length, 'Only non-empty lists can be expanded')
-  for (const [index, size] of available.entries()) {
-    const group = groups.nth(index)
-    await group.locator('summary').press('Enter')
-    assert.equal(await group.locator('.settings-row:visible').count(), size)
-    await group.locator('summary').press('Space')
-    assert.equal(await group.evaluate(el => el.open), false)
+  const tablist = page.getByRole('tablist', { name: /Local capability summary|本机能力摘要/ })
+  await tablist.waitFor()
+  const tabs = tablist.getByRole('tab')
+  const skillsCount = Number.parseInt(await tabs.nth(0).innerText(), 10)
+  const mcpCount = Number.parseInt(await tabs.nth(1).innerText(), 10)
+  assert.ok(Number.isInteger(skillsCount) && Number.isInteger(mcpCount))
+  for (const [index, size] of [skillsCount, mcpCount].entries()) {
+    if (size <= 0) continue
+    await tabs.nth(index).click()
+    assert.equal(await page.getByRole('tabpanel').locator('.settings-row:visible').count(), size)
   }
   await page.getByRole('button', { name: 'Allow Web handoff', exact: true }).click()
   await page.getByRole('button', { name: 'Disable Web handoff', exact: true }).waitFor()

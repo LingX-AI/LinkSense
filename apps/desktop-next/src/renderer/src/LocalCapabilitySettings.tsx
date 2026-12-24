@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDownIcon, Link2Icon, RefreshCwIcon, UnlinkIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { Link2Icon, RefreshCwIcon, UnlinkIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CapabilitySource, CodexHostCapabilities, CodexMcpServerSummary, CodexSkillSummary } from '../../shared/protocol'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
@@ -19,14 +19,12 @@ const agentNames = {
 }
 const prefix = 'settings.codexCapabilities.'
 
-function CapabilityList({ items, title, busy, change }: {
+function CapabilityList({ items, busy, change }: {
   items: Entry[]
-  title: string
   busy: string | null
   change: (action: Change) => void
 }) {
   const { t } = useTranslation()
-  const [expanded, setExpanded] = useState(false)
   const [search, setSearch] = useState('')
   const [source, setSource] = useState('')
   const [review, setReview] = useState<CodexMcpServerSummary | null>(null)
@@ -38,87 +36,82 @@ function CapabilityList({ items, title, busy, change }: {
   const sources = [...new Set(items.flatMap(item => item.sources))]
   const needle = search.trim().toLowerCase()
   const filter = source === 'linked' || sources.some(value => value === source) ? source : ''
-  const visible = expanded ? items.filter(item => {
+  const visible = items.filter(item => {
     if (filter === 'linked' ? !['linked', 'changed', 'missing'].includes(item.state)
       : filter && !item.sources.some(value => value === filter)) return false
     return !needle || [item.name, sourceNames(item), 'description' in item ? item.description : item.detail]
       .some(value => value.toLowerCase().includes(needle))
-  }) : []
+  })
   useEffect(() => { if (review) dialog.current?.showModal() }, [review])
   useEffect(() => { list.current?.scrollTo(0, 0) }, [search, filter])
 
   return (
-    <details className="capability-details" onToggle={e => setExpanded(e.currentTarget.open)}>
-      <summary>{title}<ChevronDownIcon size={16} aria-hidden="true" /></summary>
-      {expanded && (
-        <>
-          {items.length > 0 && <div className="capability-filters">
-            <input type="search" className="settings-text-input" aria-label={t(prefix + 'search')}
-              value={search} placeholder={t(prefix + 'search')} onChange={e => setSearch(e.target.value)} />
-            <SettingsSelect aria-label={t(prefix + 'allSources')} value={filter} onChange={e => setSource(e.target.value)}>
-              <option value="">{t(prefix + 'allSources')}</option>
-              <option value="linked">{t(prefix + 'linked')}</option>
-              {sources.map(id => <option key={id} value={id}>{label(id)}</option>)}
-            </SettingsSelect>
-          </div>}
-          <div className="capability-card" ref={list}>
-            {!items.length && <div className="capability-empty" role="status">{t(prefix + 'none')}</div>}
-            {!!items.length && !visible.length && <div className="capability-empty" role="status">{t(prefix + 'empty')}</div>}
-            {visible.map(item => {
-              const isSkill = 'description' in item
-              const detail = isSkill ? item.description : [
-                item.detail,
-                item.toolCount !== null && t(prefix + 'tools', { count: item.toolCount }),
-              ].filter(Boolean).join(' · ')
-              const linked = ['linked', 'changed', 'missing'].includes(item.state)
-              return (
-                <div className="settings-row" key={item.id} data-state={item.state}>
-                  <div className="settings-copy">
-                    <div className="capability-name">
-                      <strong>{isSkill && '$'}{item.name}</strong>
-                      <span className="capability-scope">
-                        <span className="capability-scope-label">{t(prefix + 'scope')}</span>{sourceNames(item)}
-                      </span>
-                      {item.state === 'linked' && <span className="capability-state state-ok">{t(prefix + 'linked')}</span>}
-                      {!isSkill && item.status && (
-                        <span className={`capability-health state-${mcpStatusTone(item.status)}`}>
-                          {t(prefix + item.status, { defaultValue: item.status })}
-                        </span>
-                      )}
-                    </div>
-                    {detail && <span className="capability-description">{detail}</span>}
-                    {isCapabilityIssue(item.state) && (
-                      <span className={`capability-state state-${capabilityStateTone(item.state)}`}>{t(prefix + item.state)}</span>
-                    )}
-                  </div>
-                  {(item.state === 'available' || item.state === 'changed') && (
-                    <button type="button" className="settings-action" disabled={!!busy} aria-busy={busy === item.id}
-                      aria-label={t(prefix + (item.state === 'changed' ? 'reimportName' : 'importName'), { name: item.name })}
-                      onClick={() => isSkill ? change({ action: 'import', id: item.id }) : setReview(item)}>
-                      {busy === item.id ? <span className="settings-action-spinner" /> : <Link2Icon size={14} aria-hidden="true" />}
-                      {t(prefix + (item.state === 'changed' ? 'reimport' : 'import'))}
-                    </button>
-                  )}
-                  {linked && (
-                    <button type="button" className="icon-btn capability-unlink" disabled={!!busy}
-                      aria-label={t(prefix + 'unlink', { name: item.name })}
-                      onClick={() => change({ action: 'unlink', id: item.id })}>
-                      <UnlinkIcon size={15} aria-hidden="true" />
-                    </button>
-                  )}
-                  {typeof item.enabled === 'boolean' && (
-                    <button type="button" role="switch" className="settings-switch" aria-label={item.name}
-                      aria-checked={item.enabled} disabled={!!busy}
-                      onClick={() => change({ action: 'toggle', id: item.id, enabled: !item.enabled })}>
-                      <span className="settings-switch-knob" />
-                    </button>
+    <div className="px-[var(--section-space)] pb-[var(--section-space)]">
+      {items.length > 0 && <div className="capability-filters pt-3">
+        <input type="search" className="settings-text-input" aria-label={t(prefix + 'search')}
+          value={search} placeholder={t(prefix + 'search')} onChange={e => setSearch(e.target.value)} />
+        <SettingsSelect aria-label={t(prefix + 'allSources')} value={filter} onChange={e => setSource(e.target.value)}>
+          <option value="">{t(prefix + 'allSources')}</option>
+          <option value="linked">{t(prefix + 'linked')}</option>
+          {sources.map(id => <option key={id} value={id}>{label(id)}</option>)}
+        </SettingsSelect>
+      </div>}
+      <div className="capability-card rounded-[10px] overflow-hidden" ref={list}>
+        {!items.length && <div className="capability-empty" role="status">{t(prefix + 'none')}</div>}
+        {!!items.length && !visible.length && <div className="capability-empty" role="status">{t(prefix + 'empty')}</div>}
+        {visible.map(item => {
+          const isSkill = 'description' in item
+          const detail = isSkill ? item.description : [
+            item.detail,
+            item.toolCount !== null && t(prefix + 'tools', { count: item.toolCount }),
+          ].filter(Boolean).join(' · ')
+          const linked = ['linked', 'changed', 'missing'].includes(item.state)
+          return (
+            <div className="settings-row" key={item.id} data-state={item.state}>
+              <div className="settings-copy">
+                <div className="capability-name">
+                  <strong>{isSkill && '$'}{item.name}</strong>
+                  <span className="capability-scope">
+                    <span className="capability-scope-label">{t(prefix + 'scope')}</span>{sourceNames(item)}
+                  </span>
+                  {item.state === 'linked' && <span className="capability-state state-ok">{t(prefix + 'linked')}</span>}
+                  {!isSkill && item.status && (
+                    <span className={`capability-health state-${mcpStatusTone(item.status)}`}>
+                      {t(prefix + item.status, { defaultValue: item.status })}
+                    </span>
                   )}
                 </div>
-              )
-            })}
-          </div>
-        </>
-      )}
+                {detail && <span className="capability-description">{detail}</span>}
+                {isCapabilityIssue(item.state) && (
+                  <span className={`capability-state state-${capabilityStateTone(item.state)}`}>{t(prefix + item.state)}</span>
+                )}
+              </div>
+              {(item.state === 'available' || item.state === 'changed') && (
+                <button type="button" className="settings-action" disabled={!!busy} aria-busy={busy === item.id}
+                  aria-label={t(prefix + (item.state === 'changed' ? 'reimportName' : 'importName'), { name: item.name })}
+                  onClick={() => isSkill ? change({ action: 'import', id: item.id }) : setReview(item)}>
+                  {busy === item.id ? <span className="settings-action-spinner" /> : <Link2Icon size={14} aria-hidden="true" />}
+                  {t(prefix + (item.state === 'changed' ? 'reimport' : 'import'))}
+                </button>
+              )}
+              {linked && (
+                <button type="button" className="icon-btn capability-unlink" disabled={!!busy}
+                  aria-label={t(prefix + 'unlink', { name: item.name })}
+                  onClick={() => change({ action: 'unlink', id: item.id })}>
+                  <UnlinkIcon size={15} aria-hidden="true" />
+                </button>
+              )}
+              {typeof item.enabled === 'boolean' && (
+                <button type="button" role="switch" className="settings-switch" aria-label={item.name}
+                  aria-checked={item.enabled} disabled={!!busy}
+                  onClick={() => change({ action: 'toggle', id: item.id, enabled: !item.enabled })}>
+                  <span className="settings-switch-knob" />
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
       {review && (
         <dialog ref={dialog} className="confirm-dialog capability-review" aria-labelledby="mcp-review-title"
           aria-describedby="mcp-review-description" onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }}
@@ -135,8 +128,23 @@ function CapabilityList({ items, title, busy, change }: {
           </div>
         </dialog>
       )}
-    </details>
+    </div>
   )
+}
+
+type CapabilityTab = 'skills' | 'mcp' | 'apps'
+
+function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')]
+  const current = tabs.indexOf(document.activeElement as HTMLButtonElement)
+  if (!tabs.length || current < 0) return
+  event.preventDefault()
+  const next = event.key === 'Home' ? 0
+    : event.key === 'End' ? tabs.length - 1
+      : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  tabs[next]?.focus()
+  tabs[next]?.click()
 }
 
 export function LocalCapabilitySettings({ projectPath }: { projectPath: string | null }) {
@@ -145,6 +153,7 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
   const [busy, setBusy] = useState<string | null>('load')
   const [error, setError] = useState(false)
   const [request, setRequest] = useState(0)
+  const [tab, setTab] = useState<CapabilityTab>('skills')
 
   useEffect(() => {
     let active = true
@@ -172,44 +181,80 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
   }
 
   const health = data ? capabilityHealthSummary(data) : null
+  const activeTab: CapabilityTab = tab === 'skills' && !data?.codexAvailable ? 'mcp' : tab
+  const tabs: { id: CapabilityTab; label: string; count: number }[] = data ? [
+    ...(data.codexAvailable ? [{ id: 'skills' as const, label: t(prefix + 'skillsTab'), count: data.skills.length }] : []),
+    { id: 'mcp' as const, label: t(prefix + 'mcpTab'), count: data.mcpServers.length },
+    ...(data.codexAvailable ? [{ id: 'apps' as const, label: t(prefix + 'appsTab'), count: data.appCount }] : []),
+  ] : []
+  const healthBadges = health && (health.mcpConnected > 0 || health.mcpAttention > 0 || health.issues > 0) ? (
+    <div className="capability-health-badges flex flex-wrap items-center gap-2.5 text-[11px] leading-4">
+      {health.mcpConnected > 0 && (
+        <span className="text-success">{t(prefix + 'mcpConnected', { count: health.mcpConnected })}</span>
+      )}
+      {health.mcpAttention > 0 && (
+        <span className="text-danger" role="status">{t(prefix + 'mcpAttention', { count: health.mcpAttention })}</span>
+      )}
+      {health.issues > 0 && (
+        <span className="text-warn" role="status">{t(prefix + 'issues', { count: health.issues })}</span>
+      )}
+    </div>
+  ) : null
   return (
     <SettingsSection id="settings-codex-host-heading" title={t(prefix + 'heading')}
       description={t(prefix + 'description')}>
       <div className="settings-card local-capabilities">
-        <div className="settings-capability-summary">
-          {data && health && (
-            <div className="capability-summary" aria-label={t(prefix + 'summaryAria')}>
-              {data.codexAvailable && <span>{t(prefix + 'skills', { count: data.skills.length })}</span>}
-              <span>{t(prefix + 'mcpServers', { count: data.mcpServers.length })}</span>
-              {data.codexAvailable && <span>{t(prefix + 'apps', { count: data.appCount })}</span>}
-              {health.mcpConnected > 0 && (
-                <span className="capability-health-summary state-ok">{t(prefix + 'mcpConnected', { count: health.mcpConnected })}</span>
-              )}
-              {health.mcpAttention > 0 && (
-                <span className="capability-health-summary state-danger" role="status">{t(prefix + 'mcpAttention', { count: health.mcpAttention })}</span>
-              )}
-              {health.issues > 0 && (
-                <span className="capability-health-summary state-warning" role="status">{t(prefix + 'issues', { count: health.issues })}</span>
-              )}
-            </div>
-          )}
-          <button type="button" className="icon-btn settings-refresh" disabled={!!busy}
-            aria-label={t(prefix + 'refresh')} aria-busy={busy === 'load'} onClick={() => void update()}>
-            {busy === 'load' ? <span className="settings-action-spinner" /> : <RefreshCwIcon size={14} aria-hidden="true" />}
-          </button>
+        <div className="settings-capability-summary flex flex-wrap items-center justify-between gap-2 px-[var(--section-space)] pt-2 border-b border-[var(--desktop-divider)]">
+          <div className="capability-tabs flex items-center gap-1" role="tablist" aria-label={t(prefix + 'summaryAria')} onKeyDown={navigateTabs}>
+            {tabs.map(item => {
+              const active = activeTab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  id={`settings-capability-tab-${item.id}`}
+                  aria-selected={active}
+                  aria-controls="settings-capability-tabpanel"
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 -mb-px border-b-2 text-[13px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[var(--ls-primary)] text-ink'
+                      : 'border-transparent text-muted hover:text-ink'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span className={`px-1.5 py-0.5 rounded-full text-[11px] leading-4 tabular-nums ${active ? 'bg-[color-mix(in_srgb,var(--ls-primary)_12%,transparent)] text-[var(--ls-primary)]' : 'bg-hover text-muted'}`}>
+                    {item.count}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex items-center gap-2.5 pb-1">
+            {healthBadges}
+            <button type="button" className="icon-btn settings-refresh" disabled={!!busy}
+              aria-label={t(prefix + 'refresh')} aria-busy={busy === 'load'} onClick={() => void update()}>
+              {busy === 'load' ? <span className="settings-action-spinner" /> : <RefreshCwIcon size={14} aria-hidden="true" />}
+            </button>
+          </div>
         </div>
         {(error || data?.incomplete) && (
-          <div className="settings-inline-error" role="alert">{t(prefix + (error ? 'updateError' : 'loadErrors'))}</div>
+          <div className="settings-inline-error mx-[var(--section-space)] mt-3" role="alert">{t(prefix + (error ? 'updateError' : 'loadErrors'))}</div>
         )}
         {data && (
-          <>
-            {data.codexAvailable ? (
-              <CapabilityList title={t(prefix + 'skillsHeading', { count: data.skills.length })}
-                items={data.skills} busy={busy} change={action => void update(action)} />
-            ) : <div className="capability-empty" role="status">{t(prefix + 'codexRequired')}</div>}
-            <CapabilityList title={t(prefix + 'mcpHeading', { count: data.mcpServers.length })}
-              items={data.mcpServers} busy={busy} change={action => void update(action)} />
-          </>
+          <div role="tabpanel" id="settings-capability-tabpanel" aria-labelledby={`settings-capability-tab-${activeTab}`}>
+            {activeTab === 'skills' ? (
+              data.codexAvailable
+                ? <CapabilityList items={data.skills} busy={busy} change={action => void update(action)} />
+                : <div className="capability-empty py-4" role="status">{t(prefix + 'codexRequired')}</div>
+            ) : activeTab === 'mcp' ? (
+              <CapabilityList items={data.mcpServers} busy={busy} change={action => void update(action)} />
+            ) : (
+              <p className="m-0 px-[var(--section-space)] py-4 text-[12.5px] text-muted">{t(prefix + 'appsHint', { count: data.appCount })}</p>
+            )}
+          </div>
         )}
       </div>
     </SettingsSection>

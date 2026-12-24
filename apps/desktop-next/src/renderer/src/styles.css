@@ -1332,18 +1332,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   gap: 12px;
   padding: var(--section-space);
 }
-.desktop-settings .capability-summary {
-  flex: 1 1 190px;
-  margin: 0;
-  min-width: 0;
-  gap: 8px 16px;
-  font-variant-numeric: tabular-nums;
-}
-.desktop-settings .capability-summary span {
-  padding: 0;
-  color: var(--ls-muted);
-  border: 0;
-}
+
 .settings-app-info {
   min-width: 0;
   flex: 1 1 220px;
@@ -1420,69 +1409,15 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   color: var(--danger);
   font-size: 13px;
 }
-.capability-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.capability-summary span {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-}
-.capability-summary strong {
-  color: var(--text);
-  font-weight: 600;
-}
-.capability-summary span.state-ok { border-color: color-mix(in srgb, var(--success) 35%, var(--border)); color: var(--success); }
-.capability-summary span.state-warning { border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); color: var(--warn); }
-.capability-summary span.state-danger { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); color: var(--danger); }
 .capability-source {
   font-size: 12px !important;
   color: var(--text-tertiary) !important;
-}
-.capability-details {
-  margin-inline: var(--section-space);
-  border-top: 1px solid var(--desktop-divider);
-}
-.capability-details > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 42px;
-  padding-block: 6px;
-  color: var(--ls-text);
-  font-weight: 500;
-  cursor: pointer;
-}
-.capability-details > summary svg {
-  flex: none;
-  color: var(--ls-muted);
-}
-.capability-details[open] > summary svg {
-  transform: rotate(180deg);
-}
-.capability-details > summary:hover {
-  color: var(--ls-primary);
-}
-.capability-details > summary:focus-visible {
-  outline: 2px solid var(--ls-muted);
-  outline-offset: -2px;
-  border-radius: var(--r-sm);
 }
 .capability-filters {
   display: grid;
   grid-template-columns: minmax(0, 1fr) min(42%, 152px);
   gap: 8px;
   padding-bottom: 10px;
-}
-.local-capabilities .settings-capability-summary {
-  min-height: 48px;
-  padding-block: 6px;
 }
 .local-capabilities .settings-refresh { margin-inline-start: auto; }
 .local-capabilities .capability-card {
