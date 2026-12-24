@@ -326,12 +326,12 @@ body.sidebar-resize-active * {
   color: currentColor;
   opacity: 1;
 }
-:is(.new-task-actions, .workspace-navigation, .settings-category-list) .nav-item {
+.settings-category-list .nav-item {
   min-height: var(--compact-nav-row);
   gap: 7px;
   padding: 2px 7px;
 }
-:is(.new-task-actions, .workspace-navigation, .settings-category-list) :is(.nav-glyph, svg) {
+.settings-category-list :is(.nav-glyph, svg) {
   width: 14px;
   height: 14px;
 }

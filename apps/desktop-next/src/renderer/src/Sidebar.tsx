@@ -67,6 +67,9 @@ const SIDEBAR_DEFAULT_WIDTH = 248
 const SIDEBAR_MIN_WIDTH = 220
 const SIDEBAR_MAX_WIDTH = 480
 
+// Compact metrics shared by sidebar navigation items, matching the Workspace entries.
+const SIDEBAR_ITEM_CLASS = 'nav-item w-full min-h-[var(--compact-nav-row)] flex items-center gap-[7px] px-[7px] py-[2px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]'
+
 function clampSidebarWidth(value: number) {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(value)))
 }
@@ -561,9 +564,9 @@ export function Sidebar({
     return `${resting} group-hover/nav:pr-11 group-focus-within/nav:pr-11 group-has-[.pill-open]/nav:pr-11`
   }
   const navItems = [
-    { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: automationsOpen },
-    { label: t('nav.appsAndTools'), action: onOpenCapabilities, icon: <span className="nav-glyph nav-plugins inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: capabilitiesOpen },
-    { label: t('nav.knowledge'), action: onOpenKnowledge, icon: <span className="nav-glyph nav-library inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: knowledgeOpen },
+    { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: automationsOpen },
+    { label: t('nav.appsAndTools'), action: onOpenCapabilities, icon: <span className="nav-glyph nav-plugins inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: capabilitiesOpen },
+    { label: t('nav.knowledge'), action: onOpenKnowledge, icon: <span className="nav-glyph nav-library inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: knowledgeOpen },
   ]
   useEffect(() => {
     if (settingsOpen) return
@@ -845,10 +848,10 @@ export function Sidebar({
               <div className="new-task-actions">
                 <button
                   type="button"
-                  className={`nav-item new-task-button w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] font-medium ${draft && draftProjectId === null ? ' selected' : ''}`}
+                  className={`${SIDEBAR_ITEM_CLASS} new-task-button font-medium ${draft && draftProjectId === null ? ' selected' : ''}`}
                   onClick={onNewChat}
                 >
-                  <span className="nav-glyph nav-plus inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
+                  <span className="nav-glyph nav-plus inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
                   <span className="nav-label">{t('nav.newChat')}</span>
                 </button>
                 <button
@@ -859,7 +862,7 @@ export function Sidebar({
                   aria-label={t('start.search')}
                   onClick={onOpenSearch}
                 >
-                  <span className="nav-glyph nav-search inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
+                  <span className="nav-glyph nav-search inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -870,7 +873,7 @@ export function Sidebar({
                     : t('attentionCenter.open')}
                   onClick={() => { hideSidebarPreview(); onOpenAttention() }}
                 >
-                  <Bell size={16} aria-hidden="true" />
+                  <Bell size={14} aria-hidden="true" />
                   {attentionCount > 0 && (
                     <span className="attention-badge" aria-hidden="true">
                       {attentionCount > 99 ? '99+' : attentionCount}
@@ -888,7 +891,7 @@ export function Sidebar({
                     <button
                       key={label}
                       type="button"
-                      className="nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]"
+                      className={SIDEBAR_ITEM_CLASS}
                       aria-current={active ? 'page' : undefined}
                       aria-label={label}
                       tabIndex={open ? 0 : -1}
@@ -946,7 +949,7 @@ export function Sidebar({
             return (
             <div
               key={project.id}
-              className={`project mb-1 ${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
+              className={`project mb-px ${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
             >
               <div
                 className="nav-row relative flex items-center project-nav-row"
@@ -956,7 +959,7 @@ export function Sidebar({
               >
                 <button
                   type="button"
-                  className={`nav-item pr-[68px] w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
+                  className={`${SIDEBAR_ITEM_CLASS} pr-[68px] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   aria-expanded={!collapsed}
                   aria-controls={`project-tasks-${project.id}${
@@ -999,7 +1002,7 @@ export function Sidebar({
                     openKeyboardItemMenu(event, 'project', project.id, project.name)
                   }
                 >
-                  <IconFolder size={16} />
+                  <IconFolder size={14} />
                   <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{project.name}</span>
                 </button>
                 <button
@@ -1062,7 +1065,7 @@ export function Sidebar({
                     >
                       {rename ? (
                         <div
-                          className={`nav-item nav-task is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`${SIDEBAR_ITEM_CLASS} nav-task is-editing pl-[28px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
@@ -1076,7 +1079,7 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          className={`nav-item nav-task w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`${SIDEBAR_ITEM_CLASS} nav-task pl-[28px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                           aria-keyshortcuts="F2"
                           onClick={event => {
@@ -1172,7 +1175,7 @@ export function Sidebar({
                       >
                         {rename ? (
                           <div
-                            className={`nav-item is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                            className={`${SIDEBAR_ITEM_CLASS} is-editing ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                           >
@@ -1187,7 +1190,7 @@ export function Sidebar({
                         ) : (
                           <button
                             type="button"
-                            className={`nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                            className={`${SIDEBAR_ITEM_CLASS} ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                             aria-label={title}
