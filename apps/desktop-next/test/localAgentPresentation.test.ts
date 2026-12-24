@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent, AgentStatus } from '../src/shared/protocol.ts'
 import type { ModelProviderSummary } from '../src/shared/model-providers.ts'
-import { agentConnectionIssue, agentSettingsIssue } from '../src/renderer/src/localAgentPresentation.ts'
+import { agentConnectionIssue, agentSettingsIssue, composerAgentNotice } from '../src/renderer/src/localAgentPresentation.ts'
 
 const codex: Agent = { id: 'codex', name: 'Codex', command: 'codex', available: true }
 const dsh: Agent = { id: 'dsh', name: 'DeepSeek Harness', command: 'dsh', available: true }
@@ -61,4 +61,26 @@ test('agent settings only inspect the shared provider and runtime status', () =>
   assert.equal(agentSettingsIssue(invalid, false, null, null), null)
   assert.equal(agentSettingsIssue({ ...invalid, available: false }, true, null, null), null)
   assert.equal(agentSettingsIssue(invalid, true, status(codex, 'exited', 'MODEL_PROVIDER_REQUIRED'), shared)?.actions[0], 'models')
+})
+
+test('composer notices distinguish graceful disconnects from genuine failures', () => {
+  assert.equal(composerAgentNotice(null), null)
+  assert.equal(composerAgentNotice(status(codex, 'starting')), null)
+  assert.equal(composerAgentNotice(status(codex, 'ready')), null)
+  assert.deepEqual(composerAgentNotice(status(codex, 'exited', '   ')), {
+    kind: 'idle',
+    issue: {
+      scope: 'conversation',
+      messageKey: 'settings.localProviders.connectionIdle',
+      actions: ['retry'],
+    },
+  })
+  assert.deepEqual(composerAgentNotice(status(codex, 'exited', 'upstream fixture diagnostic')), {
+    kind: 'error',
+    issue: {
+      scope: 'conversation',
+      messageKey: 'settings.localProviders.connectionFailed',
+      actions: ['retry'],
+    },
+  })
 })

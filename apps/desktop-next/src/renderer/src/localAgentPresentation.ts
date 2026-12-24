@@ -12,8 +12,13 @@ interface Recovery {
   actions: readonly AgentRecoveryAction[]
 }
 
-interface AgentIssue extends Recovery {
+export interface AgentIssue extends Recovery {
   scope: 'device' | 'conversation'
+}
+
+export interface ComposerAgentNotice {
+  kind: 'error' | 'idle'
+  issue: AgentIssue
 }
 
 const providerKeyRecovery: Recovery = { messageKey: 'models.keyUnavailable', actions: ['models'] }
@@ -59,6 +64,20 @@ export function agentConnectionIssue(status: AgentStatus | null | undefined): Ag
       messageKey: 'settings.localProviders.connectionFailed',
       actions: ['retry'],
     }),
+  }
+}
+
+export function composerAgentNotice(status: AgentStatus | null | undefined): ComposerAgentNotice | null {
+  const issue = agentConnectionIssue(status)
+  if (issue) return { kind: 'error', issue }
+  if (status?.state !== 'exited') return null
+  return {
+    kind: 'idle',
+    issue: {
+      scope: 'conversation',
+      messageKey: 'settings.localProviders.connectionIdle',
+      actions: ['retry'],
+    },
   }
 }
 

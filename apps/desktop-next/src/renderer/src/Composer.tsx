@@ -32,7 +32,8 @@ import { Menu, PILL_CLASS, PILL_LABEL_CLASS, type MenuEntry } from './Menu'
 import { cn } from '@/lib/utils'
 import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, selectableEfforts } from './modelPresentation'
-import { agentConnectionIssue, agentRecoveryLabels, type AgentRecoveryAction } from './localAgentPresentation'
+import { agentRecoveryLabels, composerAgentNotice, type AgentRecoveryAction } from './localAgentPresentation'
+import { useDelayedAgentNotice } from './useDelayedAgentNotice'
 import { TaskSuggestions } from './TaskWelcome'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
 import { TaskAgentPicker } from './TaskAgentPicker'
@@ -332,7 +333,12 @@ export function Composer({
   }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, hasContext, t])
   const imageBlocked = blocksImageInput(model, [...attachments, ...annotationAttachments])
   const modelPending = !sharedProviderId || !model || status?.state !== 'ready'
-  const connectionIssue = agentConnectionIssue(status)
+  const rawAgentNotice = useMemo(
+    () => composerAgentNotice(status),
+    [status?.state, status?.detail],
+  )
+  const agentNotice = useDelayedAgentNotice(rawAgentNotice, streaming || configuring)
+  const connectionIssue = agentNotice?.kind === 'error' ? agentNotice.issue : null
   const unavailable = noAgent || modelPending || needsChat || configuring || imageBlocked || cancelling
   const steerAvailable = canSteer && !attachments.length && includedAnnotations.length === 0 &&
     (!!text.trim() || quotes.length > 0)
@@ -519,16 +525,14 @@ export function Composer({
   })
 
   const missingModel = agent && status?.state === 'ready' && !model
-  const idleSession = status?.state === 'exited' && !connectionIssue
+  const idleSession = agentNotice?.kind === 'idle'
   const hint = noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName })
     : connectionIssue ? t(connectionIssue.messageKey)
     : !sharedProviders.length ? t('models.required')
     : missingModel ? t('models.sharedMissing')
-    : idleSession ? t('settings.localProviders.connectionIdle')
-    : !draft && agentInfo && options === null && status?.state !== 'exited'
-      ? t('chat.composer.startingAgent', { name: agentInfo.name }) : null
-  const hintActions: readonly AgentRecoveryAction[] = connectionIssue?.actions ??
-    (!sharedProviders.length || missingModel ? ['models'] : idleSession ? ['retry'] : [])
+    : idleSession ? t('settings.localProviders.connectionIdle') : null
+  const hintActions: readonly AgentRecoveryAction[] = agentNotice?.issue.actions ??
+    (!sharedProviders.length || missingModel ? ['models'] : [])
 
   const selectedMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
   const permissionLabel = t('start.permissionLabel')

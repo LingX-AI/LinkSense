@@ -1641,7 +1641,6 @@ export const zhCN: Messages = {
       dismissNotice: '关闭附件提示',
       on: '开',
       off: '关',
-      startingAgent: '正在启动 {{name}}…',
       agentExited: '{{name}} 已退出{{detail}}',
       moreOptions: '更多选项',
       stopping: '正在停止…',

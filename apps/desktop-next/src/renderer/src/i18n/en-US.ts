@@ -1654,7 +1654,6 @@ export const enUS = {
       dismissNotice: 'Dismiss attachment notice',
       on: 'On',
       off: 'Off',
-      startingAgent: 'Starting {{name}}…',
       agentExited: '{{name}} exited{{detail}}',
       moreOptions: 'More options',
       stopping: 'Stopping…',

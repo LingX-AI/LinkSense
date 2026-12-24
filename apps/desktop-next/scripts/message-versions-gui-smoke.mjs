@@ -136,16 +136,51 @@ try {
   const send = page.locator('.composer .send:not(.stop)')
   await input.waitFor()
 
+  const observeComposer = async () => {
+    const height = await page.locator('.composer').evaluate(element => element.getBoundingClientRect().height)
+    await page.evaluate(() => {
+      window.__composerHintLog = []
+      const composer = document.querySelector('.composer')
+      const log = () => window.__composerHintLog.push({
+        hints: [...composer.querySelectorAll('.composer-hint')].map(element => element.textContent?.trim() ?? ''),
+        height: composer.getBoundingClientRect().height,
+      })
+      const observer = new MutationObserver(log)
+      observer.observe(composer, { childList: true, subtree: true, characterData: true })
+      window.__composerHintObserver = observer
+      log()
+    })
+    return height
+  }
+  const finishComposerObservation = async baseHeight => {
+    await page.waitForTimeout(700)
+    const log = await page.evaluate(() => {
+      window.__composerHintObserver.disconnect()
+      return window.__composerHintLog
+    })
+    assert.ok(log.length > 0, 'Composer mutations were observed')
+    for (const entry of log) {
+      assert.equal(entry.hints.some(text => /Starting|disconnected|正在启动|未连接/i.test(text)), false,
+        'Transient agent lifecycle status must not appear in the composer: ' + JSON.stringify(entry.hints))
+      assert.ok(Math.abs(entry.height - baseHeight) <= 2,
+        `Composer height must stay stable without hint-driven jumps (${baseHeight} -> ${entry.height}): ${JSON.stringify(log)}`)
+    }
+  }
+
+  const firstSendHeight = await observeComposer()
   await input.fill(initialPrompt)
   await send.click()
   const firstReply = assistantWith(page, markers[0])
   await firstReply.waitFor()
+  await finishComposerObservation(firstSendHeight)
   assert.equal(await firstReply.locator('.msg-version-pager').count(), 0, 'A fresh reply has no pager')
 
   await firstReply.hover()
+  const retryHeight = await observeComposer()
   await firstReply.getByRole('button', { name: 'Retry response', exact: true }).click()
   const secondReply = assistantWith(page, markers[1])
   await secondReply.waitFor()
+  await finishComposerObservation(retryHeight)
   assert.equal(await versionsOf(secondReply), '2 / 2', 'Regenerate shows both versions with the newest selected')
   assert.equal(await assistantWith(page, markers[0]).count(), 0, 'Only the selected version is rendered')
 
