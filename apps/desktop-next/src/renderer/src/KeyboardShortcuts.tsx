@@ -96,7 +96,7 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
             {shortcuts.map(([label, ...keys]) => (
               <div key={keys.join(' ')}>
                 <dt>{label}</dt>
-                <dd>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dd>
+                <dd>{keys.map((key, index) => <kbd key={`${key}-${index}`}>{key}</kbd>)}</dd>
               </div>
             ))}
           </dl>
