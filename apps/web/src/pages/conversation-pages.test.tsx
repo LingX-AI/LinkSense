@@ -31,6 +31,7 @@ import { ApplicationTestHistory } from "@/features/applications/application-test
 import { applicationIconArtwork } from "@/features/applications/application-icon-presets"
 import { writeLocalConversationDraft } from "@/features/conversations/conversation-local-draft"
 import { clearConversationAttachmentPreviewCacheForTests } from "@/features/conversations/conversation-attachment-preview-cache"
+import { knowledgeBaseQueryKeys } from "@/features/knowledge-bases/knowledge-base-api"
 import { webSiteKeys } from "@/features/web-sites/api"
 import i18n from "@/i18n"
 import {
@@ -5000,7 +5001,8 @@ function renderPrewarmPage(
   aiHarness?: AiHarnessKind,
   existingHarness: AiHarnessKind = "codex",
   selectionRequired = false,
-  preference = modelPreference()
+  preference = modelPreference(),
+  knowledge?: { enabled: boolean; cached?: ReturnType<typeof activeKnowledgeBase> }
 ) {
   const createdId = "71000000-0000-4000-8000-000000000008"
   const createdTask = {
@@ -5094,6 +5096,19 @@ function renderPrewarmPage(
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+  if (knowledge?.cached) {
+    queryClient.setQueryData(
+      knowledgeBaseQueryKeys.list({
+        lifecycle: "active",
+        scope: "all",
+        search: "",
+      }),
+      {
+        pages: [{ items: [knowledge.cached], next_cursor: null }],
+        pageParams: [undefined],
+      }
+    )
+  }
   render(
     <MemoryRouter initialEntries={["/conversations/new"]}>
       <QueryClientProvider client={queryClient}>
@@ -5102,6 +5117,7 @@ function renderPrewarmPage(
             bootstrap: bootstrapSchema.parse({
               initialized: true,
               ai_harness: aiHarness,
+              knowledge: knowledge && { enabled: knowledge.enabled },
               default_ai_harness_selection_required: selectionRequired,
             }),
             isLoading: false,
@@ -5139,8 +5155,10 @@ function renderPrewarmPage(
 
 
 describe("ConversationPage knowledge feature gating", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    window.localStorage.clear()
     setAccessToken("conversation-knowledge-gating-token")
+    await i18n.changeLanguage("zh-CN")
   })
 
   afterEach(() => {
@@ -5224,6 +5242,59 @@ describe("ConversationPage knowledge feature gating", () => {
       false
     )
     expect(screen.queryByText(i18n.t("errors.invalidResponse"))).toBeNull()
+  })
+
+  it("hides the knowledge picker in Core's Add menu without refetching", async () => {
+    const interaction = userEvent.setup()
+    const paths = await renderCoreAwareConversation(false)
+    await interaction.click(screen.getByRole("button", { name: "添加内容" }))
+    expect(screen.getByRole("option", { name: "本地文件" })).toBeVisible()
+    expect(screen.queryByRole("option", { name: "知识库" })).toBeNull()
+    expect(paths.filter((path) => path.includes("/knowledge-bases"))).toEqual([])
+  })
+
+  it("hides the knowledge command in Core's slash menu", async () => {
+    const interaction = userEvent.setup()
+    const paths = await renderCoreAwareConversation(false)
+    await interaction.type(
+      screen.getByRole("textbox", { name: "任务输入框" }),
+      "/"
+    )
+    expect(screen.getByRole("option", { name: /插件列表/ })).toBeVisible()
+    expect(screen.queryByRole("option", { name: /知识库列表/ })).toBeNull()
+    expect(paths.filter((path) => path.includes("/knowledge-bases"))).toEqual([])
+  })
+
+  it("sends a restored Full draft on Core without cached or missing knowledge references", async () => {
+    const cachedId = "11000000-0000-4000-8000-000000000001"
+    const missingId = "11000000-0000-4000-8000-000000000002"
+    seedLocalDraft("new", {
+      input: "保修期多久？",
+      knowledgeBaseIds: [cachedId, missingId],
+    })
+    const { turnStartBodies } = renderPrewarmPage(
+      "codex",
+      "codex",
+      false,
+      modelPreference(),
+      { enabled: false, cached: activeKnowledgeBase(cachedId, "售后知识库") }
+    )
+    const send = await screen.findByRole("button", { name: "发送" })
+    await waitFor(() => expect(send).toBeEnabled())
+    expect(
+      screen.getAllByRole("button", { name: "移除知识库 知识库已不可用" })
+    ).toHaveLength(2)
+    await userEvent.click(send)
+    await waitFor(() =>
+      expect(turnStartBodies).toMatchObject([
+        { input_text: "保修期多久？", knowledge_base_ids: [] },
+      ])
+    )
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).includes("/knowledge-bases"))
+    ).toEqual([])
   })
 
   it("still loads knowledge bases on the new conversation page when knowledge is enabled", async () => {
