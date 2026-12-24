@@ -3,6 +3,8 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import type { Message, Part } from '../src/shared/protocol'
 import { MessageItem } from '../src/renderer/src/Message'
+import '../src/renderer/src/styles.css'
+import '../src/renderer/src/tailwind.css'
 import { enUS } from '../src/renderer/src/i18n/en-US'
 
 const compaction: Part = {

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { chromium } from 'playwright'
 import { build } from 'vite'
 
@@ -18,17 +19,17 @@ test('tool disclosures show public commands and literal outputs while hiding pri
   await build({
     configFile: false, logLevel: 'error',
     resolve: { alias: { '@': join(import.meta.dirname, '../src/renderer/src') } },
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     build: {
       outDir: directory,
       minify: false,
       lib: { entry: join(import.meta.dirname, 'messageTools.tsx'),
-        formats: ['iife'], name: 'MessageTools', fileName: () => 'check.js' },
+        formats: ['iife'], name: 'MessageTools', fileName: () => 'check.js', cssFileName: 'check' },
     },
   })
   const html = join(directory, 'check.html')
-  await writeFile(html, '<!doctype html><meta charset="utf-8"><div id="root"></div><script src="./check.js"></script>')
+  await writeFile(html, '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="./check.css"><div id="root"></div><script src="./check.js"></script>')
   browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] })
   const page = await browser.newPage()
   const errors = []
@@ -57,6 +58,20 @@ test('tool disclosures show public commands and literal outputs while hiding pri
   await finished.locator('.tool-activity-row').click()
   await finished.getByRole('button', { name: /Ran tests/ }).click()
   assert.equal(await finished.locator('.tool-command').textContent(), 'bash -c "pnpm test"')
+  const borderColors = await finished.evaluate((element) => {
+    const color = (selector) => {
+      const node = element.querySelector(selector)
+      return node ? getComputedStyle(node).borderLeftColor : null
+    }
+    return {
+      work: color('.work-details-body'),
+      activity: color('.tool-activity-details'),
+      tool: color('.tool-details'),
+    }
+  })
+  assert.ok(borderColors.work)
+  assert.equal(borderColors.activity, borderColors.work)
+  assert.equal(borderColors.tool, borderColors.work)
   assert.equal(await finished.locator('.tool-output').textContent(), '{"content":[{"type":"text","text":"literal JSON"}]}')
   assert.doesNotMatch(await finished.innerHTML(), /INTERNAL_COMPACTION_MARKER/)
 
