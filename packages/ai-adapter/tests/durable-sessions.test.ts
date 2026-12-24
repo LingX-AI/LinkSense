@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { HarnessSandboxAuthenticationError } from "@ai-sdk/harness";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type CapturedOptions = {
@@ -443,5 +444,51 @@ describe("durable harness agent definitions", () => {
       planning: false,
       readableAttachmentPaths: [],
     })).resolves.toEqual({ status: "approved" });
+  });
+
+  it("throws non-retryable HarnessSandboxAuthenticationError when a durable session context is revoked", async () => {
+    const sid = randomUUID();
+    const missingContext = async () => undefined;
+    createDurableCodexAgent({ world, resolveContext: missingContext });
+    createDurableAiSdkAgent({ world, resolveContext: missingContext });
+    createDurableClaudeAgent({ world, resolveContext: missingContext });
+    createDurablePiAgent({ world, resolveContext: missingContext });
+
+    const codexAgent = state.agentOptions.get(DURABLE_CODEX_AGENT_ID)!;
+    const aiSdkAgent = state.agentOptions.get(DURABLE_AI_SDK_AGENT_ID)!;
+    const claudeAgent = state.agentOptions.get(DURABLE_CLAUDE_AGENT_ID)!;
+    const piAgent = state.agentOptions.get(DURABLE_PI_AGENT_ID)!;
+    const codexSettings = state.settings.codex as {
+      codexConfig: (input: { sessionId: string }) => Promise<unknown>;
+    };
+    const piSettings = state.settings.pi as {
+      providers: (input: { sessionId: string; authentication: unknown }) => Promise<unknown>;
+    };
+
+    const checks: Array<() => Promise<unknown>> = [
+      () => codexAgent.auth({ sessionId: sid }),
+      () => codexAgent.prepareCall({ options: { sessionId: sid }, model: "m" }),
+      () => codexAgent.getSandboxSession({ sandboxId: sid }),
+      () => codexSettings.codexConfig({ sessionId: sid }),
+      () => aiSdkAgent.auth({ sessionId: sid }),
+      () => aiSdkAgent.prepareCall({ options: { sessionId: sid }, model: "m" }),
+      () => aiSdkAgent.getSandboxSession({ sandboxId: sid }),
+      () => claudeAgent.auth({ sessionId: sid }),
+      () => claudeAgent.prepareCall({ options: { sessionId: sid }, model: "m" }),
+      () => claudeAgent.getSandboxSession({ sandboxId: sid }),
+      () => piAgent.auth({ sessionId: sid }),
+      () => piAgent.prepareCall({ options: { sessionId: sid }, model: "m" }),
+      () => piAgent.getSandboxSession({ sandboxId: sid }),
+      () => piSettings.providers({ sessionId: sid, authentication: {} }),
+    ];
+    for (const run of checks) {
+      const error = await run().then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+      expect(HarnessSandboxAuthenticationError.isInstance(error)).toBe(true);
+      expect((error as Error).message).toContain(sid);
+      expect((error as Error).message).toContain("no longer authorized");
+    }
   });
 });

@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { HarnessSandboxAuthenticationError } from "@ai-sdk/harness";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   HarnessSupervisor,
   HarnessSupervisorUnavailableError,
   loadSupervisorSettingsFromEnv,
+  type HarnessSessionRevokedEvent,
 } from "../src/controller/harness-supervisor.js";
 import {
   HarnessBindingClientError,
@@ -111,11 +113,13 @@ function createFakeAgent(options: {
   const prompt = vi.fn(async () => ({ submissionId: "submission-1" }));
   const drive = vi.fn(async () => ({ status: "completed" }));
   const readStream = vi.fn(async () => ({ text: "ok" }));
+  const cancel = vi.fn(async () => ({ submissionId: "cancel-1" }));
   const agent = {
     createSession,
     prompt,
     drive,
     readStream,
+    cancel,
   } as unknown as DurableAiSdkAgent;
   let capturedResolver:
     | ((sessionId: string) => Promise<DurableAiSdkSessionContext | undefined> | DurableAiSdkSessionContext | undefined)
@@ -126,6 +130,7 @@ function createFakeAgent(options: {
     prompt,
     drive,
     readStream,
+    cancel,
     captureResolver(
       resolveContext: (sessionId: string) =>
         | Promise<DurableAiSdkSessionContext | undefined>
@@ -648,5 +653,95 @@ describe("HarnessSupervisor", () => {
 
   it("makes the Supervisor opt-in when both World variables are absent", () => {
     expect(loadSupervisorSettingsFromEnv({ DATABASE_URL: "postgresql://db" })).toBeNull();
+  });
+
+  it("renews a lease with the fresh server expiry when a slow claim resolves after the old expiry", async () => {
+    vi.useFakeTimers();
+    const binding = createBinding({
+      ownerLeaseExpiresAt: new Date(Date.now() + 30_000).toISOString(),
+    });
+    const context = setup({ binding, leaseTtlMs: 30_000 });
+    const supervisor = await context.supervisorPromise;
+    try {
+      await supervisor.openSession(openInput(binding));
+      const renewedExpiresAt = new Date(Date.now() + 90_000).toISOString();
+      vi.mocked(context.bindingClient.claim).mockImplementationOnce(async () => {
+        // Simulate API response arriving after the previous local expiry passed.
+        vi.setSystemTime(Date.now() + 45_000);
+        return {
+          acquired: true,
+          binding: { ...binding, ownerLeaseExpiresAt: renewedExpiresAt, revision: 2 },
+        };
+      });
+      await (supervisor as unknown as { renewLeases(): Promise<void> }).renewLeases();
+      expect(await context.fakeAgent.resolveContext(binding.sessionId)).toBeDefined();
+      expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
+      await supervisor.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("emits lease-expired revocation and requests native cancel on last confirmed expiry only", async () => {
+    vi.useFakeTimers();
+    const binding = createBinding({
+      ownerLeaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
+    });
+    const context = setup({ binding, leaseTtlMs: 30_000 });
+    const supervisor = await context.supervisorPromise;
+    const revoked: HarnessSessionRevokedEvent[] = [];
+    supervisor.setSessionRevokedHandler((event) => revoked.push(event));
+    try {
+      await supervisor.openSession(openInput(binding));
+      vi.mocked(context.bindingClient.claim).mockRejectedValue(new Error("api unreachable"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(revoked).toEqual([]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(revoked).toEqual([{
+        sessionId: binding.sessionId,
+        conversationId: binding.conversationId,
+        reason: "lease_expired",
+        interruptsTurn: true,
+      }]);
+      expect(context.fakeAgent.cancel).toHaveBeenCalledTimes(1);
+      expect(await context.fakeAgent.resolveContext(binding.sessionId)).toBeUndefined();
+      await supervisor.close();
+      expect(revoked).toHaveLength(1);
+      expect(context.fakeAgent.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never interrupts in-flight runs on replacement handoff or graceful shutdown", async () => {
+    const context = setup();
+    const supervisor = await context.supervisorPromise;
+    const revoked: HarnessSessionRevokedEvent[] = [];
+    supervisor.setSessionRevokedHandler((event) => revoked.push(event));
+    await supervisor.openSession(openInput(context.binding));
+    // Re-attach / credential rotation on the same durable session is a replacement handoff.
+    await supervisor.openSession(openInput(context.binding));
+    await supervisor.close();
+    expect(revoked.filter((event) => event.interruptsTurn)).toEqual([]);
+    expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
+  });
+
+  it("rejects lease-lost context resolution with non-retryable HarnessSandboxAuthenticationError", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const binding = createBinding({
+      ownerLeaseExpiresAt: new Date(Date.now() + 30_000).toISOString(),
+    });
+    const context = setup({ binding, leaseTtlMs: 30_000 });
+    const supervisor = await context.supervisorPromise;
+    try {
+      await supervisor.openSession(openInput(binding));
+      vi.setSystemTime(Date.now() + 31_000);
+      await expect(context.fakeAgent.resolveContext(binding.sessionId)).rejects.toSatisfy(
+        (error: unknown) => HarnessSandboxAuthenticationError.isInstance(error),
+      );
+      await supervisor.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -224,7 +224,13 @@ async function createController(options: {
     updatedAt: "2026-12-22T00:00:00.000Z",
   };
   const advanceCalls: { sessionId: string; update: Record<string, unknown> }[] = [];
+  let sessionRevokedHandler:
+    | ((event: { sessionId: string; conversationId: string; reason: string; interruptsTurn: boolean }) => void)
+    | undefined;
   const supervisor = {
+    setSessionRevokedHandler: vi.fn((handler: unknown) => {
+      sessionRevokedHandler = handler as typeof sessionRevokedHandler;
+    }),
     deploymentId: "deployment-test",
     reserveBinding: vi.fn(async (input: Record<string, unknown>) => ({
       binding: { ...binding, ...input, revision },
@@ -305,6 +311,12 @@ async function createController(options: {
     deliveredEvents,
     terminalDelivered: terminalDelivered.promise,
     advanceCalls,
+    emitSessionRevoked: (event: {
+      sessionId: string;
+      conversationId: string;
+      reason: string;
+      interruptsTurn: boolean;
+    }) => sessionRevokedHandler?.(event),
   };
 }
 
@@ -315,6 +327,80 @@ const start = {
   body: startBody(),
 };
 const statusEvent = "conversation.status.changed";
+
+it("converges an active turn when its durable session lease is revoked even if stream and drive hang", async () => {
+  const readStream = vi.fn(async () => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        await new Promise<never>(() => undefined);
+      },
+    },
+    text: Promise.resolve(""),
+  }));
+  const drive = vi.fn(() => new Promise<never>(() => undefined));
+  const { controller, supervisor, deliveredEvents, emitSessionRevoked } = await createController({
+    supervisorOverrides: { readStream, drive },
+  });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await vi.waitFor(() => expect(drive).toHaveBeenCalledTimes(1));
+
+    // Non-interrupting handoff or a different session id must not touch the active turn.
+    emitSessionRevoked({ sessionId, conversationId, reason: "replaced", interruptsTurn: false });
+    emitSessionRevoked({ sessionId: randomUUID(), conversationId, reason: "lease_lost", interruptsTurn: true });
+    expect(supervisor.advanceBinding).not.toHaveBeenCalledWith(sessionId, { phase: "interrupted" });
+
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_lost", interruptsTurn: true });
+    await vi.waitFor(() => {
+      expect(deliveredEvents).toContainEqual(expect.objectContaining({
+        eventType: statusEvent,
+        turnId: projectionTurnId,
+        payload: expect.objectContaining({ turn_status: "interrupted" }),
+      }));
+    }, { timeout: 3_000 });
+    await vi.waitFor(() => {
+      expect(supervisor.revokeSession).toHaveBeenCalledWith(
+        sessionId,
+        expect.objectContaining({ reason: "turn_terminal" }),
+      );
+    }, { timeout: 3_000 });
+  } finally {
+    await controller.close();
+  }
+});
+
+it("reconciles binding phase through recovery when lease revocation prevents advanceBinding", async () => {
+  const readStream = vi.fn(async () => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        await new Promise<never>(() => undefined);
+      },
+    },
+    text: Promise.resolve(""),
+  }));
+  const drive = vi.fn(() => new Promise<never>(() => undefined));
+  const { controller, supervisor, deliveredEvents, emitSessionRevoked } = await createController({
+    supervisorOverrides: { readStream, drive },
+  });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await vi.waitFor(() => expect(drive).toHaveBeenCalledTimes(1));
+    vi.mocked(supervisor.advanceBinding).mockRejectedValue(new Error("Durable harness session is unavailable"));
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_expired", interruptsTurn: true });
+    // Even with advanceBinding failing, automatic recovery settles binding phase and flushes deferred terminal.
+    await vi.waitFor(() => {
+      expect(supervisor.updateBinding).toHaveBeenCalledWith(
+        expect.objectContaining({ phase: "interrupted" }),
+      );
+      expect(deliveredEvents).toContainEqual(expect.objectContaining({
+        eventType: statusEvent,
+        payload: expect.objectContaining({ turn_status: "interrupted" }),
+      }));
+    }, { timeout: 5_000, interval: 50 });
+  } finally {
+    await controller.close();
+  }
+});
 
 it.each(["ack", "receipt"])("keeps a dispatched steer uncertain after %s loss", async (lost) => {
   const steer = vi.fn(async () => {
