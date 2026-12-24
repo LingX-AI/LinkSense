@@ -1301,6 +1301,11 @@ export function ConversationPage({
     [conversationId, isNew, updateModelPreference]
   )
 
+  const knowledgeEnabled = bootstrap?.knowledge?.enabled !== false
+  const knowledgeBasesEnabled =
+    knowledgeEnabled &&
+    (isNew ||
+      (conversationQuery.isSuccess && !isManagedApplicationConversation))
   const knowledgeBaseQuery = useKnowledgeBaseList(
     {
       lifecycle: "active",
@@ -1308,13 +1313,11 @@ export function ConversationPage({
       search: "",
     },
     {
-      enabled:
-        isNew ||
-        (conversationQuery.isSuccess && !isManagedApplicationConversation),
+      enabled: knowledgeBasesEnabled,
     }
   )
   const knowledgeSearchCapability = useKnowledgeSearchCapability(
-    isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)
+    knowledgeBasesEnabled
   )
   const pagedKnowledgeBases = useMemo(
     () => knowledgeBaseQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -1326,10 +1329,12 @@ export function ConversationPage({
   )
   const missingSelectedKnowledgeBaseIds = useMemo(
     () =>
-      [...new Set(selectedKnowledgeBaseIds)].filter(
-        (knowledgeBaseId) => !pagedKnowledgeBaseIds.has(knowledgeBaseId)
-      ),
-    [pagedKnowledgeBaseIds, selectedKnowledgeBaseIds]
+      knowledgeEnabled
+        ? [...new Set(selectedKnowledgeBaseIds)].filter(
+            (knowledgeBaseId) => !pagedKnowledgeBaseIds.has(knowledgeBaseId)
+          )
+        : [],
+    [knowledgeEnabled, pagedKnowledgeBaseIds, selectedKnowledgeBaseIds]
   )
   const selectedKnowledgeBaseQueries = useQueries({
     queries: missingSelectedKnowledgeBaseIds.map((knowledgeBaseId) => ({

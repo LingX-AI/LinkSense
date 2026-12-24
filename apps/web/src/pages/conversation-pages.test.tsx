@@ -25,7 +25,10 @@ import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 
 import { bootstrapSchema, type Conversation } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
-import { BootstrapContext } from "@/app/bootstrap-state"
+import {
+  BootstrapContext,
+  type BootstrapContextValue,
+} from "@/app/bootstrap-state"
 import { notify } from "@/components/feedback/notification"
 import { ApplicationTestHistory } from "@/features/applications/application-test-history"
 import { applicationIconArtwork } from "@/features/applications/application-icon-presets"
@@ -5136,3 +5139,103 @@ function renderPrewarmPage(
     },
   }
 }
+
+
+describe("ConversationPage knowledge feature gating", () => {
+  beforeEach(() => {
+    setAccessToken("conversation-knowledge-gating-token")
+  })
+
+  afterEach(() => {
+    cleanup()
+    setAccessToken(null)
+    vi.unstubAllGlobals()
+  })
+
+  async function renderCoreAwareConversation(knowledgeEnabled: boolean) {
+    const requestedPaths: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        requestedPaths.push(path)
+        if (path.endsWith("/knowledge-bases/search-capability")) {
+          return Promise.resolve(
+            envelope({
+              status: "available",
+              reason_code: null,
+              checked_at: "2026-07-11T08:43:00.000Z",
+            })
+          )
+        }
+        if (path.endsWith("/knowledge-bases")) {
+          return Promise.resolve(envelope({ items: [], next_cursor: null }))
+        }
+        if (path.endsWith("/model-preference")) {
+          return Promise.resolve(envelope(modelPreference()))
+        }
+        return Promise.resolve(errorEnvelope(404, "NOT_FOUND"))
+      })
+    )
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const bootstrap = {
+      initialized: true,
+      ai_harness: "codex",
+      knowledge: { enabled: knowledgeEnabled },
+    } as unknown as NonNullable<BootstrapContextValue["bootstrap"]>
+    render(
+      <MemoryRouter initialEntries={["/conversations/new"]}>
+        <QueryClientProvider client={queryClient}>
+          <BootstrapContext.Provider
+            value={{
+              bootstrap,
+              isLoading: false,
+              error: null,
+              refetch: () => undefined,
+            }}
+          >
+            <Routes>
+              <Route
+                path="/conversations/:conversationId"
+                element={<ConversationPage />}
+              />
+            </Routes>
+          </BootstrapContext.Provider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+    await waitFor(() =>
+      expect(
+        requestedPaths.some(
+          (p) =>
+            p.includes("/model-preference") ||
+            p.includes("/personalization") ||
+            p.includes("/capabilities")
+        )
+      ).toBe(true)
+    )
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    return requestedPaths
+  }
+
+  it("does not request knowledge bases or search capability on Core conversations", async () => {
+    const paths = await renderCoreAwareConversation(false)
+    expect(paths.some((p) => p.endsWith("/knowledge-bases"))).toBe(false)
+    expect(paths.some((p) => p.endsWith("/knowledge-bases/search-capability"))).toBe(
+      false
+    )
+    expect(screen.queryByText(i18n.t("errors.invalidResponse"))).toBeNull()
+  })
+
+  it("still loads knowledge bases on the new conversation page when knowledge is enabled", async () => {
+    const paths = await renderCoreAwareConversation(true)
+    await waitFor(() =>
+      expect(paths.some((p) => p.endsWith("/knowledge-bases"))).toBe(true)
+    )
+    expect(paths.some((p) => p.endsWith("/knowledge-bases/search-capability"))).toBe(
+      true
+    )
+  })
+})
