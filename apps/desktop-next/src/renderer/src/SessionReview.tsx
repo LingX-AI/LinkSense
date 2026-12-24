@@ -10,8 +10,7 @@ import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeRev
 import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 import { sessionUsage, type SessionCloudTurns, type SessionTokenTotals } from './sessionUsage'
-import { COMPACT_NUMBER_FORMAT, MetricNumber, flowNumber } from '@/components/ui/number-flow'
-import { WorkDuration } from './WorkDuration'
+import { formatWorkDuration } from './messagePresentation'
 import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
@@ -32,8 +31,6 @@ interface Props {
   tokenUsage?: SessionTokenTotals
   cloudTurns?: SessionCloudTurns
 }
-
-const SPEED_SLOT = '\uE000'
 
 type DiffSelection = { files: ChangedFile[]; path?: string; openable: ReadonlySet<string> }
 const sections = ['environment', 'usage', 'outputs', 'changes'] as const
@@ -104,6 +101,9 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   const usage = useMemo(() => sessionUsage(current, tokenUsage, cloudTurns), [current, tokenUsage, cloudTurns])
   const formats = useMemo(() => ({
     compact: new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
+    exact: new Intl.NumberFormat(i18n.language),
+    decimal: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }),
+    percent: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }),
     rate: new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
   }), [i18n.language])
   const totalTokens = usage.inputTokens === null && usage.outputTokens === null
@@ -134,7 +134,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
             {totalTokens !== null && (
               <div className="session-usage-item">
                 <dt>{t('sessionDetails.tokens')}</dt>
-                <dd><MetricNumber value={flowNumber(totalTokens)} format={COMPACT_NUMBER_FORMAT} /></dd>
+                <dd>{formats.compact.format(totalTokens)}</dd>
                 {usage.inputTokens !== null && (
                   <dd className="session-usage-detail">
                     {usage.cachedInputTokens !== null
@@ -154,7 +154,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
             {usage.requests > 0 && (
               <div className="session-usage-item">
                 <dt>{t('sessionDetails.requests')}</dt>
-                <dd><MetricNumber value={usage.requests} format={COMPACT_NUMBER_FORMAT} /></dd>
+                <dd>{formats.compact.format(usage.requests)}</dd>
                 <dd className="session-usage-detail">
                   {[
                     usage.failed > 0 ? t('sessionDetails.requestsFailed', { count: usage.failed }) : null,
@@ -167,20 +167,13 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
             {cacheHitRate !== null && (
               <div>
                 <dt>{t('sessionDetails.cacheHitRate')}</dt>
-                <dd><MetricNumber value={cacheHitRate} format={{ maximumFractionDigits: 2 }} suffix="%" /></dd>
+                <dd>{formats.percent.format(cacheHitRate)}%</dd>
               </div>
             )}
             {usage.outputSpeed !== null && (
               <div className="session-usage-item">
                 <dt>{t('sessionDetails.outputSpeed')}</dt>
-                <dd>{(() => {
-                  const [before, after = ''] = t('sessionDetails.outputSpeedValue', { value: SPEED_SLOT }).split(SPEED_SLOT)
-                  return <span className="inline-flex items-baseline whitespace-pre">
-                    {before && <span>{before}</span>}
-                    <MetricNumber value={usage.outputSpeed} format={{ maximumFractionDigits: 1 }} />
-                    <span>{after}</span>
-                  </span>
-                })()}</dd>
+                <dd>{t('sessionDetails.outputSpeedValue', { value: formats.decimal.format(usage.outputSpeed) })}</dd>
                 <dd className="session-usage-detail">
                   {t(source === 'cloud' ? 'sessionDetails.timedTurns' : 'sessionDetails.timedReplies', { count: usage.timedReplies })}
                 </dd>
@@ -189,7 +182,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
             {usage.durationMs !== null && (
               <div>
                 <dt>{t('sessionDetails.responseTime')}</dt>
-                <dd><WorkDuration durationMs={usage.durationMs} /></dd>
+                <dd>{formatWorkDuration(usage.durationMs, t)}</dd>
               </div>
             )}
           </dl>

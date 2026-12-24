@@ -144,14 +144,6 @@ body {
   user-select: none;
 }
 
-.ls-number-flow {
-  font-variant-numeric: tabular-nums;
-  vertical-align: baseline;
-}
-.ls-number-flow::part(compact) {
-  text-transform: lowercase;
-}
-
 input,
 select {
   font-family: inherit;

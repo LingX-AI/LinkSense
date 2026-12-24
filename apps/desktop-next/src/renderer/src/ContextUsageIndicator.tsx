@@ -9,11 +9,6 @@ import { Menu } from './Menu'
 import { Button, IconButton } from '@/components/ui/button'
 import { AnimatePresence, motion } from 'motion/react'
 import { motionTransition } from '@/lib/motion'
-import { COMPACT_NUMBER_FORMAT, MetricNumber } from '@/components/ui/number-flow'
-
-const PERCENT_SLOT = '\uE000'
-const USED_SLOT = '\uE001'
-const TOTAL_SLOT = '\uE002'
 
 const CONTEXT_TRIGGER_CLASS = 'context-compaction-trigger inline-flex items-center gap-1.5 max-w-full h-[23px] py-0 pr-[3px] pl-[7px] rounded-[9px] text-[11.5px] font-[450] text-ink whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:bg-hover disabled:opacity-55 [&_svg]:flex-none'
 
@@ -157,14 +152,6 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
   const label = [usage.request ? [title, summary].join(' · ') : t('contextUsage.aria', { summary }), measurement]
     .filter(Boolean).join(' · ')
   const rows = open ? contextPanelRows(usage, total) : []
-  const amountParts = t('contextUsage.tokenCount', { used: USED_SLOT }).split(USED_SLOT)
-  const percentParts = percent === null ? null : t('contextUsage.percentUsed', { percent: PERCENT_SLOT }).split(PERCENT_SLOT)
-  const capacityRest = total === null ? null : t('contextUsage.capacity', { used: USED_SLOT, total: TOTAL_SLOT }).split(USED_SLOT)
-  const capacityParts = capacityRest ? {
-    before: capacityRest[0],
-    between: (capacityRest[1] ?? '').split(TOTAL_SLOT)[0],
-    after: (capacityRest[1] ?? '').split(TOTAL_SLOT)[1] ?? '',
-  } : null
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={<IconButton size="small" className="context-usage-trigger flex-none w-7 h-7" />} aria-label={label}>
@@ -179,33 +166,8 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
         className="context-usage-popup w-[min(352px,var(--available-width,95vw))] py-[9px] px-2.5 rounded-xl [overscroll-behavior:contain]">
             <PopoverTitle className="context-usage-title mt-0 mx-0 mb-[7px] text-ink text-[12.5px] font-semibold leading-[18px]">{title}</PopoverTitle>
             <div className="context-usage-overview flex items-baseline justify-between gap-2.5 tabular-nums [&_strong]:text-ink [&_strong]:text-[12px] [&_strong]:font-[550] [&>span]:text-muted [&>span]:text-[11.5px]">
-              <strong>
-                {percent === null || !percentParts ? <>
-                  <span className="sr-only">{amount}</span>
-                  <span aria-hidden="true" className="inline-flex items-baseline whitespace-pre">
-                    {amountParts[0] && <span>{amountParts[0]}</span>}
-                    <MetricNumber value={usedTokens} format={COMPACT_NUMBER_FORMAT} />
-                    <span>{amountParts[1] ?? ''}</span>
-                  </span>
-                </> : <>
-                  <span className="sr-only">{t('contextUsage.percentUsed', { percent })}</span>
-                  <span aria-hidden="true" className="inline-flex items-baseline whitespace-pre">
-                    {percentParts[0] && <span>{percentParts[0]}</span>}
-                    <MetricNumber value={progress} format={{ maximumFractionDigits: 0 }} suffix="%" />
-                    <span>{percentParts[1] ?? ''}</span>
-                  </span>
-                </>}
-              </strong>
-              {total !== null && capacityParts && <span>
-                <span className="sr-only">{t('contextUsage.capacity', { used: tokens(usedTokens), total: tokens(total) })}</span>
-                <span aria-hidden="true" className="inline-flex items-baseline whitespace-pre">
-                  {capacityParts.before && <span>{capacityParts.before}</span>}
-                  <MetricNumber value={usedTokens} format={COMPACT_NUMBER_FORMAT} />
-                  <span>{capacityParts.between}</span>
-                  <MetricNumber value={total} format={COMPACT_NUMBER_FORMAT} />
-                  <span>{capacityParts.after}</span>
-                </span>
-              </span>}
+              <strong>{percent === null ? amount : t('contextUsage.percentUsed', { percent })}</strong>
+              {total !== null && <span>{t('contextUsage.capacity', { used: tokens(usedTokens), total: tokens(total) })}</span>}
             </div>
             {(modelName || measurement) && <p className="context-usage-note mt-0.5 mx-0 mb-0 text-subtle text-[10.5px] leading-[1.4] [overflow-wrap:anywhere]">{[modelName, measurement].filter(Boolean).join(' · ')}</p>}
             {total !== null && <ContextBar rows={rows} total={total} progress={progress} />}

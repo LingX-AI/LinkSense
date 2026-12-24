@@ -634,9 +634,7 @@ test('cloud review waits for a turn’s final changes and exports persisted hist
   assert.equal(await page.locator('.thread .message-change-review').count(), 2)
   await page.waitForFunction(previous => window.previewStatsRequests() > previous, statsBefore)
   await dock.getByText('50.0% succeeded', { exact: false }).waitFor()
-  const outputSpeed = dock.locator('.session-usage-item').filter({ hasText: 'Output speed' })
-  await outputSpeed.locator('dd number-flow-react').waitFor()
-  assert.match(await outputSpeed.locator('dd').first().innerText(), /tok\/s/u)
+  await dock.getByText('0.4 tok/s', { exact: true }).waitFor()
   await page.evaluate(() => {
     window.markdownExport = null
     window.linksense.linksenseCloudExportHistory = async (id, scope) => {
