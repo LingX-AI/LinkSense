@@ -430,15 +430,35 @@ describe("KnowledgeProcessingScheduler processQueueJob terminal/retry consistenc
     expect(isBusyError(error)).toBe(true)
   })
 
-  it("stops cancelled or superseded jobs without marking them failed or retrying", async () => {
+  it.each([
+    { name: "cancelled", current: true, cancelled: true },
+    { name: "superseded or completed", current: false, cancelled: false },
+  ])("stops $name jobs without marking them failed or retrying", async ({ current, cancelled }) => {
     const { state, run } = harness(async () => {
       throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
     })
+    vi.mocked(state.isCurrentGeneration).mockResolvedValue(current)
+    vi.mocked(state.isCancellationRequested).mockResolvedValue(cancelled)
     const error = await run(0, 1).catch((caught: unknown) => caught)
 
     expect(state.markFailed).not.toHaveBeenCalled()
     expect(state.recordRetry).not.toHaveBeenCalled()
     expect(error).toBeInstanceOf(UnrecoverableError)
+  })
+
+  it("settles an active job when an internal cancellation left its generation processing", async () => {
+    const { state, run, queueAdd } = harness(async () => {
+      throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+    })
+
+    await expect(run(0, 1, "activating")).rejects.toBeInstanceOf(UnrecoverableError)
+    expect(state.markFailed).toHaveBeenCalledExactlyOnceWith({
+      job: job(),
+      stage: "activating",
+      errorCode: "KNOWLEDGE_PROCESSING_CANCELLED",
+    })
+    expect(state.recordRetry).not.toHaveBeenCalled()
+    expect(queueAdd).not.toHaveBeenCalled()
   })
 
   it("aborts sibling in-flight controllers for the same document generation on terminal failure", async () => {

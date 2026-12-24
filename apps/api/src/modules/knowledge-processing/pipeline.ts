@@ -1490,9 +1490,13 @@ export class KnowledgeProcessingScheduler {
       }
     } catch (error) {
       const stable = normalizeQueueProcessingFailure(error, controller.signal);
-      if (stable.code === "KNOWLEDGE_PROCESSING_CANCELLED") {
-        // Explicit cancellation or superseded generation: converge the queue
-        // job without overwriting PostgreSQL lifecycle state or retrying.
+      // A checkpoint mismatch can also report cancellation while the document
+      // is still processing. Only skip failure settlement for an inactive job.
+      if (
+        stable.code === "KNOWLEDGE_PROCESSING_CANCELLED" &&
+        (!(await this.state.isCurrentGeneration(job)) ||
+          (await this.state.isCancellationRequested(job)))
+      ) {
         throw new UnrecoverableError(stable.code);
       }
       const exhausted = isKnowledgeProcessingAttemptExhausted({
