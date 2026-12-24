@@ -96,6 +96,7 @@ import {
   latestReasoningLine,
   latestLiveToolId,
   liveActivityLabel,
+  splitUserMessageText,
   partitionAssistantParts,
   shouldShowThinking,
   shouldShowWorkStatus,
@@ -201,6 +202,47 @@ function ResultFile({ name, fileName, size, onOpen }: {
   )
 }
 
+function UserSteerMessage({ text, contentId, taskId, cloudMentionFiles, onOpenCloudFile, onOpenUrl, revealActions }: {
+  text: string
+  contentId: string
+  taskId: string
+  cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
+  onOpenCloudFile?: (file: LinkSenseCloudFile) => void
+  onOpenUrl?: (url: string) => Promise<void> | void
+  revealActions?: boolean
+}) {
+  const { t } = useTranslation()
+  const [actionsReady, setActionsReady] = useState(false)
+  const prompt = readPromptQuotes(text)
+  const actionsMounted = actionsReady || revealActions
+  return (
+    <div className="msg msg-user flex justify-end" onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
+      <div className="msg-user-content w-full flex flex-col items-end min-w-0">
+        <div className="msg-user-stack flex flex-col items-end min-w-0 max-w-[min(82%,596px)] [@container(max-width:440px)]:max-w-[90%] gap-2">
+          {prompt.quotes.map((quote, index) => (
+            <SentQuote key={quote + index} text={quote} />
+          ))}
+          {prompt.body && (
+            <div
+              className="bubble max-w-full min-h-9 px-[13px] py-2 rounded-2xl bg-bubble whitespace-pre-wrap [overflow-wrap:anywhere] text-[14px] leading-[22px]"
+              data-quote-content={contentId}
+            >
+              <MessageMentions text={prompt.body} taskId={taskId}
+                cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
+                onOpenUrl={onOpenUrl} />
+            </div>
+          )}
+        </div>
+        {actionsMounted && text && (
+          <div className="msg-actions flex items-center flex-wrap gap-0.5 min-h-7 opacity-0 pointer-events-none msg-user-actions justify-end">
+            <CopyAction text={text} label={t('chat.message.copyMessage')} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function MessageItem({
   message,
   outputTokens,
@@ -255,10 +297,7 @@ export function MessageItem({
   }, [citationsByNumber, onOpenCitation])
 
   if (message.role === 'user') {
-    const text = parts
-      .filter((p): p is TextPart => p.type === 'text')
-      .map((p) => p.text)
-      .join('')
+    const { text, steers } = splitUserMessageText(parts)
     const images = parts.filter((p): p is ImagePart => p.type === 'image')
     const files = parts.filter((p): p is FilePart => p.type === 'file')
     const cloudFiles = cloudFilesFromParts(parts, 'cloud.attachment')
@@ -266,6 +305,7 @@ export function MessageItem({
     const userHasActions = Boolean(text) || !hideMessageActions
     const actionsMounted = actionsReady || revealActions
     return (
+      <div className="flex flex-col gap-3.5 min-w-0">
       <div className="msg msg-user flex justify-end" onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
         <div className={`msg-user-content w-full flex flex-col items-end min-w-0${editing ? ' is-editing' : ''}`}>
           {editing ? (
@@ -356,6 +396,19 @@ export function MessageItem({
             </>
           )}
         </div>
+      </div>
+      {steers.map(steer => (
+        <UserSteerMessage
+          key={steer.partIndex}
+          text={steer.text}
+          contentId={`steer-${steer.partIndex}`}
+          taskId={message.task_id}
+          cloudMentionFiles={cloudMentionFiles}
+          onOpenCloudFile={onOpenCloudFile}
+          onOpenUrl={onOpenUrl}
+          revealActions={revealActions}
+        />
+      ))}
       </div>
     )
   }

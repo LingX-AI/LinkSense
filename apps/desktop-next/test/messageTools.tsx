@@ -19,7 +19,15 @@ const publishedCommand: Part = {
   status: 'completed', output: '{"content":[{"type":"text","text":"literal JSON"}]}',
   _meta: { toolOutputFormat: 'text' },
 }
+const steered: Message = {
+  id: 'steered', task_id: 't', role: 'user', agent: 'codex', status: 'done', created_at: '',
+  parts: [
+    { type: 'text', text: 'Original prompt' },
+    { type: 'text', text: '\n\nFollow-up guidance', _meta: { steer: true } },
+  ],
+}
 const messages: Message[] = [
+  steered,
   { id: 'finished', task_id: 't', role: 'assistant', agent: 'codex', status: 'done',
     created_at: '', parts: [compaction, publishedCommand] },
   { id: 'live', task_id: 't', role: 'assistant', agent: 'codex', status: 'streaming',
@@ -33,7 +41,7 @@ void i18n.init({ lng: 'en-US', resources: { 'en-US': { translation: enUS } } }).
       {messages.map(message =>
         <main id={message.id} key={message.id}>
           <MessageItem message={message} busy={message.status === 'streaming'} latest={true} editing={false}
-            hideMessageActions onEdit={noop} onCancelEdit={noop} onSubmitEdit={async () => false}
+            hideMessageActions={message.id !== 'steered'} onEdit={noop} onCancelEdit={noop} onSubmitEdit={async () => false}
             onRetry={noop} onContinue={noop} />
         </main>)}
     </I18nextProvider>,

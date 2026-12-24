@@ -14,6 +14,34 @@ export type WorkNarrativePart = Extract<
 >
 export type WorkStatusPart = Extract<Part, { type: 'thought' }>
 
+export interface UserMessageSteer {
+  partIndex: number
+  text: string
+}
+
+/**
+ * Local steering is stored on the original user message so the turn keeps its
+ * user/reply pairing. Keep those guidance parts out of the primary bubble so the
+ * transcript can show each sent message separately.
+ */
+export function splitUserMessageText(parts: readonly Part[]): {
+  text: string
+  steers: UserMessageSteer[]
+} {
+  let text = ''
+  const steers: UserMessageSteer[] = []
+  parts.forEach((part, partIndex) => {
+    if (part.type !== 'text') return
+    if (part._meta?.steer === true) {
+      const steerText = part.text.startsWith('\n\n') ? part.text.slice(2) : part.text
+      if (steerText.trim()) steers.push({ partIndex, text: steerText })
+      return
+    }
+    text += part.text
+  })
+  return { text, steers }
+}
+
 export type ToolActivityKind =
   | 'read'
   | 'search'

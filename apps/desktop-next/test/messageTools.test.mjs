@@ -36,6 +36,17 @@ test('tool disclosures show public commands and literal outputs while hiding pri
   page.setDefaultTimeout(5000)
   await page.goto(pathToFileURL(html).href)
 
+  const steered = page.locator('#steered')
+  await steered.locator('.msg-user').first().waitFor()
+  assert.equal(await steered.locator('.msg-user').count(), 2)
+  assert.deepEqual(await steered.locator('.bubble').allTextContents(), ['Original prompt', 'Follow-up guidance'])
+  assert.deepEqual(
+    await steered.locator('.bubble').evaluateAll(elements => elements.map(element => element.getAttribute('data-quote-content'))),
+    ['body', 'steer-1'],
+  )
+  await steered.locator('.msg-user').last().hover()
+  await steered.locator('.msg-user').last().getByRole('button', { name: 'Copy message' }).waitFor()
+
   const finished = page.locator('#finished')
   const work = finished.locator('.work-details-toggle')
   await work.waitFor().catch(error => { throw errors[0] ?? error })

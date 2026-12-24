@@ -24,6 +24,7 @@ import {
   toolStepCommand,
   toolStepSummary,
   splitStableStreamingText,
+  splitUserMessageText,
   streamingRevealStep,
   summarizeWorkDetails,
 } from '../src/renderer/src/messagePresentation.ts'
@@ -651,4 +652,20 @@ test('collapsed reasoning preview keeps only the latest non-empty line', () => {
   assert.equal(latestReasoningLine('first line\n  second line  \n'), 'second line')
   assert.equal(latestReasoningLine('single line'), 'single line')
   assert.equal(latestReasoningLine('   \n\n'), '')
+})
+
+
+test('steered guidance is split from the original user message', () => {
+  const image: Part = { type: 'image', mime_type: 'image/png', data: 'AA==' }
+  const result = splitUserMessageText([
+    { type: 'text', text: 'Initial request' },
+    image,
+    { type: 'text', text: '\n\nFirst follow-up', _meta: { steer: true } },
+    { type: 'text', text: '\n\nSecond follow-up', _meta: { steer: true } },
+  ])
+  assert.equal(result.text, 'Initial request')
+  assert.deepEqual(result.steers, [
+    { partIndex: 2, text: 'First follow-up' },
+    { partIndex: 3, text: 'Second follow-up' },
+  ])
 })
