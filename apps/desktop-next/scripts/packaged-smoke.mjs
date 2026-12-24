@@ -203,7 +203,7 @@ try {
   const row = page.locator('.provider-row').filter({ hasText: 'Codex' })
   await row.locator('button').click()
   await setup.locator('.settings-primary').click()
-  await setup.locator('progress').waitFor()
+  await setup.locator('[data-slot="progress"], progress, [role="progressbar"]').first().waitFor()
   await Promise.race([
     row.getByRole('switch').waitFor({ timeout: 670_000 }),
     setup.getByRole('alert').waitFor({ timeout: 670_000 }).then(async () => {
