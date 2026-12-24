@@ -303,7 +303,6 @@ body.sidebar-resize-active * {
 }
 .nav-item:is(.selected, [aria-current='page']) {
   background: color-mix(in srgb, var(--ls-text) 8.5%, transparent);
-  font-weight: 500;
 }
 .nav-item:is(.selected, [aria-current='page']):hover {
   background: color-mix(in srgb, var(--ls-text) 9.5%, transparent);
