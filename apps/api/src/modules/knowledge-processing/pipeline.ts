@@ -288,7 +288,7 @@ export class KnowledgePipelineProcessor {
         completedDuringStage = await this.embed(job, signal);
         break;
       case "indexing":
-        await this.index(job);
+        await this.index(job, signal);
         break;
       case "activating":
         await this.dependencies.documentLock.runExclusive(
@@ -835,7 +835,10 @@ export class KnowledgePipelineProcessor {
     return parents;
   }
 
-  private async index(job: KnowledgeProcessingJob): Promise<void> {
+  private async index(
+    job: KnowledgeProcessingJob,
+    signal?: AbortSignal,
+  ): Promise<void> {
     await this.dependencies.state.transition({
       job,
       stage: "indexing",
@@ -852,7 +855,7 @@ export class KnowledgePipelineProcessor {
       expectedEmbeddingProfileHash: checkpoint.embeddingProfileHash,
       expectedIndexIntegrityDigest: checkpoint.indexIntegrityDigest,
     });
-    await this.assertCanContinue(job);
+    await this.assertCanContinue(job, signal);
     await this.dependencies.state.transition({
       job,
       stage: "activating",
@@ -996,10 +999,11 @@ export class KnowledgePipelineProcessor {
     signal?: AbortSignal,
     allowCompleted = false,
   ): Promise<void> {
-    if (
-      signal?.aborted ||
-      (await this.dependencies.state.isCancellationRequested(job))
-    ) {
+    if (signal?.aborted) {
+      if (isKnowledgeProcessingError(signal.reason)) throw signal.reason;
+      throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
+    }
+    if (await this.dependencies.state.isCancellationRequested(job)) {
       throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
     }
     if (
@@ -1097,7 +1101,15 @@ export class RedisKnowledgeIndexingExecutor implements KnowledgeIndexingExecutor
     try {
       const result = await input.operation(operationSignal);
       if (lost.signal.aborted) throw indexingUnavailable();
+      if (input.signal?.aborted) {
+        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
+      }
       return result;
+    } catch (error) {
+      if (lost.signal.aborted && !input.signal?.aborted) {
+        throw indexingUnavailable();
+      }
+      throw error;
     } finally {
       stop.abort();
       await renewal;
@@ -1131,7 +1143,11 @@ export class RedisKnowledgeIndexingExecutor implements KnowledgeIndexingExecutor
         }
         if (acquired === "OK") return key;
       }
-      await delayWithCancellation(pollMs, signal);
+      try {
+        await delayWithCancellation(pollMs, signal);
+      } catch {
+        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
+      }
     }
   }
 
@@ -1143,29 +1159,22 @@ export class RedisKnowledgeIndexingExecutor implements KnowledgeIndexingExecutor
     stopSignal: AbortSignal;
     lost: AbortController;
   }): Promise<void> {
-    for (;;) {
-      try {
-        await abortableDelay(input.renewalMs, input.stopSignal);
-      } catch {
-        return;
-      }
-      try {
-        const renewed = await this.redis.eval(
+    await runLeaseRenewalLoop({
+      leaseMs: input.leaseMs,
+      renewalMs: input.renewalMs,
+      stopSignal: input.stopSignal,
+      renew: async () =>
+        this.redis.eval(
           renewDocumentLockScript,
           1,
           input.slotKey,
           input.token,
           String(input.leaseMs),
-        );
-        if (Number(renewed) !== 1) {
-          input.lost.abort();
-          return;
-        }
-      } catch {
-        input.lost.abort();
-        return;
-      }
-    }
+        ),
+      onLost: (cause) => {
+        input.lost.abort(indexingUnavailable(cause));
+      },
+    });
   }
 }
 
@@ -1252,11 +1261,24 @@ export class RedisKnowledgeDocumentLock implements KnowledgeDocumentLock {
     try {
       const result = await operation(operationSignal);
       if (lockLostController.signal.aborted) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_DOCUMENT_BUSY", {
-          retryable: true,
-        });
+        throw documentLockLostError();
+      }
+      if (signal?.aborted) {
+        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
       }
       return result;
+    } catch (error) {
+      if (lockLostController.signal.aborted && !signal?.aborted) {
+        // Our own lease was lost: surface a retryable lock conflict rather than
+        // a downstream abort side effect or a false user-cancellation signal.
+        throw documentLockLostError();
+      }
+      if (signal?.aborted && !isKnowledgeProcessingError(error)) {
+        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED", {
+          cause: error,
+        });
+      }
+      throw error;
     } finally {
       renewalController.abort();
       await renewal;
@@ -1280,29 +1302,22 @@ export class RedisKnowledgeDocumentLock implements KnowledgeDocumentLock {
     stopSignal: AbortSignal;
     lockLostController: AbortController;
   }): Promise<void> {
-    for (;;) {
-      try {
-        await abortableDelay(input.renewalMs, input.stopSignal);
-      } catch {
-        return;
-      }
-      try {
-        const renewed = await this.redis.eval(
+    await runLeaseRenewalLoop({
+      leaseMs: input.leaseMs,
+      renewalMs: input.renewalMs,
+      stopSignal: input.stopSignal,
+      renew: async () =>
+        this.redis.eval(
           renewDocumentLockScript,
           1,
           input.key,
           input.token,
           String(input.leaseMs),
-        );
-        if (Number(renewed) !== 1) {
-          input.lockLostController.abort();
-          return;
-        }
-      } catch {
-        input.lockLostController.abort();
-        return;
-      }
-    }
+        ),
+      onLost: (cause) => {
+        input.lockLostController.abort(documentLockLostError(cause));
+      },
+    });
   }
 }
 
@@ -1318,7 +1333,7 @@ export class KnowledgeProcessingScheduler {
     void,
     KnowledgeProcessingStage
   >[] = [];
-  private readonly activeControllers = new Map<string, AbortController>();
+  private readonly activeControllers = new Map<string, Set<AbortController>>();
   private readonly outerFailureConvergences = new Set<Promise<void>>();
   private readonly documentLock: KnowledgeDocumentLock;
 
@@ -1506,7 +1521,9 @@ export class KnowledgeProcessingScheduler {
     await this.documentLock.runExclusive(job.documentId, async () =>
       this.state.requestCancellation(job),
     );
-    this.activeControllers.get(documentGenerationKey(job))?.abort();
+    for (const active of this.activeControllers.get(documentGenerationKey(job)) ?? []) {
+      active.abort();
+    }
     await Promise.all(
       [this.queues, this.documentRebuildQueues].flatMap((queues) =>
         knowledgeProcessingStageSchema.options.map(async (stage) => {
@@ -1548,7 +1565,9 @@ export class KnowledgeProcessingScheduler {
     const job = parsedJob.data;
     const key = documentGenerationKey(job);
     const controller = new AbortController();
-    this.activeControllers.set(key, controller);
+    const keyControllers = this.activeControllers.get(key) ?? new Set<AbortController>();
+    keyControllers.add(controller);
+    this.activeControllers.set(key, keyControllers);
     try {
       if (stage === "indexing") {
         await this.documentLock.runExclusive(
@@ -1566,12 +1585,12 @@ export class KnowledgeProcessingScheduler {
         });
       }
     } catch (error) {
-      const stable = isKnowledgeProcessingError(error)
-        ? error
-        : new KnowledgeProcessingError(
-            "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
-            { cause: error, retryable: true },
-          );
+      const stable = normalizeQueueProcessingFailure(error, controller.signal);
+      if (stable.code === "KNOWLEDGE_PROCESSING_CANCELLED") {
+        // Explicit cancellation or superseded generation: converge the queue
+        // job without overwriting PostgreSQL lifecycle state or retrying.
+        throw new UnrecoverableError(stable.code);
+      }
       const exhausted = isKnowledgeProcessingAttemptExhausted({
         attemptsMade: queueJob.attemptsMade,
         attemptsStarted: queueJob.attemptsStarted,
@@ -1582,19 +1601,22 @@ export class KnowledgeProcessingScheduler {
           stage,
           errorCode: stable.code,
         });
-      } else {
-        const attempt = queueJob.attemptsMade + 1;
-        await this.state.recordRetry({
-          job,
-          stage,
-          attempt,
-          retryAt: new Date(Date.now() + retryDelayForAttempt(attempt)),
-        });
+        this.abortActiveDocumentJobs(job.documentId);
+        // BullMQ must never move a failed-lifecycle job back to delayed.
+        throw new UnrecoverableError(stable.code);
       }
-      if (!stable.retryable) throw new UnrecoverableError(stable.code);
+      const attempt = queueJob.attemptsMade + 1;
+      await this.state.recordRetry({
+        job,
+        stage,
+        attempt,
+        retryAt: new Date(Date.now() + retryDelayForAttempt(attempt)),
+      });
       throw stable;
     } finally {
-      if (this.activeControllers.get(key) === controller) {
+      const controllers = this.activeControllers.get(key);
+      controllers?.delete(controller);
+      if (controllers?.size === 0) {
         this.activeControllers.delete(key);
       }
     }
@@ -1696,8 +1718,9 @@ export class KnowledgeProcessingScheduler {
 
   private abortActiveDocumentJobs(documentId: string): void {
     const prefix = `${documentId}:`;
-    for (const [key, controller] of this.activeControllers) {
-      if (key.startsWith(prefix)) controller.abort();
+    for (const [key, controllers] of this.activeControllers) {
+      if (!key.startsWith(prefix)) continue;
+      for (const controller of controllers) controller.abort();
     }
   }
 }
@@ -1874,18 +1897,131 @@ function bullMqConnection(input: string): ConnectionOptions {
   };
 }
 
+function documentLockLostError(cause?: unknown): KnowledgeProcessingError {
+  return new KnowledgeProcessingError("KNOWLEDGE_DOCUMENT_BUSY", {
+    retryable: true,
+    ...(cause !== undefined ? { cause } : {}),
+  });
+}
+
+function normalizeQueueProcessingFailure(
+  error: unknown,
+  signal: AbortSignal,
+): KnowledgeProcessingError {
+  if (isKnowledgeProcessingError(error)) {
+    if (error.code === "KNOWLEDGE_DOCUMENT_BUSY" && !error.retryable) {
+      return documentLockLostError(error);
+    }
+    return error;
+  }
+  if (signal.aborted) {
+    return new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED", {
+      cause: error,
+    });
+  }
+  return new KnowledgeProcessingError(
+    "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
+    { cause: error, retryable: true },
+  );
+}
+
+async function runLeaseRenewalLoop(input: {
+  leaseMs: number;
+  renewalMs: number;
+  stopSignal: AbortSignal;
+  renew: () => Promise<unknown>;
+  onLost: (cause?: unknown) => void;
+}): Promise<void> {
+  let leaseExpiresAt = Date.now() + input.leaseMs;
+  let delayMs = input.renewalMs;
+  for (;;) {
+    try {
+      await abortableDelay(delayMs, input.stopSignal);
+    } catch {
+      return;
+    }
+    if (input.stopSignal.aborted) return;
+    const commandTimeoutMs = Math.max(
+      50,
+      Math.min(input.renewalMs, Math.floor(input.leaseMs / 3)),
+    );
+    let renewed: unknown;
+    try {
+      renewed = await runBoundedLeaseCommand(
+        input.renew(),
+        commandTimeoutMs,
+        input.stopSignal,
+      );
+    } catch (error) {
+      if (input.stopSignal.aborted) return;
+      const remainingMs = leaseExpiresAt - Date.now();
+      if (remainingMs <= 0) {
+        input.onLost(error);
+        return;
+      }
+      // Transient Redis transport/timeout errors get several retries inside the
+      // remaining lease TTL instead of aborting a healthy lease on first error.
+      delayMs = Math.max(
+        50,
+        Math.min(Math.floor(input.renewalMs / 2), Math.floor(remainingMs / 4)),
+      );
+      continue;
+    }
+    if (input.stopSignal.aborted) return;
+    if (Number(renewed) !== 1) {
+      // Redis explicitly reported missing key or token mismatch.
+      input.onLost();
+      return;
+    }
+    leaseExpiresAt = Date.now() + input.leaseMs;
+    delayMs = input.renewalMs;
+  }
+}
+
+async function runBoundedLeaseCommand<T>(
+  command: Promise<T>,
+  timeoutMs: number,
+  stopSignal: AbortSignal,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const guards = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("lease renewal command timed out")), timeoutMs);
+    timer.unref?.();
+    onAbort = () => reject(stopSignal.reason ?? new Error("lease renewal stopped"));
+    if (stopSignal.aborted) onAbort();
+    else stopSignal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([command, guards]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (onAbort !== undefined) {
+      stopSignal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
 async function abortableDelay(
   milliseconds: number,
   signal: AbortSignal,
 ): Promise<void> {
-  if (signal.aborted) throw signal.reason;
+  if (signal.aborted) {
+    throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED", {
+      cause: signal.reason,
+    });
+  }
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(resolve, milliseconds);
     signal.addEventListener(
       "abort",
       () => {
         clearTimeout(timer);
-        reject(signal.reason);
+        reject(
+          new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED", {
+            cause: signal.reason,
+          }),
+        );
       },
       { once: true },
     );
