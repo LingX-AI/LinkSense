@@ -89,6 +89,8 @@ import {
   saveNotificationPreferences,
 } from './notification-preferences'
 import type { NotificationPreferences } from '../shared/notification-preferences'
+import { loadTrayEnabled, saveTrayEnabled, trayPreferenceUpdate } from './tray-preferences'
+import { listWorkspaceSkillCommands } from './skill-commands'
 import { SessionRecoveryStore } from './session-recovery-store'
 import { resolveProjectFile } from './project-file-host'
 import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './project-tree'
@@ -168,6 +170,7 @@ const pendingSideChatActions = new Map<string, {
 }>()
 let coreGeneration = 0
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
+let trayEnabled = true
 let notifications: NotificationController | null = null
 let notificationPreferences: NotificationPreferences = { approval: true, completed: true }
 let sessionRecovery: SessionRecoveryStore | null = null
@@ -1028,6 +1031,15 @@ function showWindow(): void {
   win!.focus()
 }
 
+function activateAppWindow(): void {
+  if (windowShowMode() === 'inactive') {
+    showWindow()
+    return
+  }
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  showWindow()
+}
+
 nativeTheme.on('updated', () => {
   win?.setBackgroundColor(windowBackground())
 })
@@ -1365,6 +1377,16 @@ ipcMain.handle('runtime:cancel', (event, id: unknown) => {
   runtimes.cancel(localAgentIdSchema.parse(id))
 })
 
+ipcMain.handle('skills:commands', async (event, projectPath: unknown) => {
+  assertBrowserSender(event)
+  const bash = process.platform === 'win32' ? await windowsGitBash(process.env) : undefined
+  return listWorkspaceSkillCommands(
+    capabilityDirs.dataDir,
+    typeof projectPath === 'string' && path.isAbsolute(projectPath) ? projectPath : null,
+    bash ?? undefined,
+  )
+})
+
 ipcMain.handle('codex:capabilities', async (event, projectPath: unknown) => {
   assertBrowserSender(event)
   if (core) await bindRuntimes(core)
@@ -1382,9 +1404,11 @@ for (const channel of ['codex:capability-enabled', 'codex:capability-linked']) {
       throw new Error('CAPABILITY_UPDATE_FAILED')
     }
     // Reopen empty drafts only. In-flight turns keep their original permissions.
-    await core?.request('agent.refresh_model_drafts', {}).catch(() => {
-      console.warn('[main] Unable to refresh draft capabilities')
-    })
+    for (const agent of localAgentIdSchema.options) {
+      await core?.request('agent.refresh_model_drafts', { agent }).catch(() => {
+        console.warn('[main] Unable to refresh draft capabilities')
+      })
+    }
   })
 }
 
@@ -1550,6 +1574,20 @@ ipcMain.handle('app:notification-preferences:set', (event, input: unknown) => {
   saveNotificationPreferences(app.getPath('userData'), next)
   notificationPreferences = next
   return next
+})
+
+ipcMain.handle('app:tray-enabled', event => {
+  assertBrowserSender(event)
+  return trayEnabled
+})
+
+ipcMain.handle('app:tray-enabled:set', (event, input: unknown) => {
+  assertBrowserSender(event)
+  const { enabled } = trayPreferenceUpdate.parse(input)
+  saveTrayEnabled(app.getPath('userData'), enabled)
+  trayEnabled = enabled
+  desktopShell?.setTrayEnabled(enabled)
+  return enabled
 })
 
 ipcMain.handle('app:version', () => app.getVersion())
@@ -2416,7 +2454,9 @@ app.whenReady().then(async () => {
   linkSenseAutomations = new LinkSenseAutomationsClient(linkSense)
   linkSenseKnowledge = new LinkSenseKnowledgeClient(linkSense)
   linkSenseModels = new LinkSenseModelsClient(linkSense)
-  desktopShell = createDesktopShell(showWindow)
+  trayEnabled = loadTrayEnabled(app.getPath('userData'))
+  desktopShell = createDesktopShell(activateAppWindow)
+  desktopShell.setTrayEnabled(trayEnabled)
   createWindow()
   notificationPreferences = loadNotificationPreferences(app.getPath('userData'))
   notifications = createSystemNotificationController({

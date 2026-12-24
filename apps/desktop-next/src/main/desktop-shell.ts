@@ -1,4 +1,4 @@
-import { app, Menu, nativeImage, Tray } from 'electron'
+import { app, nativeImage, Tray } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import appIconPath from './assets/macos-icon-1024.png?asset'
@@ -31,15 +31,25 @@ export function createDesktopShell(showWindow: () => void) {
     })
   }
 
-  const tray = new Tray(trayImage)
-  tray.setToolTip('LinkSense')
-  const menu = Menu.buildFromTemplate([
-    { label: 'Open LinkSense', click: showWindow },
-    { type: 'separator' },
-    { label: 'Quit LinkSense', click: () => app.quit() },
-  ])
-  tray.setContextMenu(menu)
-  // Like v1, clicking the menu bar icon also brings the app forward.
-  tray.on('click', showWindow)
-  return { icon, tray, trayImage, menu, dispose: () => tray.destroy() }
+  let tray: Tray | null = null
+  return {
+    icon,
+    trayImage,
+    getTray: () => tray,
+    setTrayEnabled(enabled: boolean) {
+      if (!enabled) {
+        tray?.destroy()
+        tray = null
+        return
+      }
+      if (tray) return
+      tray = new Tray(trayImage)
+      tray.setToolTip('LinkSense')
+      tray.on('click', showWindow)
+    },
+    dispose: () => {
+      tray?.destroy()
+      tray = null
+    },
+  }
 }

@@ -366,7 +366,7 @@ function providerModel(provider: ModelProviderConfig, id: string): ModelProvider
     ?? (provider.source !== 'magpie' && provider.defaultModel === id && id ? { id, name: id } : undefined)
 }
 
-const effortOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
+const effortOrder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
 
 function constrainReasoningEffort(
   body: Record<string, unknown>,
@@ -481,6 +481,9 @@ function translateRequest(
     }),
   }
   const payload = translated.body
+  if (inbound === 'anthropic-messages' && isRecord(body.thinking) && body.thinking.type === 'disabled') {
+    payload.reasoning = { effort: 'none' }
+  }
   constrainReasoningEffort(payload, model)
   const limit = model.maxOutputTokens ?? (inbound === 'anthropic-messages' ? defaultAnthropicMaxTokens : undefined)
   if (limit && typeof payload.max_output_tokens === 'number') {

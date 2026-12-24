@@ -58,7 +58,8 @@ const bridgeEnvironmentSchema = z.strictObject({
   BRIDGE_WS_PORT: z.literal("0"),
 });
 const pathSchema = z.string().refine((value) => isAbsolute(value) && !value.includes("\0"));
-const effortSchema = reasoningEffortSchema.exclude(["ultra"]);
+import { harnessReasoningEffortSchema } from "./harness-v2-session.js";
+const effortSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "none"]);
 const settingsSchema = z.object({
   sessionId: z.uuid(),
   workspace: pathSchema,
@@ -77,7 +78,7 @@ const settingsSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
-  reasoningEffort: reasoningEffortSchema.optional(),
+  reasoningEffort: harnessReasoningEffortSchema.optional(),
   /** The owner's toolchain for DSH's builtin bash, read, write, and search tools. */
   toolEnvironment: z.strictObject({
     PATH: z.string().min(1),
@@ -682,7 +683,7 @@ export function toolProfile(settings: Settings, sessionsRoot: string, previousMo
   const plan = settings.collaborationMode === "plan";
   const desktop = settings.desktopApproval !== undefined;
   const reasoningEfforts = desktop && reasoningEffort === undefined
-    ? false : Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
+    ? false : Object.fromEntries(effortSchema.options.map((effort) => [effort === "none" ? "off" : effort, effort === "none" ? null : effort]));
   const effectiveContextWindow = contextWindow ?? 128_000;
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
@@ -780,7 +781,7 @@ export function toolProfile(settings: Settings, sessionsRoot: string, previousMo
         apiKeyEnv: "LINKSENSE_DSH_GATEWAY_TOKEN",
         baseURL: gatewayBaseUrl,
         models,
-        reasoning: reasoningEffort,
+        reasoning: reasoningEffort === "none" ? "off" : reasoningEffort,
         transport: "sse",
         retryPolicy: { mode: "normal", maxRetries: 0 },
       } } },

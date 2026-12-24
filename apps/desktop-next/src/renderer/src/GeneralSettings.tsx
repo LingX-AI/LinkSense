@@ -24,6 +24,9 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
   const [notifications, setNotifications] = useState<NotificationPreferences | null>(null)
   const [saving, setSaving] = useState<NotificationKind | null>(null)
   const [error, setError] = useState(false)
+  const [trayEnabled, setTrayEnabled] = useState<boolean | null>(null)
+  const [traySaving, setTraySaving] = useState(false)
+  const [trayError, setTrayError] = useState(false)
   const [savingAction, setSavingAction] = useState<RunningMessageAction | null>(null)
   const [actionError, setActionError] = useState(false)
 
@@ -33,8 +36,25 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
       next => { if (active) setNotifications(next) },
       () => { if (active) setError(true) },
     )
+    void window.linksense.trayEnabled().then(
+      next => { if (active) setTrayEnabled(next) },
+      () => { if (active) setTrayError(true) },
+    )
     return () => { active = false }
   }, [])
+
+  const changeTray = async () => {
+    if (trayEnabled === null || traySaving) return
+    setTraySaving(true)
+    setTrayError(false)
+    try {
+      setTrayEnabled(await window.linksense.setTrayEnabled(!trayEnabled))
+    } catch {
+      setTrayError(true)
+    } finally {
+      setTraySaving(false)
+    }
+  }
 
   const change = async (kind: NotificationKind) => {
     if (!notifications || saving) return
@@ -127,6 +147,30 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
             </SettingsSelect>
           </div>
           {actionError && <div className="settings-inline-error" role="alert">{t('runningMessages.preferenceFailed')}</div>}
+        </div>
+      </SettingsSection>
+      <SettingsSection
+        id="settings-menu-bar-heading"
+        title={t('settings.menuBar.title')}
+        description={t('settings.menuBar.description')}
+      >
+        <div className="settings-card">
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong id="settings-menu-bar-icon">{t('settings.menuBar.showIcon')}</strong>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="settings-switch"
+              aria-checked={trayEnabled === true}
+              aria-labelledby="settings-menu-bar-icon"
+              aria-busy={traySaving}
+              disabled={trayEnabled === null || traySaving}
+              onClick={() => void changeTray()}
+            ><span className="settings-switch-knob" /></button>
+          </div>
+          {trayError && <div className="settings-inline-error" role="alert">{t('settings.menuBar.error')}</div>}
         </div>
       </SettingsSection>
       <SettingsSection

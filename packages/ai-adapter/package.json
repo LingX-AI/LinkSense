@@ -57,6 +57,11 @@
       "types": "./dist/next-step-suggestion.d.ts",
       "import": "./dist/next-step-suggestion.js"
     },
+    "./desktop-skills": {
+      "development": "./src/desktop-skills.ts",
+      "types": "./dist/desktop-skills.d.ts",
+      "import": "./dist/desktop-skills.js"
+    },
     "./workspace-sandbox": {
       "development": "./src/workspace-sandbox.ts",
       "types": "./dist/workspace-sandbox.d.ts",

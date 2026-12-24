@@ -5,6 +5,8 @@ import type { HarnessV2, HarnessV2Skill } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
 import type { ModelMessage, ToolApprovalResponse, ToolSet } from "@ai-sdk/provider-utils";
 import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind } from "@linksense/shared";
+
+export const harnessReasoningEffortSchema = reasoningEffortSchema.or(z.literal("none"));
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
@@ -97,7 +99,7 @@ export const sessionConfigurationSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
-  reasoningEffort: reasoningEffortSchema.optional(),
+  reasoningEffort: harnessReasoningEffortSchema.optional(),
   mcpServers: mcpServerSchema.optional(),
 });
 

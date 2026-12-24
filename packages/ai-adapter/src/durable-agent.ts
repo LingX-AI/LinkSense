@@ -5,7 +5,7 @@ import type {
   HarnessAgentMcpServerConfig,
 } from "@ai-sdk/harness/agent";
 import type { Context, Experimental_SandboxSession, ToolSet } from "@ai-sdk/provider-utils";
-import type { reasoningEffortSchema } from "@linksense/shared";
+import type { harnessReasoningEffortSchema } from "./harness-v2-session.js";
 import type { z } from "zod";
 
 type HarnessAgentConstructorSettings = ConstructorParameters<
@@ -36,7 +36,7 @@ export type DurableGoal = {
  */
 export type DurableHarnessSessionContextBase = {
   readonly model: string;
-  readonly reasoningEffort: z.infer<typeof reasoningEffortSchema>;
+  readonly reasoningEffort: z.infer<typeof harnessReasoningEffortSchema>;
   readonly gatewayBaseUrl: string;
   readonly gatewayToken: string;
   readonly sandboxId?: string | undefined;

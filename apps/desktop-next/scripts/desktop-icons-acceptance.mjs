@@ -55,7 +55,7 @@ try {
       .map(([x, y]) => pixel(desktop.trayImage, x * scale, y * scale, scale)[3]))
     return { tile, mask, icon: desktop.icon.getSize(), tray: desktop.trayImage.getSize(), scales: desktop.trayImage.getScaleFactors(),
       template: desktop.trayImage.isTemplateImage(), dockIconSet: fixture.dockIconSet,
-      bounds: desktop.tray.getBounds(), menu: desktop.menu.items.map(item => item.label), name: electron.app.getName() }
+      bounds: desktop.getTray().getBounds(), name: electron.app.getName() }
   }, fixturePath)
   assert.deepEqual(state.icon, { width: 1024, height: 1024 })
   if (process.platform === 'darwin') {
@@ -73,17 +73,25 @@ try {
     assert.deepEqual(state.scales, [1, 2])
     assert.ok(state.bounds.width > 0 && state.bounds.height > 0, 'Real menu bar item must be installed')
   }
-  assert.deepEqual(state.menu, ['Open LinkSense', '', 'Quit LinkSense'])
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
   assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false)
-  await application.evaluate((_, file) => { const { desktop } = process.getBuiltinModule('module').createRequire(file)(file); desktop.menu.items[0].click() }, fixturePath)
+  await application.evaluate((_, file) => { process.getBuiltinModule('module').createRequire(file)(file).desktop.getTray().emit('click') }, fixturePath)
   assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true)
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].destroy())
-  await application.evaluate((_, file) => { process.getBuiltinModule('module').createRequire(file)(file).desktop.tray.emit('click') }, fixturePath)
+  await application.evaluate((_, file) => { process.getBuiltinModule('module').createRequire(file)(file).desktop.getTray().emit('click') }, fixturePath)
   assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
-  await application.evaluate((_, file) => { process.getBuiltinModule('module').createRequire(file)(file).desktop.dispose() }, fixturePath)
-  assert.equal(await application.evaluate((_, file) => process.getBuiltinModule('module').createRequire(file)(file).desktop.tray.isDestroyed(), fixturePath), true)
-  console.log(JSON.stringify({ passed: true, ...state, openRestoresWindow: true, clickReopensWindow: true, cleanup: true }))
+  const toggles = await application.evaluate((_, file) => {
+    const { desktop } = process.getBuiltinModule('module').createRequire(file)(file)
+    desktop.setTrayEnabled(false)
+    const hidden = desktop.getTray() === null
+    desktop.setTrayEnabled(true)
+    const shown = desktop.getTray() !== null
+    const handle = desktop.getTray()
+    desktop.dispose()
+    return { hidden, shown, destroyed: handle.isDestroyed() }
+  }, fixturePath)
+  assert.deepEqual(toggles, { hidden: true, shown: true, destroyed: true })
+  console.log(JSON.stringify({ passed: true, ...state, clickRestoresWindow: true, clickReopensWindow: true, toggles }))
 } finally {
   await application?.close()
   await rm(directory, { recursive: true, force: true })

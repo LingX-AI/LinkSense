@@ -23,6 +23,7 @@ app.whenReady().then(() => {
     app.dock.setIcon = image => { dockIconSet = true; setIcon(image) }
   }
   desktop = createDesktopShell(show)
+  desktop.setTrayEnabled(true)
   show()
 })
 app.on('window-all-closed', () => {})

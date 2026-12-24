@@ -537,6 +537,8 @@ export interface LinkSenseApi {
     kind: import('./notification-preferences').NotificationKind,
     enabled: boolean,
   ): Promise<import('./notification-preferences').NotificationPreferences>
+  trayEnabled(): Promise<boolean>
+  setTrayEnabled(enabled: boolean): Promise<boolean>
   setAttentionBadge(count: number): Promise<number>
   sessionRecoveryStatus(): Promise<import('./session-recovery').SessionRecoveryStatus>
   sessionRecoveryAcknowledge(taskId?: string): Promise<import('./session-recovery').SessionRecoveryStatus>
@@ -561,6 +563,7 @@ export interface LinkSenseApi {
   openProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Inventory from the public Codex App Server used by the official desktop host. */
+  skillCommands(projectPath?: string | null): Promise<{ name: string; description: string }[]>
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
   installLocalRuntime(agent: AgentId): Promise<RuntimeResult>
   cancelLocalRuntime(agent: AgentId): Promise<void>

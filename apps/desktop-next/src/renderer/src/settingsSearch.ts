@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import { cloudAgentName } from './taskStart.ts'
 
 const extraKeys: Partial<Record<string, readonly string[]>> = {
-  general: ['appearance.language', 'settings.notifications.title', 'settings.webGeneral'],
+  general: ['appearance.language', 'settings.notifications.title', 'settings.menuBar.title', 'settings.menuBar.showIcon', 'settings.webGeneral'],
   connection: ['settings.linksense.serverUrlAria', 'settings.linksense.desktopSignIn'],
   device: [
     'settings.computer.heading', 'settings.computer.accessibility',

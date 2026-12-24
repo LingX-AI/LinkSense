@@ -976,6 +976,12 @@ export const enUS = {
       completed: "Local task completed",
       error: "Unable to read or save notification settings.",
     },
+    menuBar: {
+      title: "Menu bar & taskbar",
+      description: "Show the LinkSense icon in the macOS menu bar or Windows system tray. Click it to bring LinkSense to the front.",
+      showIcon: "Show menu bar icon",
+      error: "Unable to read or save the menu bar icon setting.",
+    },
     handoff: {
       waiting: "Syncing to Web",
       shared: "Available on Web",
@@ -1683,7 +1689,7 @@ export const enUS = {
         persistent: 'Persistent',
         providerDefault: 'Provider default',
         minimal: "Minimal",
-        low: "Light",
+        low: "Low",
         medium: "Medium",
         high: "High",
         xhigh: "Extra High",

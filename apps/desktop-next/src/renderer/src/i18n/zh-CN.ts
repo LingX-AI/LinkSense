@@ -975,6 +975,12 @@ export const zhCN: Messages = {
       completed: "本机任务完成",
       error: "无法读取或保存通知设置。",
     },
+    menuBar: {
+      title: "菜单栏与任务栏",
+      description: "在 macOS 顶部菜单栏或 Windows 系统托盘显示 LinkSense 图标。点击图标即可将 LinkSense 带到最上层。",
+      showIcon: "显示应用图标",
+      error: "无法读取或保存菜单栏图标设置。",
+    },
     handoff: {
       waiting: "正在同步到 Web",
       shared: "已在 Web 共享",
@@ -1670,7 +1676,7 @@ export const zhCN: Messages = {
         persistent: '持续',
         providerDefault: '跟随提供商',
         minimal: "最小",
-        low: "轻量",
+        low: "低",
         medium: "中",
         high: "高",
         xhigh: "超高",

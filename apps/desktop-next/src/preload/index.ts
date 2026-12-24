@@ -246,6 +246,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('file:reveal', taskId, reference) as Promise<void>
   },
 
+  skillCommands(projectPath?: string | null) {
+    return ipcRenderer.invoke('skills:commands', projectPath ?? null)
+  },
+
   codexCapabilities(projectPath = null) {
     return ipcRenderer.invoke('codex:capabilities', projectPath)
   },
@@ -299,6 +303,14 @@ const api: LinkSenseApi = {
 
   setNotificationPreference(kind, enabled) {
     return ipcRenderer.invoke('app:notification-preferences:set', { kind, enabled })
+  },
+
+  trayEnabled() {
+    return ipcRenderer.invoke('app:tray-enabled')
+  },
+
+  setTrayEnabled(enabled) {
+    return ipcRenderer.invoke('app:tray-enabled:set', { enabled })
   },
 
   setAttentionBadge(count) {

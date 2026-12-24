@@ -4,11 +4,9 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   aiHarnessCapabilities,
-  alternativeHarnessReasoningProfile,
-  genericModelReasoningProfile,
+  genericReasoningEffortValues,
   isSensitiveFileChangePath,
   type AiHarnessKind,
-  reasoningEffortSchema,
 } from '@linksense/shared'
 import type {
   HarnessPrompt, HarnessToolApproval, HarnessTurn, HarnessTurnEvent, SessionInput,
@@ -26,6 +24,7 @@ import { localToolKind, turnSteeringEvent, turnPermissionModeEvent, type LocalPe
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
+import { expandSkillPrompt } from '../skill-prompt.ts'
 import { array, object, selectOption, string, type NativeDriver, type ObjectValue, type OpenParams, type RuntimeSink } from './protocol.ts'
 
 const persistedSession = z.strictObject({
@@ -35,6 +34,7 @@ const persistedSession = z.strictObject({
   native: z.string(),
 })
 type Agent = AiHarnessKind
+type EffortLevel = NonNullable<SessionInput['reasoningEffort']>
 type ActiveTurn = Pick<HarnessTurn, 'stream' | 'steer' | 'close'> & {
   exportCheckpoint(): PromiseLike<unknown>
 }
@@ -72,17 +72,24 @@ function permissionModeFor(agent: Agent, value: unknown): LocalPermissionMode | 
   }
 }
 
-function modelEfforts(agent: Agent, model: ModelProviderModel | undefined) {
-  const supported = model?.reasoning?.levels.flatMap(value => {
-    const result = reasoningEffortSchema.safeParse(value)
-    return result.success ? [result.data] : []
-  })
-  if (model?.reasoning && !supported?.length) return null
-  const fallback = reasoningEffortSchema.safeParse(model?.reasoning?.defaultLevel)
-  return alternativeHarnessReasoningProfile({
-    supported_reasoning_efforts: supported?.length ? supported : genericModelReasoningProfile.supported_reasoning_efforts,
-    default_reasoning_effort: fallback.data ?? genericModelReasoningProfile.default_reasoning_effort,
-  }, agent)
+const effortOrder = ['none', 'minimal', ...genericReasoningEffortValues, 'ultra'] as const
+
+/** Keep the model's declared effort levels (including `none`), intersected with what the harness dispatches. */
+export function modelEfforts(agent: Agent, model: ModelProviderModel | undefined) {
+  const allowed = (value: string): value is EffortLevel => value === 'none'
+    || ((genericReasoningEffortValues as readonly string[]).includes(value) || value === 'minimal') &&
+      value !== 'ultra' && !(agent === 'claude' && value === 'minimal')
+  const levels: readonly string[] = model?.reasoning?.levels ?? genericReasoningEffortValues
+  const declared = levels.filter(allowed)
+  const supported: EffortLevel[] = effortOrder.filter(value => allowed(value) && declared.includes(value))
+  if (!supported.length) return null
+  const defaultLevel = model?.reasoning?.defaultLevel
+  return {
+    supported_reasoning_efforts: supported,
+    default_reasoning_effort: defaultLevel && allowed(defaultLevel) && supported.includes(defaultLevel)
+      ? defaultLevel
+      : model?.reasoning ? supported[supported.length - 1] : 'medium',
+  }
 }
 
 function userPrompt(blocks: ObjectValue[], allowImages: boolean) {
@@ -284,7 +291,7 @@ export class HarnessDriver implements NativeDriver {
       this.applyProvider(provider)
       const model = provider.models.find(item => item.id === provider.defaultModel)
       const imageInput = this.agent !== 'dsh' && model?.supportsImageInput !== false
-      const { prompt, attachments } = userPrompt(input, imageInput)
+      const rawPrompt = userPrompt(input, imageInput)
       const scratch = join(this.options.dataDir, 'harness-v2', 'active')
       await mkdir(scratch, { recursive: true, mode: 0o700 })
       runtimeHome = await mkdtemp(join(scratch, this.agent + '-'))
@@ -306,6 +313,8 @@ export class HarnessDriver implements NativeDriver {
           this.emitSkills(skills)
         }
       }
+      const prompt = this.expandPrompt(rawPrompt, skills ?? [])
+      const attachments = rawPrompt.attachments
       const turn = await this.openTurn(this.agent, {
         sessionId: this.sessionId, workspace: params.cwd, runtimeHome, nativeHistoryPath,
         gatewayBaseUrl: provider.baseUrl, gatewayToken: provider.apiKey,
@@ -462,7 +471,7 @@ export class HarnessDriver implements NativeDriver {
         ...this.options.environment,
         ...(scratch && { HOME: scratch }),
       }, bashPath: this.options.bashPath, signal, includeReferenceFiles: turnHome !== undefined }
-      const { readProjectHarnessSkills, readLinkedHarnessSkills } = await import('@linksense/ai-adapter')
+      const { readProjectHarnessSkills, readLinkedHarnessSkills } = await import('@linksense/ai-adapter/desktop-skills')
       const results = await Promise.allSettled([
         readProjectHarnessSkills({ ...options, workspace }),
         scratch && folders.length ? readLinkedHarnessSkills({ ...options, folders, runtimeHome: scratch }) : Promise.resolve([]),
@@ -473,6 +482,17 @@ export class HarnessDriver implements NativeDriver {
     } finally {
       if (scratch && !turnHome) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
     }
+  }
+
+  private expandPrompt(raw: { prompt: HarnessPrompt; attachments: string[] }, skills: NonNullable<SessionInput['host']>['skills']): HarnessPrompt {
+    if (typeof raw.prompt === 'string') return expandSkillPrompt(raw.prompt, skills ?? [])
+    return raw.prompt.map(message => {
+      if (message.role !== 'user' || typeof message.content === 'string') return message
+      return {
+        ...message,
+        content: message.content.map(part => part.type === 'text' ? { ...part, text: expandSkillPrompt(part.text, skills ?? []) } : part),
+      }
+    })
   }
 
   private emitSkills(skills: NonNullable<SessionInput['host']>['skills']) {
@@ -511,7 +531,7 @@ export class HarnessDriver implements NativeDriver {
     return modelEfforts(this.agent, this.catalog?.models.find(model => model.id === this.values.model))
   }
 
-  private effort() {
+  private effort(): EffortLevel | undefined {
     const profile = this.efforts()
     return profile?.supported_reasoning_efforts.find(effort => effort === this.values.thought_level)
       ?? profile?.default_reasoning_effort

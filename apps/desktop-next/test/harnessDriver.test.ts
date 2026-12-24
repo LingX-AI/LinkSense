@@ -588,7 +588,7 @@ test('model changes preserve explicitly selected reasoning without treating fall
     await driver.configure('model', 'fixed')
     assert.equal(effort(), 'low')
     await driver.configure('model', 'plain')
-    assert.equal(effort(), undefined)
+    assert.equal(effort(), 'none')
     await driver.configure('model', 'flexible')
     assert.equal(effort(), 'high')
 
