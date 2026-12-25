@@ -329,6 +329,41 @@ const start = {
 };
 const statusEvent = "conversation.status.changed";
 
+it("keeps final tool outcomes, ignoring preliminary results and duplicate calls", async () => {
+  const readStream = async () => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        const call = { toolCallId: "call-1", toolName: "grep" };
+        yield { type: "tool-call", ...call };
+        yield { type: "tool-result", ...call, preliminary: true };
+        yield { type: "tool-error", ...call, error: new Error("private") };
+        yield { type: "tool-call", ...call };
+        yield { type: "tool-output-denied", toolCallId: "call-2", toolName: "shell" };
+        yield { type: "tool-result", toolCallId: "call-3", toolName: "shell", output: { exitCode: 7, output: "private" } };
+        yield { type: "finish", finishReason: "stop" };
+      },
+    },
+    text: Promise.resolve("Recovered"),
+  });
+  const { controller, deliveredEvents, terminalDelivered } = await createController({
+    supervisorOverrides: { readStream },
+  });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await terminalDelivered;
+    expect(deliveredEvents.filter(e => typeof e.eventType === "string" && e.eventType.startsWith("conversation.tool."))).toMatchObject([
+      { eventType: "conversation.tool.started", payload: { activity: "search" } },
+      { eventType: "conversation.tool.completed", payload: { activity: "search", outcome: "failed" } },
+      { eventType: "conversation.tool.completed", payload: { activity: "command", outcome: "denied" } },
+      { eventType: "conversation.tool.completed", payload: { activity: "command", outcome: "failed" } },
+    ]);
+    expect(JSON.stringify(deliveredEvents)).not.toContain("private");
+    expect(deliveredEvents.at(-1)).toMatchObject({ payload: { turn_status: "completed" } });
+  } finally {
+    await controller.close();
+  }
+});
+
 it("converges an active turn when its durable session lease is revoked even if stream and drive hang", async () => {
   const readStream = vi.fn(async () => ({
     fullStream: {
@@ -835,6 +870,54 @@ it("does not erase active writes when cancellation stalls during deletion", asyn
     vi.useRealTimers();
     cancellation.resolve();
     await controller.close();
+  }
+});
+
+it("stops the pending stream reader if the local drive rejects without writing a finish record", async () => {
+  const readerClosed = vi.fn();
+  const readStream = async (_sessionId: string, _start: unknown, signal: AbortSignal) => ({
+    fullStream: { async *[Symbol.asyncIterator]() {
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      readerClosed();
+      yield { type: "abort" };
+    } },
+    text: Promise.resolve(""),
+  });
+  const drive = vi.fn(async () => { throw new Error("unexpected status 504 Gateway Timeout"); });
+  const c = await createController({ supervisorOverrides: { readStream, drive } });
+  try {
+    await c.controller.handleConversationRequest(start);
+    await vi.waitFor(() => expect(readerClosed).toHaveBeenCalledOnce());
+    await c.terminalDelivered;
+    expect(c.deliveredEvents.filter(e => e.eventType === statusEvent)).toMatchObject([
+      { payload: { turn_status: "failed", error_code: "model_provider_timeout" } },
+    ]);
+    expect(c.supervisor.prompt).toHaveBeenCalledOnce();
+    expect(drive).toHaveBeenCalledOnce();
+  } finally {
+    await c.controller.close();
+  }
+});
+
+it("reports only the model failure code when a durable stream fails after a tool call", async () => {
+  const readStream = async () => ({
+    fullStream: { async *[Symbol.asyncIterator]() {
+      yield { type: "tool-call", toolName: "shell", toolCallId: "call" };
+      yield { type: "error", error: { message: 'unexpected status 502 Bad Gateway: {"error":{"code":"model_provider_unavailable","message":"private"}}' } };
+    } },
+    text: Promise.resolve(""),
+  });
+  const c = await createController({ supervisorOverrides: { readStream } });
+  try {
+    await c.controller.handleConversationRequest(start);
+    await c.terminalDelivered;
+    expect(c.deliveredEvents.filter(e => e.eventType === statusEvent)).toMatchObject([
+      { payload: { turn_status: "failed", error_code: "model_provider_unavailable" } },
+    ]);
+    expect(JSON.stringify(c.deliveredEvents)).not.toContain("private");
+    expect(c.supervisor.prompt).toHaveBeenCalledTimes(1);
+  } finally {
+    await c.controller.close();
   }
 });
 

@@ -7,6 +7,11 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./harness-events": {
+      "development": "./src/harness-events.ts",
+      "types": "./dist/harness-events.d.ts",
+      "import": "./dist/harness-events.js"
+    },
     "./pi-session": {
       "development": "./src/pi-session.ts",
       "types": "./dist/pi-session.d.ts",

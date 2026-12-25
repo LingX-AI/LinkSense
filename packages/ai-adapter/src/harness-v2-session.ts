@@ -4,10 +4,11 @@ import { isAbsolute } from "node:path";
 import type { HarnessV2 } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
 import type { ToolSet } from "@ai-sdk/provider-utils";
-import { coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind } from "@linksense/shared";
+import { coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type HarnessToolOutcome } from "@linksense/shared";
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
+import { harnessToolOutcome } from "./harness-events.js";
 import { connectCoreMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
 import { gitBashPath, type createWorkspaceSandbox } from "./workspace-sandbox.js";
@@ -54,7 +55,7 @@ export type HarnessTurnEvent =
   | { type: "stream-start" }
   | { type: "text-delta"; id: string; delta: string }
   | { type: "tool-call"; toolCallId: string; toolName: string }
-  | { type: "tool-result"; toolCallId: string; toolName: string; isError: boolean }
+  | { type: "tool-result"; toolCallId: string; toolName: string; outcome: HarnessToolOutcome }
   | { type: "finish"; finishReason: FinishReason };
 
 export type HarnessTurn = {
@@ -240,17 +241,16 @@ export async function openHarnessV2Session(options: {
                   break;
                 case "tool-result":
                 case "tool-error":
-                case "tool-output-denied":
-                  emit({
-                    type: "tool-result", toolCallId: part.toolCallId,
-                    toolName: part.toolName, isError: part.type !== "tool-result",
-                  });
+                case "tool-output-denied": {
+                  const outcome = harnessToolOutcome(part);
+                  if (outcome) emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, outcome });
                   break;
+                }
                 case "tool-approval-request":
                   if (!part.isAutomatic) throw new Error("Interactive tool approval is unsupported");
                   break;
                 case "error":
-                  throw part.error instanceof Error ? part.error : new Error("Harness stream failed");
+                  throw part.error instanceof Error ? part.error : new Error("Harness stream failed", { cause: part.error });
                 case "abort":
                   throw new Error("Harness turn aborted");
                 case "finish":

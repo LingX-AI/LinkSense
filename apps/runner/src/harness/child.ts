@@ -2,22 +2,21 @@ import { createWriteStream } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
+import { harnessModelFailure, toolActivityKind } from "@linksense/ai-adapter/harness-events";
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { coreMcpServerKey } from "@linksense/shared";
+import { coreMcpServerKey, maxHarnessToolEvents, type HarnessToolActivity, type HarnessToolOutcome } from "@linksense/shared";
 
 import {
   harnessChildInputSchema,
   harnessNativeHistoryFile,
   harnessResumeStateSchema,
-  maxHarnessDeltaCharacters,
-  maxHarnessToolEvents,
+  harnessTextChunks,
   maxHarnessTextCharacters,
   readHarnessFrames,
-  toolActivityKind,
+  toolCallKey,
   writeHarnessFrame,
   type HarnessChildInput,
   type HarnessChildOutput,
-  type HarnessToolActivityKind,
 } from "./protocol.js";
 
 const controller = new AbortController();
@@ -174,8 +173,8 @@ try {
       let toolEvents = 0;
       const reportTool = (
         toolCallId: string,
-        status: "started" | "completed" | "failed",
-        kind: HarnessToolActivityKind,
+        status: "started" | HarnessToolOutcome,
+        kind: HarnessToolActivity,
       ) => {
         if (++toolEvents > maxHarnessToolEvents) {
           failed = true;
@@ -183,7 +182,7 @@ try {
           return;
         }
         pendingWrites = pendingWrites.then(() => writeHarnessFrame(output, {
-          type: "tool", toolCallId: toolCallId.slice(0, 200), status, kind,
+          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind,
         })).catch(() => {
           failed = true;
           controller.abort();
@@ -202,13 +201,7 @@ try {
             controller.abort();
             return;
           }
-          for (let start = 0; start < delta.length;) {
-            let end = Math.min(start + maxHarnessDeltaCharacters, delta.length);
-            // Do not split UTF-16 surrogate pairs into separate rendered deltas.
-            const boundary = delta.charCodeAt(end);
-            if (boundary >= 0xdc00 && boundary <= 0xdfff) end -= 1;
-            const chunk = delta.slice(start, end);
-            start = end;
+          for (const chunk of harnessTextChunks(delta)) {
             pendingWrites = pendingWrites.then(async () => {
               await writeHarnessFrame(output, { type: "text", delta: chunk });
               pendingCharacters -= chunk.length;
@@ -226,11 +219,7 @@ try {
         } else if (part.type === "tool-call") {
           reportTool(part.toolCallId, "started", toolActivityKind(part.toolName));
         } else if (part.type === "tool-result") {
-          reportTool(
-            part.toolCallId,
-            part.isError === true ? "failed" : "completed",
-            toolActivityKind(part.toolName),
-          );
+          reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName));
         }
       };
       if (command.type === "compact") throw new Error("Harness compaction is not supported");
@@ -258,9 +247,9 @@ try {
       if (!stopped) await session.close();
     }
   }
-} catch {
+} catch (error) {
   // Only the stable, redacted outcome is allowed through the child pipe.
-  const result: HarnessChildOutput = { type: "failed" };
+  const result: HarnessChildOutput = { type: "failed", errorCode: harnessModelFailure(error) };
   await writeHarnessFrame(output, result).catch(() => undefined);
 } finally {
   process.stdin.destroy();

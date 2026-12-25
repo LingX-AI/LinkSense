@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
 
+import { toolActivityKind } from "@linksense/ai-adapter/harness-events";
 import { z } from "zod";
 
 import {
   AI_HARNESS_TURN_FAILED,
+  RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   aiHarnessKindSchema,
+  harnessToolActivitySchema,
+  harnessToolItemPrefix,
   runnerHarnessUsageSchema,
   type AiHarnessKind,
   type HarnessGoalOutcome,
+  type HarnessToolOutcome,
+  type ModelGatewayFailureCode,
   type RunnerHarnessTurnEvent,
   type RunnerHarnessUsage,
 } from "@linksense/shared";
@@ -16,8 +22,7 @@ import type {
   RunnerEventOutboxDeliveryInput,
   RunnerEventOutboxEntry,
 } from "../workspace/event-outbox.js";
-
-export type DurableToolActivity = "command" | "read" | "write" | "search" | "other";
+import { harnessTextChunks, toolCallKey } from "./protocol.js";
 
 const terminalStatusSchema = z.enum(["completed", "interrupted", "failed"]);
 type TerminalStatus = z.infer<typeof terminalStatusSchema>;
@@ -33,7 +38,7 @@ const durableProjectionStateSchema = z.strictObject({
   tools: z.record(
     z.string(),
     z.strictObject({
-      activity: z.enum(["command", "read", "write", "search", "other"]),
+      activity: harnessToolActivitySchema,
       started: z.boolean(),
       completed: z.boolean(),
     }),
@@ -166,32 +171,40 @@ export class DurableTurnProjector {
       throw new Error("durable text diverged from projected prefix");
     }
     if (fullText.length === confirmed.length) return;
-    const suffix = fullText.slice(confirmed.length);
-    const start = confirmed.length;
-    const end = fullText.length;
-    const deliveryId = durableDeliveryId(`text-delta:${this.identity()}:${start}:${end}`);
-    const event: RunnerHarnessTurnEvent = {
-      harness: this.options.harness,
-      turnId: this.state.turnId,
-      runtimeGeneration: this.state.runtimeGeneration,
-      ...this.bindingEpochField(),
-      eventType: "conversation.message.delta",
-      visibility: "user_visible",
-      payload: { schema_version: 1, item_id: this.state.turnId, delta: suffix },
-    };
-    await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
-    this.state.confirmedText = fullText;
-    if (!this.state.accountedTextDeliveryIds.includes(deliveryId)) {
-      this.state.accountedTextDeliveryIds.push(deliveryId);
+    let start = confirmed.length;
+    const batch: RunnerEventOutboxDeliveryInput[] = [];
+    for (const delta of harnessTextChunks(fullText.slice(start))) {
+      const end = start + delta.length;
+      const deliveryId = durableDeliveryId(`text-delta:${this.identity()}:${start}:${end}`);
+      batch.push({
+        deliveryId,
+        event: {
+          harness: this.options.harness,
+          turnId: this.state.turnId,
+          runtimeGeneration: this.state.runtimeGeneration,
+          ...this.bindingEpochField(),
+          eventType: "conversation.message.delta",
+          visibility: "user_visible",
+          payload: { schema_version: 1, item_id: this.state.turnId, delta },
+        },
+      });
+      start = end;
+      if (batch.length === RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT || end === fullText.length) {
+        const deliveries = batch.splice(0);
+        await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, deliveries);
+        this.state.accountedTextDeliveryIds.push(...deliveries.map(entry => entry.deliveryId));
+        this.state.confirmedText = fullText.slice(0, end);
+        await this.persist();
+      }
     }
-    await this.persist();
   }
 
-  async toolStarted(toolCallId: string, toolName: string): Promise<void> {
+  async toolStarted(rawId: string, toolName: string): Promise<void> {
+    const toolCallId = toolCallKey(rawId);
     this.assertOpen();
     const existing = this.state.tools[toolCallId];
-    if (existing?.started) return;
-    const activity = activityForToolName(toolName);
+    if (this.state.terminal || existing?.started || existing?.completed) return;
+    const activity = toolActivityKind(toolName);
     const deliveryId = durableDeliveryId(`tool-started:${this.identity()}:${toolCallId}`);
     const event: RunnerHarnessTurnEvent = {
       harness: this.options.harness,
@@ -200,18 +213,19 @@ export class DurableTurnProjector {
       ...this.bindingEpochField(),
       eventType: "conversation.tool.started",
       visibility: "user_visible",
-      payload: { schema_version: 1, item_id: toolItemId(toolCallId), activity },
+      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
-    this.state.tools[toolCallId] = { activity, started: true, completed: existing?.completed ?? false };
+    this.state.tools[toolCallId] = { activity, started: true, completed: false };
     await this.persist();
   }
 
-  async toolCompleted(toolCallId: string, toolName: string): Promise<void> {
+  async toolCompleted(rawId: string, toolName: string, outcome: HarnessToolOutcome = "completed"): Promise<void> {
+    const toolCallId = toolCallKey(rawId);
     this.assertOpen();
     const existing = this.state.tools[toolCallId];
-    if (existing?.completed) return;
-    const activity = existing?.activity ?? activityForToolName(toolName);
+    if (this.state.terminal || existing?.completed) return;
+    const activity = existing?.activity ?? toolActivityKind(toolName);
     const deliveryId = durableDeliveryId(`tool-completed:${this.identity()}:${toolCallId}`);
     const event: RunnerHarnessTurnEvent = {
       harness: this.options.harness,
@@ -220,7 +234,7 @@ export class DurableTurnProjector {
       ...this.bindingEpochField(),
       eventType: "conversation.tool.completed",
       visibility: "user_visible",
-      payload: { schema_version: 1, item_id: toolItemId(toolCallId), activity },
+      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity, outcome },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
     this.state.tools[toolCallId] = { activity, started: existing?.started ?? true, completed: true };
@@ -254,7 +268,11 @@ export class DurableTurnProjector {
   async complete(
     finalText: string | null,
     status: TerminalStatus,
-    options: { streamText?: boolean; goalOutcome?: HarnessGoalOutcome | undefined } = {},
+    options: {
+      streamText?: boolean;
+      goalOutcome?: HarnessGoalOutcome | undefined;
+      modelFailure?: ModelGatewayFailureCode | undefined;
+    } = {},
   ): Promise<boolean> {
     this.assertOpen();
     if (this.state.terminal) {
@@ -293,7 +311,7 @@ export class DurableTurnProjector {
         schema_version: 1,
         turn_status: status,
         ...(status === "completed" && options.goalOutcome ? { goal_outcome: options.goalOutcome } : {}),
-        ...(status === "failed" ? { error_code: AI_HARNESS_TURN_FAILED } : {}),
+        ...(status === "failed" ? { error_code: options.modelFailure ?? AI_HARNESS_TURN_FAILED } : {}),
       },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{
@@ -414,19 +432,6 @@ function durableProjectionKey(options: {
   return `${options.harness}-${z.uuid().parse(options.runtimeGeneration)}-${z.uuid().parse(options.turnId)}`.toLowerCase();
 }
 
-export function activityForToolName(toolName: string): DurableToolActivity {
-  const normalized = toolName.toLowerCase();
-  if (normalized.includes("bash") || normalized.includes("shell") || normalized.includes("command")) return "command";
-  if (normalized.includes("write") || normalized.includes("edit") || normalized.includes("patch")) return "write";
-  if (normalized.includes("read") || normalized.includes("view") || normalized.includes("glob") || normalized.includes("grep")) return "read";
-  if (normalized.includes("search") || normalized.includes("web") || normalized.includes("query")) return "search";
-  return "other";
-}
-
-function toolItemId(toolCallId: string): string {
-  return `harness-tool:${toolCallId}`.slice(0, 160);
-}
-
 function toolCallIdFromItemId(itemId: string): string | null {
-  return itemId.startsWith("harness-tool:") ? itemId.slice("harness-tool:".length) : null;
+  return itemId.startsWith(harnessToolItemPrefix) ? toolCallKey(itemId.slice(harnessToolItemPrefix.length)) : null;
 }

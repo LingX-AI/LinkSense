@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import {
   AI_HARNESS_TURN_FAILED,
   aiHarnessCapabilities,
+  harnessToolItemPrefix,
   completedHarnessGoal,
   RUNNER_EVENT_BATCH_TARGET_BYTES,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
@@ -24,6 +25,7 @@ import {
   type BrowserPanelRequest,
   type BrowserPanelState,
   type HarnessGoalOutcome,
+  type ModelGatewayFailureCode,
   type RunnerKnowledgeBaseSelection,
   type RunnerHarnessStatus,
   type RunnerHarnessStatusInput,
@@ -88,12 +90,12 @@ import {
   harnessNativeHistoryFile,
   maxHarnessTextCharacters,
   readHarnessFrames,
+  toolCallKey,
   writeHarnessFrame,
   type HarnessChildInput,
 } from "./protocol.js";
 
 const childStartupTimeoutMs = 30_000;
-const childTurnTimeoutMs = 180_000;
 const childCancellationGraceMs = 2_000;
 const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 
@@ -917,6 +919,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     let text = "";
     let outcome: "completed" | "interrupted" | "failed" = "failed";
     let deliveryFailure = false;
+    let modelFailure: ModelGatewayFailureCode | undefined;
     let childTimer: ReturnType<typeof setTimeout> | undefined;
 
     try {
@@ -1018,7 +1021,11 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       for await (const raw of readHarnessFrames(child.output)) {
         childSignal.throwIfAborted();
         const frame = harnessChildOutputSchema.parse(raw);
-        if (frame.type === "failed" || checkpoint || compactionNotNeeded) throw new Error("Harness execution failed");
+        if (frame.type === "failed") {
+          modelFailure = frame.errorCode;
+          throw new Error("Harness execution failed");
+        }
+        if (checkpoint || compactionNotNeeded) throw new Error("Unexpected frame after harness completion");
         if (!accepted) {
           if (frame.type !== "ready") throw new Error("Harness child did not initialize");
           clearTimeout(childTimer);
@@ -1033,7 +1040,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           });
           notified = this.notifySettled(input);
           signal.throwIfAborted();
-          childTimer = setTimeout(() => runtime.abort(), childTurnTimeoutMs);
+          // Native execution owns the turn lifetime. Only bound child startup and teardown.
+          childTimer = undefined;
           await child.send(prompt
             ? { type: "prompt", text: resumeFrom === undefined ? prompt.initialText : prompt.text }
             : { type: "compact" });
@@ -1087,8 +1095,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             visibility: "user_visible",
             payload: {
               schema_version: 1,
-              item_id: `harness-tool:${frame.toolCallId}`.slice(0, 160),
+              item_id: harnessToolItemPrefix + toolCallKey(frame.toolCallId),
               activity: frame.kind,
+              ...(frame.status === "started" ? {} : { outcome: frame.status }),
             },
           }, projectionTurnId, 64).catch(() => {
             deliveryFailure = true;
@@ -1171,7 +1180,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
                 ...(status === "completed" && compact
                   ? { compaction_outcome: compactionNotNeeded ? "not_needed" : "compacted" } : {}),
                 ...(status === "completed" && goalOutcome ? { goal_outcome: goalOutcome } : {}),
-                ...(status === "failed" ? { error_code: AI_HARNESS_TURN_FAILED } : {}),
+                ...(status === "failed" ? { error_code: modelFailure ?? AI_HARNESS_TURN_FAILED } : {}),
               },
             });
             await eventSink.publishBatch(conversationId, events);
