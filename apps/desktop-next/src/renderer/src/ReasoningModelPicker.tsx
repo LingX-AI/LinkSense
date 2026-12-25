@@ -1,13 +1,12 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
-import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, POPOVER_SURFACE_CLASS, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
-import { Brain, Check, ChevronDown, ChevronRight, Gauge, Search, Settings2, Zap } from 'lucide-react'
+import { Brain, Check, ChevronDown, ChevronRight, Gauge, Settings2, Zap } from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
-import { filterModels, visibleModelChoices } from './modelPresentation'
+import { visibleModelChoices } from './modelPresentation'
 import { PILL_CHEVRON_CLASS, PILL_LABEL_CLASS, POPOVER_ITEM_BODY_CLASS, POPOVER_ITEM_CHECK_CLASS, POPOVER_SECTION_CLASS } from './Menu'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -130,15 +129,13 @@ export function ReasoningModelPicker({
   const root = useRef<HTMLDivElement>(null)
   const boundary = root.current?.closest<HTMLElement>('.chat-workspace') ?? undefined
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
   const popup = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const active = useRef<HTMLButtonElement>(null)
-  const search = useRef<HTMLInputElement>(null)
   const current = efforts.findIndex(stop => stop.value === effort)
   const level = efforts[current]?.name
   const canChooseEffort = efforts.length > 1 || (current < 0 && efforts.length > 0)
-  const filtered = useMemo(() => open ? filterModels(choices, query) : [], [choices, open, query])
+  const filtered = open ? choices : []
   const visible = visibleModelChoices(filtered, selected, limit)
   function title(choice: AgentConfigSelectOption) {
     return [choice.name, choice.description].filter(Boolean).join(' · ')
@@ -152,7 +149,6 @@ export function ReasoningModelPicker({
   const toggle = (next: boolean) => {
     setOpen(next)
     if (!next) {
-      setQuery('')
       setLimit(modelPageSize)
     }
   }
@@ -196,7 +192,7 @@ export function ReasoningModelPicker({
           collisionBoundary={boundary}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
           className="mp flex flex-col w-[min(264px,var(--available-width))] p-[5px] rounded-xl [&>:not(.mp-model-list)]:shrink-0" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
-            search.current ?? (active.current?.disabled ? null : active.current) ?? true} onKeyDown={event => {
+            (active.current?.disabled ? null : active.current) ?? true} onKeyDown={event => {
                 if ((event.target as HTMLElement).closest('input, textarea, [role=menu]')) return
                 const choice = visible.filter(item => !item.disabled)[shortcutIndex(event)]
                 if (choice) {
@@ -205,24 +201,6 @@ export function ReasoningModelPicker({
                 }
               }}>
               <PopoverTitle className={POPOVER_SECTION_CLASS}>{t('chat.model.label')}</PopoverTitle>
-              {choices.length > 6 && (
-                <label className="project-search h-8 mx-0.5 mt-0 mb-1 px-2 gap-[7px] border border-[var(--desktop-group-edge)] rounded-lg bg-[color-mix(in_srgb,var(--bg-elevated)_72%,transparent)] transition-[border-color,background-color,box-shadow] duration-150 hover:border-[color-mix(in_srgb,var(--text-tertiary)_45%,var(--desktop-group-edge))] focus-within:border-[color-mix(in_srgb,var(--brand)_62%,var(--desktop-group-edge))] focus-within:bg-elevated focus-within:shadow-[0_0_0_2px_color-mix(in_srgb,var(--brand)_14%,transparent)] [&_input]:text-[12px]">
-                  <Search size={15} />
-                  <Input bare type="search" ref={search} value={query} placeholder={t('chat.model.search')}
-                    aria-label={t('chat.model.search')} onChange={event => {
-                      setQuery(event.currentTarget.value)
-                      setLimit(modelPageSize)
-                      list.current?.scrollTo(0, 0)
-                    }}
-                    onKeyDown={event => {
-                      move(event)
-                      if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-                      event.preventDefault()
-                      const first = filtered.find(choice => !choice.disabled)
-                      if (first) choose(first)
-                    }} />
-                </label>
-              )}
               {choices.length > 0 && (
                 <div className="mp-model-list scroll-fade-y min-h-9 max-h-[min(250px,34vh)] overflow-y-auto [overscroll-behavior:contain]" role="group" aria-label={t('chat.model.label')} ref={list} onKeyDown={move}>
                   {visible.map(choice => {
