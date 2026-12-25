@@ -1754,6 +1754,10 @@ describe("existing task actions", () => {
     const move = await screen.findByRole("menuitem", {
       name: "移至公共空间",
     })
+    const rename = screen.getByRole("menuitem", {
+      name: i18n.t("conversation.rename"),
+    })
+    await waitFor(() => expect(rename).toHaveFocus())
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}")
     expect(move).toHaveFocus()
     await user.keyboard("{Enter}")
