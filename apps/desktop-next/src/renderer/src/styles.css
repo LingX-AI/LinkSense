@@ -2763,11 +2763,6 @@ body.workbench-resize-active * {
   font-size: 12px;
   color: var(--danger);
 }
-.tool-in_progress .tool-icon,
-.tool-pending .tool-icon,
-.tool-activity.is-active > .tool-activity-row > .tool-icon,
-.tool-compaction.is-active .tool-icon { color: var(--brand); }
-.tool-failed .tool-icon { color: var(--danger); }
 .tool-command,
 .tool-output {
   max-width: 100%;

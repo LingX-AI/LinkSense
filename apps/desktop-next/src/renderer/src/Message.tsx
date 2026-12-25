@@ -37,7 +37,6 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
-  TraceIcon,
   TraceLine,
   TraceTitle,
 } from '@/components/ui/trace'
@@ -60,7 +59,6 @@ import { MessageMentions } from './MessageMentions'
 import { markdownUrlTransform } from './markdownUrlTransform'
 import { AttachmentImage } from './AttachmentImage'
 import {
-  BookOpenIcon,
   ArrowDownIcon,
   CirclePauseIcon,
   Clock3Icon,
@@ -70,15 +68,9 @@ import {
   XIcon,
   CopyIcon,
   PencilIcon,
-  FileIcon,
-  ImageIcon,
   PlayIcon,
   PlusIcon,
   RotateCwIcon,
-  SearchIcon,
-  SquareTerminalIcon,
-  ListCollapseIcon,
-  WrenchIcon,
   TriangleAlertIcon,
 } from 'lucide-react'
 import { PreviewFileIcon } from './PreviewTabs'
@@ -122,7 +114,7 @@ import { storedToolOutputText } from '../../shared/tool-output'
 import { cloudFilesFromParts } from './cloudFilePresentation'
 import { readMessageOutput, type MessageOutput } from './messageOutput'
 import { messageVersions } from './messageVersions'
-import { Brain, MessageSquarePlus } from 'lucide-react'
+import { MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
 import { SentQuote, type SideChatSource } from './MessageSelection'
 import { CompactionActivity } from './CompactionActivity'
@@ -1032,27 +1024,6 @@ function unfence(text: string): string {
   return m ? m[1] : text
 }
 
-function ToolIcon({ part, size = 14 }: { part: ToolPart; size?: number }) {
-  const kind = toolActivityKind(part)
-  const Icon =
-    kind === 'compaction'
-      ? ListCollapseIcon
-      : kind === 'execute'
-      ? SquareTerminalIcon
-      : kind === 'search'
-        ? SearchIcon
-        : kind === 'view'
-          ? ImageIcon
-          : kind === 'read'
-            ? BookOpenIcon
-            : kind === 'edit'
-              ? PencilIcon
-              : kind === 'load'
-                ? WrenchIcon
-                : FileIcon
-  return <Icon size={size} className="tool-icon" />
-}
-
 const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
   const { t } = useTranslation()
   const viewMode = useContext(TranscriptViewContext)
@@ -1102,7 +1073,6 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
         : null
   const line = (
     <>
-      <TraceIcon className="tool-icon"><ToolIcon part={part} /></TraceIcon>
       <TraceTitle className="tool-title">{label}</TraceTitle>
       {statusLabel ? <span className="tool-status-label">{statusLabel}</span> : null}
     </>
@@ -1224,9 +1194,6 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
         aria-expanded={open}
       >
         <TraceLine status={active ? 'running' : failed ? 'error' : undefined}>
-          <TraceIcon className={active ? 'tool-icon text-[var(--brand)]' : 'tool-icon'}>
-            <ToolIcon part={activity.tools[0]} size={15} />
-          </TraceIcon>
           <TraceTitle className="tool-activity-title">{label}</TraceTitle>
           {failed > 0 && (
             <span className="tool-status-label">
@@ -1407,7 +1374,6 @@ function WorkDetails({
             return (
               <div key={`thought:${entry.partIndex}`} className="work-details-thought flex min-w-0 flex-col gap-0.5 py-1" data-quote-content={`part-${entry.partIndex}:thought`}>
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-subtle">
-                  <Brain size={12} aria-hidden="true" />
                   {t('transcriptView.thoughtLabel')}
                 </span>
                 <WorkStatus part={entry.part} active={false} />
