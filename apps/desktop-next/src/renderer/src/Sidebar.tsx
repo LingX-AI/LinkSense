@@ -524,7 +524,7 @@ export function Sidebar({
   }
   const taskRowItemClasses = (indicator: TaskIndicator) => {
     const resting = indicator === 'needs-input' ? 'pr-[114px]' : indicator ? 'pr-[38px]' : ''
-    return `${resting} group-hover/nav:pr-11 group-focus-within/nav:pr-11 group-has-[[data-popup-open]]/nav:pr-11`
+    return `${resting} group-hover/nav:pr-9 group-focus-within/nav:pr-9 group-has-[[data-popup-open]]/nav:pr-9`
   }
   const navItems = [
     { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: automationsOpen },
@@ -983,7 +983,7 @@ export function Sidebar({
         {local && (
           <Menu
             plain compact side="bottom" align="end"
-            className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
+            className="nav-actions absolute z-[3] top-1/2 right-[calc((var(--compact-nav-row)_-_24px)_/_2)] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
             popoverClassName="min-w-[148px]"
             triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
             trigger={<IconMore size={14} />}
@@ -999,7 +999,7 @@ export function Sidebar({
         {cloud && (
           <Menu
             plain compact side="bottom" align="end"
-            className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
+            className="nav-actions absolute z-[3] top-1/2 right-[calc((var(--compact-nav-row)_-_24px)_/_2)] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
             popoverClassName="min-w-[148px]"
             triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
             trigger={<IconMore size={14} />}
@@ -1277,7 +1277,7 @@ export function Sidebar({
                           plain
                           side="bottom"
                           align="end"
-                          className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
+                          className="nav-actions absolute z-[3] top-1/2 right-[calc((var(--compact-nav-row)_-_24px)_/_2)] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
                           popoverClassName="min-w-[148px]"
                           triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                           trigger={<IconMore size={14} />}
