@@ -24,6 +24,7 @@ import {
   ATTACH_REMOVE_CLASS,
 } from './attachmentClasses'
 import Markdown from 'react-markdown'
+import { motion, useSpring, useTransform } from 'motion/react'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
 import { FailureNotice } from './FailureNotice'
@@ -1257,6 +1258,16 @@ function elapsedSince(createdAt: string): number {
   return Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0
 }
 
+function SpringNumber({ value, format }: { value: number; format: (value: number) => string }) {
+  const initial = useRef(value)
+  const spring = useSpring(initial.current, { visualDuration: 0.28, bounce: 0 })
+  useEffect(() => {
+    spring.set(value)
+  }, [spring, value])
+  const text = useTransform(spring, current => format(Math.round(current)))
+  return <motion.bdi aria-hidden="true">{text}</motion.bdi>
+}
+
 function OutputCount({ output }: { output: MessageOutput }) {
   const { t, i18n } = useTranslation()
   const formats = useMemo(() => ({
@@ -1268,17 +1279,18 @@ function OutputCount({ output }: { output: MessageOutput }) {
     : output.kind === 'thinking'
       ? ['chat.work.thinkingTokens', 'chat.work.thinkingTokensExact']
       : ['chat.work.receivedCharacters', 'chat.work.receivedCharactersExact']
-  const label = t(shortLabel, {
-    amount: formats.compact.format(output.count),
-  })
+  const format = useCallback((amount: number) => t(shortLabel, {
+    amount: formats.compact.format(amount),
+  }), [formats, shortLabel, t])
   const exact = t(exactLabel, {
     amount: formats.exact.format(output.count),
   })
+  const count = typeof output.count === 'bigint' ? Number(output.count) : output.count
   return (
     <span className="msg-output-count flex-none inline-flex items-center gap-[3px] text-muted text-xs tabular-nums whitespace-nowrap">
       <span className="sr-only">{exact}</span>
       {output.kind === 'tokens' && <ArrowDownIcon size={12} aria-hidden="true" />}
-      <bdi aria-hidden="true">{label}</bdi>
+      <SpringNumber key={output.kind} value={count} format={format} />
     </span>
   )
 }
