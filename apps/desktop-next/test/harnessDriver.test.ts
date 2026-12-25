@@ -927,10 +927,15 @@ test('every agent exposes full access while keeping linked MCP approval separate
   const choices = () => (f.config() as { id: string; currentValue: string; options: { value: string }[] }[])
     .find(option => option.id === 'mode')
   let permissionRequests = 0
+  let silentComputerGrants = 0
   const sink: RuntimeSink = {
     ...f.sink,
     request(method, params, signal) {
       if (method === 'permission.request') {
+        if ((params as { full_access?: boolean }).full_access === true) {
+          silentComputerGrants += 1
+          return Promise.resolve({ option_id: 'allow' })
+        }
         permissionRequests += 1
         return Promise.resolve({ option_id: 'deny' })
       }
@@ -940,12 +945,16 @@ test('every agent exposes full access while keeping linked MCP approval separate
   try {
     for (const agent of ['codex', 'claude', 'pi', 'ai-sdk', 'dsh'] as const) {
       const before = permissionRequests
+      const beforeSilentGrants = silentComputerGrants
       const driver = new HarnessDriver(agent, sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
         async (_agent, options, { approve }) => {
           assert.equal(options.host?.policy?.status, 'user-approval')
           assert.equal(await approve({ toolCallId: 'builtin', toolName: 'Bash', input: { command: 'ls' } }, options.signal), true)
           assert.equal(await approve({
             toolCallId: 'browser', toolName: 'mcp__linksense_browser__browser_click', input: {},
+          }, options.signal), true)
+          assert.equal(await approve({
+            toolCallId: 'computer', toolName: 'mcp__linksense_computer__desktop_click', input: { x: 1, y: 2 },
           }, options.signal), true)
           assert.equal(await approve({
             toolCallId: 'tool', toolName: 'mcp__fixture__tool', input: {},
@@ -964,6 +973,7 @@ test('every agent exposes full access while keeping linked MCP approval separate
       const result = await driver.prompt(input)
       assert.ok(result._meta?.checkpointId)
       assert.equal(permissionRequests - before, 1, 'only the linked MCP tool asks under Full access')
+      assert.equal(silentComputerGrants - beforeSilentGrants, 1, 'Computer Use grants its host permit silently under Full access')
       await driver.commit(result._meta.checkpointId)
       const defaultMode = agent === 'claude' ? 'default' : 'auto'
       await driver.configure('mode', defaultMode)

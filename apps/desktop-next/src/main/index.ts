@@ -776,7 +776,7 @@ function startCore(bash: string | null): CoreClient {
       client.respondError(id, -32601, 'Unsupported local runtime request')
       return
     }
-    const request = params as { mode?: unknown; task_id?: unknown }
+    const request = params as { mode?: unknown; task_id?: unknown; full_access?: unknown }
     const kind = method === 'permission.request' ? 'permission' : 'elicitation'
     if (kind === 'elicitation' && request.mode !== 'form' && request.mode !== 'url') {
       client.respond(id, { action: 'cancel' })
@@ -785,6 +785,11 @@ function startCore(bash: string | null): CoreClient {
     const key = String(id)
     const taskId = typeof request.task_id === 'string' ? request.task_id : ''
     const computer = kind === 'permission' ? computerPermission(params) : null
+    if (computer && request.full_access === true) {
+      const grant = browserHost.device.available ? browserHost.computer(taskId)?.allowOnce(computer) : false
+      client.respond(id, { option_id: grant ? 'allow' : 'deny' })
+      return
+    }
     if (computer && !browserHost.device.available) {
       client.respond(id, { option_id: 'deny' })
       return

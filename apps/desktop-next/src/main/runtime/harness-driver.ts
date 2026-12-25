@@ -589,6 +589,24 @@ export class HarnessDriver implements NativeDriver {
       ...(command && { command }),
       input,
     }
+    // Computer Use runs through main's host, which still needs a one-shot
+    // permit even under Full access. Ask the broker to grant it silently
+    // instead of showing the renderer's approval card.
+    if (match?.[1] === 'linksense_computer' && this.activeMode === 'full-access') {
+      const result = await this.sink.request('permission.request', {
+        title: 'Allow this tool to run?',
+        presentation: 'linksense',
+        full_access: true,
+        tool_call: { title: details.tool?.name, rawInput: input },
+        details,
+        options: [
+          { id: 'allow', label: 'Allow once', kind: 'allow_once' },
+          { id: 'deny', label: 'Decline', kind: 'reject_once' },
+        ],
+      }, signal)
+      signal.throwIfAborted()
+      return object(result).option_id === 'allow'
+    }
     const cancel = new AbortController()
     let allowedByMode = false
     const allowOnFullAccess = () => {
