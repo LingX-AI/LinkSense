@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export const modelGatewayErrorMessages = {
   model_provider_error: "The model provider request failed.",
   model_provider_authentication_failed: "The model provider denied access.",
@@ -17,6 +19,9 @@ export const modelGatewayErrorMessages = {
 } as const;
 
 export type ModelGatewayFailureCode = keyof typeof modelGatewayErrorMessages;
+export const modelGatewayFailureCodeSchema = z.custom<ModelGatewayFailureCode>(
+  (value) => typeof value === "string" && Object.hasOwn(modelGatewayErrorMessages, value),
+);
 
 export function modelGatewayFailureCode(status: number): ModelGatewayFailureCode {
   if (status === 401 || status === 403) return "model_provider_authentication_failed";

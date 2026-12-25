@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { aiHarnessKindSchema, harnessGoalOutcomeSchema } from "./ai-harness.js";
+import { modelGatewayFailureCodeSchema } from "./model-gateway-errors.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 import {
   conversationFormWaitingPolicySchema,
@@ -114,6 +115,9 @@ const schemaVersionShape = { schema_version: z.literal(1) };
 const safeSummarySchema = z.string().max(2_000);
 export const harnessCompactionOutcomeSchema = z.enum(["compacted", "not_needed"]);
 
+export const AI_HARNESS_TURN_FAILED = "AI_HARNESS_TURN_FAILED";
+export const harnessFailureCodeSchema = z.literal(AI_HARNESS_TURN_FAILED).or(modelGatewayFailureCodeSchema);
+
 const statusChangedEventSchema = z.strictObject({
   ...eventBaseShape,
   event_type: z.literal("conversation.status.changed"),
@@ -122,8 +126,12 @@ const statusChangedEventSchema = z.strictObject({
     turn_id: uuidSchema.nullable(),
     turn_status: turnStatusSchema.nullable(),
     conversation_execution_status: conversationExecutionStatusSchema,
+    error_code: harnessFailureCodeSchema.optional(),
     compaction_outcome: harnessCompactionOutcomeSchema.optional(),
   }).refine(
+    (payload) => !payload.error_code || (payload.turn_id !== null && payload.turn_status === "failed" && payload.conversation_execution_status === "failed"),
+    { path: ["error_code"], message: "error_code_requires_failed_turn" },
+  ).refine(
     (payload) => !payload.compaction_outcome || (payload.turn_id !== null && payload.turn_status === "completed"),
     { path: ["compaction_outcome"], message: "compaction_outcome_requires_completed_turn" },
   ),
@@ -207,6 +215,20 @@ const titleUpdatedEventSchema = z.strictObject({
   }),
 });
 
+/** Only these categories and final outcomes may cross the harness boundary. */
+export const harnessToolActivitySchema = z.enum([
+  "command", "read", "write", "search", "knowledge", "artifact", "image", "browser", "other",
+]);
+export type HarnessToolActivity = z.infer<typeof harnessToolActivitySchema>;
+export const harnessToolOutcomeSchema = z.enum(["completed", "failed", "denied"]);
+export type HarnessToolOutcome = z.infer<typeof harnessToolOutcomeSchema>;
+export const harnessToolFieldsSchema = z.object({
+  tool_activity: harnessToolActivitySchema.optional(),
+  tool_outcome: harnessToolOutcomeSchema.optional(),
+});
+export const harnessToolItemPrefix = "harness-tool:";
+export const maxHarnessToolEvents = 2_000;
+
 function progressEventSchema(
   eventType:
     | "conversation.step.started"
@@ -223,7 +245,11 @@ function progressEventSchema(
       action: z.string().min(1).max(120),
       capability_name: z.string().min(1).max(240).optional(),
       safe_summary: safeSummarySchema,
-    }),
+      ...harnessToolFieldsSchema.shape,
+    }).refine(({ tool_activity, tool_outcome }) =>
+      (tool_activity === undefined || eventType === "conversation.tool.started" || eventType === "conversation.tool.completed") &&
+      (tool_outcome === undefined || (tool_activity !== undefined && eventType === "conversation.tool.completed")),
+    ),
   });
 }
 
@@ -403,22 +429,10 @@ const runnerProgressPayloadSchema = z.strictObject({
   capability_fallback_reference: z.string().min(1).max(240).optional(),
 });
 
-/**
- * A Pi or DSH builtin tool call (read, write, edit, bash, search). Only the
- * sanitized category crosses the boundary: never the tool name, arguments,
- * paths, or results.
- */
-const runnerHarnessToolActivitySchema = z.enum([
-  "command",
-  "read",
-  "write",
-  "search",
-  "other",
-]);
 const runnerHarnessToolPayloadSchema = z.strictObject({
   ...runnerSchemaVersionShape,
   item_id: z.string().min(1).max(160),
-  activity: runnerHarnessToolActivitySchema,
+  activity: harnessToolActivitySchema,
 });
 
 /**
@@ -503,8 +517,6 @@ export const legacyRunnerConversationEventSchema = z.discriminatedUnion(
   ],
 );
 
-export const AI_HARNESS_TURN_FAILED = "AI_HARNESS_TURN_FAILED";
-
 // Harness-runtime runs are correlated by the LinkSense turn, never native IDs.
 const runnerHarnessTurnEventBaseSchema = z.strictObject({
   harness: aiHarnessKindSchema,
@@ -541,7 +553,7 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.tool.completed"),
     visibility: z.literal("user_visible"),
-    payload: runnerHarnessToolPayloadSchema,
+    payload: runnerHarnessToolPayloadSchema.extend({ outcome: harnessToolOutcomeSchema.optional() }),
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.status.changed"),
@@ -551,7 +563,7 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
       turn_status: turnStatusSchema.exclude(["running"]),
       goal_outcome: harnessGoalOutcomeSchema.optional(),
       compaction_outcome: harnessCompactionOutcomeSchema.optional(),
-      error_code: z.literal(AI_HARNESS_TURN_FAILED).optional(),
+      error_code: harnessFailureCodeSchema.optional(),
     }).refine(
       (payload) => payload.goal_outcome === undefined || payload.turn_status === "completed",
       { path: ["goal_outcome"], message: "goal_outcome_requires_completed_turn" },
