@@ -55,8 +55,7 @@
   color: var(--text);
   box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
 }
-.cloud-resource-types,
-.cloud-resource-search {
+.cloud-resource-types {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -66,27 +65,6 @@
   flex: 1;
   padding: 7px;
   border-radius: 7px;
-  font-size: 13px;
-}
-.cloud-resource-search {
-  gap: 7px;
-  margin: 4px 0;
-  padding: 8px;
-  color: var(--text-secondary);
-  border-bottom: 1px solid var(--desktop-divider);
-}
-.cloud-resource-search:focus-within {
-  border-bottom-color: var(--text-secondary);
-}
-.cloud-resource-search input:focus {
-  outline: none;
-}
-.cloud-resource-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
   font-size: 13px;
 }
 .cloud-resource-choices {

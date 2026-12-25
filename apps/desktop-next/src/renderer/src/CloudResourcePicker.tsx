@@ -18,6 +18,9 @@ import './cloudResources.css'
 import { Input } from '@/components/ui/input'
 import { Button, IconButton } from '@/components/ui/button'
 
+const RESOURCE_SEARCH_CLASS = 'cloud-resource-search my-1.5 flex h-8 items-center gap-[7px] rounded-lg border border-[var(--desktop-group-edge)] bg-[color-mix(in_srgb,var(--bg-elevated)_72%,transparent)] px-2 text-muted transition-[border-color,background-color,box-shadow] duration-150 [&_svg]:flex-none hover:border-[color-mix(in_srgb,var(--text-tertiary)_45%,var(--desktop-group-edge))] focus-within:border-[color-mix(in_srgb,var(--brand)_62%,var(--desktop-group-edge))] focus-within:bg-elevated focus-within:shadow-[0_0_0_2px_color-mix(in_srgb,var(--brand)_14%,transparent)]'
+const RESOURCE_SEARCH_INPUT_CLASS = 'w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[12px] leading-5 text-ink outline-none placeholder:text-subtle [&::-webkit-search-cancel-button]:opacity-55'
+
 interface Props {
   skillsAvailable?: boolean
   selection: CloudResource[]
@@ -145,10 +148,11 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
           </Button>
         ))}
       </div>}
-      <label className="cloud-resource-search">
-        <IconSearch size={14} />
+      <label className={RESOURCE_SEARCH_CLASS}>
+        <IconSearch size={15} aria-hidden="true" />
         <Input
           bare
+          className={RESOURCE_SEARCH_INPUT_CLASS}
           ref={searchRef}
           type="search"
           maxLength={160}
