@@ -211,6 +211,95 @@ describe("release management CLI", { concurrency: 4 }, () => {
     },
   )
 
+  cliTest(
+    "subcommand help prints usage and never executes the command",
+    async () => {
+      const fixture = await createFixture()
+      try {
+        const usages = new Map([
+          [["menu", "--help"], "Usage: linksense menu"],
+          [["status", "--help"], "Usage: linksense status [--json]"],
+          [["start", "-h"], "Usage: linksense start"],
+          [["stop", "--help"], "Usage: linksense stop"],
+          [["restart", "--help"], "Usage: linksense restart"],
+          [["address", "--help"], "Usage: linksense address"],
+          [["open", "--help"], "Usage: linksense open"],
+          [["port", "--help"], "Usage: linksense port <port>"],
+          [["credential", "--help"], "Usage: linksense credential"],
+          [["logs", "--help"], "Usage: linksense logs [service]"],
+          [["backup", "--help"], "Usage: linksense backup list [--verify]"],
+          [["doctor", "--help"], "Usage: linksense doctor [--network]"],
+          [["diagnose", "--help"], "Usage: linksense diagnose [--logs] [--json]"],
+          [["version", "--help"], "Usage: linksense version"],
+          [["repair", "--help"], "Usage: linksense repair"],
+          [["upgrade", "--help"], "Usage: linksense upgrade [version|--check]"],
+          [["uninstall", "--help"], "Usage: linksense uninstall [--keep-data|--purge]"],
+          [["convert", "--help"], "Usage: linksense convert --to full|core [--check]"],
+        ])
+        const stateBefore = await readFile(path.join(fixture.installDir, "install-state.env"), "utf8")
+        for (const [arguments_, usage] of usages) {
+          const result = await runCli(fixture, arguments_)
+          assert.equal(result.status, 0, `${arguments_.join(" ")}: ${result.stderr}`)
+          assert.equal(result.stdout.trim(), usage)
+          assert.equal(result.stderr, "")
+        }
+        assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+        assert.equal(await readFile(fixture.commandLog, "utf8"), "")
+        assert.equal(
+          await readFile(path.join(fixture.installDir, "install-state.env"), "utf8"),
+          stateBefore,
+        )
+
+        const localized = await runCli(fixture, ["restart", "--help"], {
+          environment: { LINKSENSE_CLI_LANGUAGE: "zh-CN", LANG: "zh_CN.UTF-8" },
+        })
+        assert.equal(localized.status, 0, localized.stderr)
+        assert.equal(localized.stdout.trim(), "用法：linksense restart")
+      } finally {
+        await fixture.cleanup()
+      }
+    },
+  )
+
+  cliTest("unexpected subcommand arguments are rejected without side effects", async () => {
+    const fixture = await createFixture()
+    try {
+      for (const arguments_ of [
+        ["menu", "extra"],
+        ["status", "--bogus"],
+        ["status", "--json", "extra"],
+        ["start", "extra"],
+        ["stop", "extra"],
+        ["restart", "extra"],
+        ["address", "extra"],
+        ["open", "extra"],
+        ["port", "--bogus"],
+        ["port", "18082", "extra"],
+        ["credential", "extra"],
+        ["logs", "--bogus"],
+        ["logs", "api", "extra"],
+        ["backup", "list", "--bogus"],
+        ["doctor", "--invalid"],
+        ["diagnose", "--bogus"],
+        ["version", "extra"],
+        ["repair", "extra"],
+        ["upgrade", "--bogus"],
+        ["upgrade", "v0.2.1", "extra"],
+        ["uninstall", "--bogus"],
+        ["uninstall", "--purge", "extra"],
+        ["convert", "--to", "core", "--bogus"],
+      ]) {
+        const result = await runCli(fixture, arguments_)
+        assert.equal(result.status, 64, `${arguments_.join(" ")} should exit 64`)
+        assert.match(result.stderr, /Invalid command arguments/u)
+      }
+      assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
+      assert.equal(await readFile(fixture.commandLog, "utf8"), "")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("open prints the address on Linux and uses the system opener on macOS", async () => {
     const linux = await createFixture()
     try {

@@ -25,6 +25,7 @@ text() {
     zh-CN:docker_stopped) printf 'Docker Engine 不可用；macOS 请启动 Docker Desktop，Linux 请启动 Docker 服务。' ;;
     zh-CN:compose_missing) printf '没有找到 Docker Compose V2。' ;;
     zh-CN:invalid_command) printf '不支持的命令：%s' "$1" ;;
+    zh-CN:invalid_arguments) printf '无效的命令参数：%s' "$1" ;;
     zh-CN:invalid_selection) printf '无效的菜单选项。' ;;
     zh-CN:label_version) printf '版本' ;;
     zh-CN:label_edition) printf '版本类型' ;;
@@ -103,6 +104,7 @@ text() {
     en-US:docker_stopped) printf 'Docker Engine is unavailable; start Docker Desktop on macOS or the Docker service on Linux.' ;;
     en-US:compose_missing) printf 'Docker Compose V2 was not found.' ;;
     en-US:invalid_command) printf 'Unsupported command: %s' "$1" ;;
+    en-US:invalid_arguments) printf 'Invalid command arguments: %s' "$1" ;;
     en-US:invalid_selection) printf 'Invalid menu selection.' ;;
     en-US:label_version) printf 'Version' ;;
     en-US:label_edition) printf 'Edition' ;;
@@ -172,6 +174,8 @@ text() {
     en-US:usage) printf '%s\n' \
       'Usage: linksense [command]' \
       'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list [--verify], doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge], convert --to full|core [--check]' ;;
+    zh-CN:usage_command) printf '用法：linksense %s' "$1" ;;
+    en-US:usage_command) printf 'Usage: linksense %s' "$1" ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -205,12 +209,91 @@ die() {
   exit 1
 }
 
+die_usage() {
+  host_event reason invalid_args
+  host_event failure invalid_config
+  say invalid_arguments "$1" >&2
+  exit 64
+}
+
+command_syntax() {
+  case "$1" in
+    menu) printf 'menu' ;;
+    status) printf 'status [--json]' ;;
+    start) printf 'start' ;;
+    stop) printf 'stop' ;;
+    restart) printf 'restart' ;;
+    address) printf 'address' ;;
+    open) printf 'open' ;;
+    port) printf 'port <port>' ;;
+    credential) printf 'credential' ;;
+    logs) printf 'logs [service]' ;;
+    backup) printf 'backup list [--verify]' ;;
+    doctor) printf 'doctor [--network]' ;;
+    diagnose) printf 'diagnose [--logs] [--json]' ;;
+    version) printf 'version' ;;
+    repair) printf 'repair' ;;
+    upgrade) printf 'upgrade [version|--check]' ;;
+    uninstall) printf 'uninstall [--keep-data|--purge]' ;;
+    convert) printf 'convert --to full|core [--check]' ;;
+    *) return 1 ;;
+  esac
+}
+
+validate_command_arguments() {
+  case "$command" in
+    menu)
+      [ "$#" -le 1 ] || die_usage menu ;;
+    start|stop|restart|address|open|credential|version|repair)
+      [ "$#" -eq 1 ] || die_usage "$command" ;;
+    status)
+      [ "$#" -le 2 ] || die_usage status
+      if [ "$#" -eq 2 ] && [ "$2" != --json ]; then
+        die_usage status
+      fi ;;
+    port)
+      [ "$#" -eq 2 ] || die_usage port
+      case "$2" in -*|"") die_usage port ;; esac ;;
+    logs)
+      [ "$#" -le 2 ] || die_usage logs
+      if [ "$#" -eq 2 ]; then
+        case "$2" in -*) die_usage logs ;; esac
+      fi ;;
+    upgrade|uninstall)
+      [ "$#" -le 2 ] || die_usage "$command" ;;
+    backup|doctor|diagnose|convert) ;;
+    help|-h|--help) ;;
+    *) die invalid_command "$command" ;;
+  esac
+}
+
+# Handle help before host checks, sudo escalation or installation loading so a
+# read-only help request never touches the host or runs the requested command.
+if [ "$#" -gt 1 ]; then
+  case "${1:-}" in
+    help|-h|--help) ;;
+    *)
+      for cli_argument in "$@"; do
+        case "$cli_argument" in
+          -h|--help)
+            if cli_syntax=$(command_syntax "$1"); then
+              say usage_command "$cli_syntax"
+            else
+              text usage
+              printf '\n'
+            fi
+            exit 0 ;;
+        esac
+      done ;;
+  esac
+fi
+
 if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
   host_validate_release_base "$LINKSENSE_RELEASE_BASE_URL"
 fi
 
 if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "${1:-}" = uninstall ] && [ "${2:-}" = --purge ]; then
-  [ "$#" = 2 ] || die invalid_command uninstall
+  [ "$#" = 2 ] || die_usage uninstall
   # The manager elevates first. The CLI's sudo path would drop the preview guard.
   if [ "$HOST_OS" = Linux ] && [ "$CURRENT_UID" -ne 0 ]; then
     host_event failure permissions
@@ -946,7 +1029,7 @@ command_backup() {
   case "$#:${1:-}:${2:-}" in
     1:list:) restore_mode=--list ;;
     2:list:--verify) restore_mode=--file=/dev/null ;;
-    *) die invalid_command backup ;;
+    *) die_usage backup ;;
   esac
   # Serialize the read-only mount against uninstall and backup publication.
   host_lock_installation
@@ -1045,7 +1128,7 @@ command_diagnose() (
     case "$diagnose_arg" in
       --logs) diagnose_logs=true ;;
       --json) diagnose_json=true ;;
-      *) die invalid_command diagnose ;;
+      *) die_usage diagnose ;;
     esac
   done
   umask 077
@@ -1342,11 +1425,11 @@ command_upgrade() {
     fi
     return 0
   fi
+  target=${1:-}
+  [ -z "$target" ] || validate_version "$target" || die_usage upgrade
   ensure_docker
   upgrade_script=$INSTALL_DIR/bin/upgrade.sh
   [ -x "$upgrade_script" ] || die upgrade_missing
-  target=${1:-}
-  [ -z "$target" ] || validate_version "$target" || die invalid_command "$target"
   if [ -n "$target" ]; then
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR LINKSENSE_VERSION=$target "$upgrade_script"
   else
@@ -1366,12 +1449,12 @@ command_convert() {
   convert_check=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --to) [ "$#" -ge 2 ] || die invalid_command convert; convert_target=$2; shift 2 ;;
+      --to) [ "$#" -ge 2 ] || die_usage convert; convert_target=$2; shift 2 ;;
       --check) convert_check=true; shift ;;
-      *) die invalid_command convert ;;
+      *) die_usage convert ;;
     esac
   done
-  case "$convert_target" in full|core) ;; *) die invalid_command convert ;; esac
+  case "$convert_target" in full|core) ;; *) die_usage convert ;; esac
   [ "$convert_target" != "$EDITION" ] || die convert_same "$EDITION"
   if [ "$convert_check" = false ]; then
     text convert_prompt "$EDITION" "$convert_target"
@@ -1663,7 +1746,7 @@ command_uninstall() {
   mode=${1:---keep-data}
   case "$mode" in
     --keep-data|--purge) ;;
-    *) die invalid_command uninstall ;;
+    *) die_usage uninstall ;;
   esac
   host_lock_installation
   load_installation
@@ -1771,6 +1854,8 @@ fi
 trap host_unlock_installation EXIT
 trap 'exit 130' HUP INT TERM
 
+validate_command_arguments "$@"
+
 case "$command" in
   menu) show_menu ;;
   status) shift; command_status "${1:-}" ;;
@@ -1785,7 +1870,7 @@ case "$command" in
   backup) shift; command_backup "$@" ;;
   doctor)
     shift
-    case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die invalid_command doctor ;; esac ;;
+    case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die_usage doctor ;; esac ;;
   diagnose)
     shift
     command_diagnose "$@" ;;
