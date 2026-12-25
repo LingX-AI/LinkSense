@@ -92,6 +92,7 @@ import {
   initialStreamingText,
   isContextCompaction,
   latestActiveToolId,
+  settleFinishedToolParts,
   latestLiveReasoning,
   latestReasoningLine,
   latestLiveToolId,
@@ -283,7 +284,10 @@ export function MessageItem({
   const [actionsReady, setActionsReady] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   // Parts arrive by index and can be sparse for a moment.
-  const parts = useMemo(() => message.parts.filter((p): p is Part => Boolean(p)), [message.parts])
+  const parts = useMemo(
+    () => settleFinishedToolParts(message.parts.filter((p): p is Part => Boolean(p)), message.status),
+    [message.parts, message.status],
+  )
   const streaming = message.status === 'streaming'
   const citations = message.knowledge_citations ?? EMPTY_CITATIONS
   const citationsByNumber = useMemo(() => new Map(citations.map(citation => [citation.citation_no, citation])), [citations])
@@ -1078,7 +1082,9 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
           ? t('chat.message.toolStatus.completed')
           : part.status === 'failed'
             ? t('chat.message.toolStatus.failed')
-            : t('chat.message.toolStatus.unknown')
+            : part.status === 'cancelled'
+              ? t('chat.message.toolStatus.cancelled')
+              : t('chat.message.toolStatus.unknown')
   const traceStatus =
     part.status === 'failed'
       ? 'error'
@@ -1089,9 +1095,11 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
           : undefined
   const statusLabel = part.status === 'failed'
     ? t('chat.message.failed')
-    : part.status === 'pending' || part.status === 'in_progress'
-      ? statusForAria
-      : null
+    : part.status === 'cancelled'
+      ? t('chat.message.toolStatus.cancelled')
+      : part.status === 'pending' || part.status === 'in_progress'
+        ? statusForAria
+        : null
   const line = (
     <>
       <TraceIcon className="tool-icon"><ToolIcon part={part} /></TraceIcon>

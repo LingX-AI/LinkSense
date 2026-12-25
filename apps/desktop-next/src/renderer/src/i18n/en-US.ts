@@ -1767,6 +1767,7 @@ export const enUS = {
         inProgress: 'in progress',
         completed: 'completed',
         failed: 'failed',
+        cancelled: 'interrupted',
         unknown: 'unknown',
       },
       viewOutput: '. View output',

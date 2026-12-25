@@ -1754,6 +1754,7 @@ export const zhCN: Messages = {
         inProgress: '进行中',
         completed: '已完成',
         failed: '失败',
+        cancelled: '已中断',
         unknown: '未知',
       },
       viewOutput: '。查看输出',

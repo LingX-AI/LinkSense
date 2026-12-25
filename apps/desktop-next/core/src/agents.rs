@@ -1823,6 +1823,15 @@ fn finish_message(
             ("error", Some(e.clone()))
         }
     };
+    // A dropped terminal tool update must not leave a finished reply showing a spinner forever.
+    let tool_status = match status {
+        "done" => "completed",
+        "cancelled" => "cancelled",
+        _ => "failed",
+    };
+    for index in live.settle_unfinished_tools(tool_status) {
+        emit_part(ctx, task_id, &live.message_id, index, &live.parts[index]);
+    }
     // The ACP stop reason, usage and meta are passed on as reported, whatever the status.
     let (stop_reason, usage, meta) = match &outcome {
         Ok(resp) => (
@@ -2045,6 +2054,20 @@ impl Live {
             started_at: now,
             last_persisted: now,
         }
+    }
+
+    /// Close tool calls whose terminal update never arrived before the reply ended.
+    fn settle_unfinished_tools(&mut self, status: &str) -> Vec<usize> {
+        let mut changed = Vec::new();
+        for (index, part) in self.parts.iter_mut().enumerate() {
+            if let Part::ToolCall { status: current, .. } = part {
+                if current == "pending" || current == "in_progress" {
+                    *current = status.to_string();
+                    changed.push(index);
+                }
+            }
+        }
+        changed
     }
 
     /// Fold one ACP update into the parts; returns the index of the part that changed.
@@ -3219,6 +3242,69 @@ mod tests {
         );
         assert_eq!(ctx.store.cursor(&t.id, "codex:native-v1").unwrap(), -1);
         assert_eq!(ctx.store.cursor(&t.id, "codex").unwrap(), -1);
+    }
+
+    #[test]
+    fn finishing_a_reply_settles_tool_calls_with_missing_results() {
+        let (ctx, mut rx) = test_ctx();
+        let t = ctx.store.create_task(None, "stale tool").unwrap();
+        let reply = ctx
+            .store
+            .insert_message(&t.id, "assistant", Some("claude"), &[], "streaming")
+            .unwrap();
+        let mut live = Live::new(reply.id.clone());
+        live.parts.push(Part::ToolCall {
+            id: "call-stale".into(),
+            title: "Bash".into(),
+            kind: "execute".into(),
+            status: "in_progress".into(),
+            output: None,
+            content: None,
+            locations: None,
+            raw_input: None,
+            raw_output: None,
+            meta: None,
+        });
+        assert!(finish_message(
+            &ctx,
+            &t.id,
+            "claude",
+            live,
+            Ok(PromptResponse::new(StopReason::EndTurn)),
+        ));
+        let stored = ctx.store.list_messages(&t.id).unwrap().pop().unwrap();
+        assert!(matches!(
+            &stored.parts[0],
+            Part::ToolCall { status, .. } if status == "completed"
+        ));
+        let update = next_line(&mut rx);
+        assert_eq!(update["method"], "chat.update");
+        assert_eq!(update["params"]["part"]["status"], "completed");
+        assert_eq!(next_line(&mut rx)["method"], "chat.done");
+
+        let cancelled = ctx
+            .store
+            .insert_message(&t.id, "assistant", Some("claude"), &[], "streaming")
+            .unwrap();
+        let mut live = Live::new(cancelled.id.clone());
+        live.parts.extend(stored.parts.iter().take(1).cloned());
+        if let Part::ToolCall { status, .. } = &mut live.parts[0] {
+            *status = "pending".into();
+        }
+        finish_message(
+            &ctx,
+            &t.id,
+            "claude",
+            live,
+            Ok(PromptResponse::new(StopReason::Cancelled)),
+        );
+        let stored = ctx.store.list_messages(&t.id).unwrap().pop().unwrap();
+        assert!(matches!(
+            &stored.parts[0],
+            Part::ToolCall { status, .. } if status == "cancelled"
+        ));
+        let _ = update;
+        while rx.try_recv().is_ok() {}
     }
 
     #[test]

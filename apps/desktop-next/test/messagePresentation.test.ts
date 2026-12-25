@@ -18,6 +18,7 @@ import {
   latestLiveToolId,
   liveActivityLabel,
   partitionAssistantParts,
+  settleFinishedToolParts,
   shouldShowThinking,
   shouldShowWorkStatus,
   toolActivityKind,
@@ -615,6 +616,29 @@ test('an in-progress tool replaces the generic thinking indicator', () => {
   assert.equal(hasActiveTool([tool('inspect', 'completed')]), false)
   assert.equal(hasActiveTool([tool('inspect', 'in_progress')]), true)
   assert.equal(hasActiveTool([tool('inspect', 'pending')]), true)
+})
+
+test('finished replies settle tool calls whose terminal update never arrived', () => {
+  const stale = tool('stale-shell', 'in_progress')
+  const pending: Part = { ...tool('stale-read', 'pending'), kind: 'read' }
+  const completed = tool('done-shell', 'completed')
+  const parts: Part[] = [stale, pending, completed]
+
+  assert.equal(settleFinishedToolParts(parts, 'streaming'), parts)
+  assert.deepEqual(
+    settleFinishedToolParts(parts, 'done').map(part => part.type === 'tool_call' ? part.status : null),
+    ['completed', 'completed', 'completed'],
+  )
+  assert.equal((settleFinishedToolParts(parts, 'done')[0] as Extract<Part, { type: 'tool_call' }>).id, 'stale-shell')
+  assert.deepEqual(
+    settleFinishedToolParts(parts, 'cancelled').map(part => part.type === 'tool_call' ? part.status : null),
+    ['cancelled', 'cancelled', 'completed'],
+  )
+  assert.deepEqual(
+    settleFinishedToolParts(parts, 'error').map(part => part.type === 'tool_call' ? part.status : null),
+    ['failed', 'failed', 'completed'],
+  )
+  assert.equal(hasActiveTool(settleFinishedToolParts(parts, 'done')), false)
 })
 
 test('batched Markdown catches up within eight frames without splitting Unicode or replaying replacements', () => {

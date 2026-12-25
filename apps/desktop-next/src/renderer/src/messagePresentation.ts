@@ -85,6 +85,23 @@ export function hasActiveTool(parts: Part[]): boolean {
   return parts.some((part) => part.type === 'tool_call' && isToolActive(part))
 }
 
+/**
+ * A finished reply must never keep an unfinished tool shimmering forever when its terminal
+ * update was dropped by the runtime. Show the part as settled according to the reply outcome.
+ */
+export function settleFinishedToolParts(parts: Part[], messageStatus: string): Part[] {
+  if (messageStatus === 'streaming') return parts
+  const settled = messageStatus === 'cancelled' ? 'cancelled'
+    : messageStatus === 'error' ? 'failed' : 'completed'
+  let changed = false
+  const next = parts.map((part) => {
+    if (part.type !== 'tool_call' || !isToolActive(part)) return part
+    changed = true
+    return { ...part, status: settled }
+  })
+  return changed ? next : parts
+}
+
 /** Only the newest live tool owns the activity treatment, even if older statuses arrive late. */
 export function latestActiveToolId(parts: Part[]): string | null {
   for (let index = parts.length - 1; index >= 0; index -= 1) {
