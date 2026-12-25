@@ -11,6 +11,24 @@ import {
 const activeTurnId = "30000000-0000-4000-8000-000000000001"
 
 describe("conversation execution lifecycle", () => {
+  it("keeps a known model failure on the matching turn without exposing raw provider errors", () => {
+    for (const code of ["model_provider_rate_limited", "private detail"]) {
+      const transition = getConversationExecutionTransition({
+        ...nativeTurnCompletedEvent(activeTurnId, "failed"),
+        type: "conversation.status.changed",
+        payload: { conversation_execution_status: "failed", error_code: code },
+      })
+      if (!transition) throw new Error("missing transition")
+      const updated = applyConversationExecutionTransition(
+        runningConversation(),
+        transition
+      )
+      if (code === "private detail")
+        expect(JSON.stringify(updated)).not.toContain(code)
+      else expect(updated.turns?.[0]?.error_code).toBe(code)
+    }
+  })
+
   it("projects the native terminal event into the matching task immediately", () => {
     const event = nativeTurnCompletedEvent(activeTurnId, "failed")
     const transition = getConversationExecutionTransition(event)

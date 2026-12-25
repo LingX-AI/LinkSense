@@ -1,6 +1,7 @@
 import {
   INTERACTIVE_APPLICATION_FILE_SOURCE,
   aiHarnessKindSchema,
+  harnessToolFieldsSchema,
   diskUsageSchema,
   dockerResourceUsageSchema,
   conversationStartingTurnSchema,
@@ -558,6 +559,8 @@ export function getConversationActivityType(
 
 export const conversationActivitySchema = z
   .object({
+    ...harnessToolFieldsSchema.shape,
+    completed_at: z.string().optional(),
     id: z.string(),
     turn_id: z.string().nullable().optional(),
     item_id: z.string().optional(),

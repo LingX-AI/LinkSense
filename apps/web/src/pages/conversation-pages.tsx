@@ -363,7 +363,7 @@ import {
   selectConversationModelContextUsage,
   selectLatestConversationContextBreakdown,
 } from "@/features/conversations/conversation-context-usage"
-import { mapLegacyConversationActivity } from "@/features/conversations/legacy-conversation-activity"
+import { appendLiveActivity } from "@/features/conversations/legacy-conversation-activity"
 import { useCodexRetryNotice } from "@/features/conversations/use-codex-retry-notice"
 import { normalizeLanguage } from "@/i18n"
 import { formatLongDateTime } from "@/i18n/date"
@@ -2750,13 +2750,7 @@ export function ConversationPage({
             event.type === "conversation.capability.used" ||
             event.type === "conversation.system_capability.used")
         ) {
-          setLiveActivities((current) => [
-            ...current.slice(-24),
-            mapLegacyConversationActivity(
-              event,
-              `${event.type}-${current.length}`
-            ),
-          ])
+          setLiveActivities((current) => appendLiveActivity(current, event))
           return
         }
         if (event.type === "conversation.error") {

@@ -10,6 +10,7 @@ import {
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
+import { AI_HARNESS_TURN_FAILED, localizedErrorMessage } from "@linksense/shared"
 
 import {
   conversationDetailSchema,
@@ -4596,7 +4597,211 @@ describe("conversation turn responses", () => {
         screen.getByRole("button", { name: "展开中间过程" })
       )
       expect(screen.queryByText("正在使用平台工具")).toBeNull()
-      expect(screen.getByText("工具调用已完成")).toBeVisible()
+      expect(screen.queryByText("工具调用已完成")).toBeNull()
+      const toggle = screen.getByRole("button", {
+        name: /展开.*平台工具.*已结束/,
+      })
+      await userEvent.click(toggle)
+      expect(toggle).toHaveAttribute("aria-expanded", "true")
+      expect(screen.getByText("平台工具")).toBeVisible()
+      expect(screen.getByText("已结束")).toBeVisible()
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "uses the localized model failure on a saved harness turn in %s",
+    async (language) => {
+      await i18n.changeLanguage(language)
+      render(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            turns: [
+              {
+                ...completedConversation.turns![0]!,
+                status: "failed",
+                error_code: "model_provider_timeout",
+                error_message: "private provider response",
+              },
+            ],
+          }}
+          onDownload={vi.fn()}
+        />
+      )
+      const summary = screen.getByTestId("turn-summary-turn-1")
+      const expand = within(summary).queryByRole("button", { expanded: false })
+      if (expand) await userEvent.click(expand)
+      expect(
+        within(summary).getByText(
+          i18n.t("errors.modelGateway.model_provider_timeout")
+        )
+      ).toBeVisible()
+      expect(screen.queryByText("private provider response")).toBeNull()
+    }
+  )
+
+  it("hides untrusted details when a failed harness has only a generic failure code", async () => {
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          turns: [
+            {
+              ...completedConversation.turns![0]!,
+              status: "failed",
+              error_code: AI_HARNESS_TURN_FAILED,
+              error_message: "private provider response",
+            },
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    const expand = within(summary).queryByRole("button", { expanded: false })
+    if (expand) await userEvent.click(expand)
+    expect(screen.getByText(localizedErrorMessage(AI_HARNESS_TURN_FAILED, "zh-CN"))).toBeVisible()
+    expect(screen.queryByText("private provider response")).toBeNull()
+  })
+
+  it("groups eight harness operations while thinking, preserves outcomes and keeps the group open on replay", async () => {
+    const runningTurn = {
+      id: "turn-1",
+      status: "running" as const,
+      started_at: "2026-07-11T08:00:00.000Z",
+    }
+    const activities = Array.from({ length: 8 }, (_, index) =>
+      ["started", "completed"].map((stage, offset) =>
+        mapLegacyConversationActivity(
+          {
+            type: "conversation.tool." + stage,
+            turn_id: runningTurn.id,
+            id: String(index * 2 + offset),
+            sequence_no: index * 2 + offset + 1,
+            created_at: offset
+              ? index === 0
+                ? "2026-07-11T08:00:01.250Z"
+                : "2026-07-11T08:00:03.000Z"
+              : "2026-07-11T08:00:01.000Z",
+            payload: {
+              item_id: "harness-tool:" + index,
+              tool_activity: index === 0 ? "write" : "command",
+              action: index === 0 ? "updating_file" : "working_in_workspace",
+              ...(offset
+                ? {
+                    tool_outcome:
+                      index === 0
+                        ? "failed"
+                        : index === 1
+                          ? "denied"
+                          : "completed",
+                  }
+                : {}),
+              output: "private tool result",
+            },
+          },
+          "fallback"
+        )
+      )
+    ).flat()
+    const conversation = {
+      ...completedConversation,
+      messages: [completedConversation.messages![0]!],
+      turns: [runningTurn],
+      running_turn: runningTurn,
+      activities,
+    }
+    const { rerender } = render(
+      <ConversationThread conversation={conversation} onDownload={vi.fn()} />
+    )
+    const toggle = screen.getByRole("button", {
+      name: /展开.*8 次操作.*2 次未成功.*更新文件和运行命令/,
+    })
+    expect(screen.queryByText("工具调用已完成")).toBeNull()
+    expect(screen.getByText("正在思考")).toBeVisible()
+    await userEvent.click(toggle)
+    expect(screen.getAllByText("运行命令")).toHaveLength(7)
+    expect(screen.getByText("更新文件")).toBeVisible()
+    expect(screen.getByText("未获授权")).toBeVisible()
+    expect(screen.getByText("失败")).toBeVisible()
+    expect(screen.getAllByText("2s")).toHaveLength(7)
+    expect(screen.getByText(/250\s*毫秒/)).toBeVisible()
+    expect(screen.queryByText("private tool result")).toBeNull()
+    rerender(
+      <ConversationThread
+        conversation={{
+          ...conversation,
+          activities: [...activities, { ...activities[0]!, id: "old-start" }],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("失败")).toBeVisible()
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+  })
+
+  it.each(supportedLanguages)(
+    "shows tool state in %s without success for unfinished actions",
+    async (language) => {
+      await i18n.changeLanguage(language)
+      const keys = [
+        "command",
+        "read",
+        "write",
+        "search",
+        "knowledge",
+        "artifact",
+        "image",
+        "browser",
+        "other",
+        "workspace",
+        "completed",
+        "ended",
+        "failed",
+        "denied",
+        "running",
+        "stopped",
+        "single",
+        "group",
+        "issues",
+      ]
+      for (const key of keys) {
+        expect(
+          i18n.getResource(
+            language,
+            "translation",
+            "conversation.harnessTools." + key
+          )
+        ).toBeTruthy()
+      }
+      render(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            activities: [
+              {
+                id: "a",
+                turn_id: "turn-1",
+                item_id: "harness-tool:one",
+                type: "working_in_workspace",
+                tool_activity: "read",
+                status: "running",
+              },
+            ],
+          }}
+          onDownload={vi.fn()}
+        />
+      )
+      await userEvent.click(
+        within(screen.getByTestId("turn-summary-turn-1")).getByRole("button")
+      )
+      const title = i18n.t("conversation.harnessTools.single", {
+        tool: i18n.t("conversation.harnessTools.read"),
+        status: i18n.t("conversation.harnessTools.stopped"),
+      })
+      expect(screen.getByText(title)).toBeVisible()
     }
   )
 

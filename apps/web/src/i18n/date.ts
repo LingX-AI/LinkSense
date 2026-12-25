@@ -140,12 +140,15 @@ export function calendarMonthLabels(
 
 export function formatMessageTime(
   value: string | null | undefined,
-  language: SupportedLanguage
+  language: SupportedLanguage,
+  precision: "minute" | "second" = "minute"
 ) {
   if (!value) return null
   const parsed = dayjs(value)
   if (!parsed.isValid()) return null
-  return parsed.locale(dayjsLocaleFor(language)).format("HH:mm")
+  return parsed
+    .locale(dayjsLocaleFor(language))
+    .format(precision === "second" ? "HH:mm:ss" : "HH:mm")
 }
 
 export function formatContextualMessageTime(
@@ -214,6 +217,21 @@ export function formatFileSize(
   }).format(value >= 1024 * 1024 ? value / (1024 * 1024) : value / 1024)
 }
 
+export function formatActivityDuration(
+  startedAt: string | undefined,
+  endedAt: string,
+  language: SupportedLanguage
+): string | null {
+  if (!startedAt) return null
+  const milliseconds = dayjs(endedAt).diff(dayjs(startedAt))
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return null
+  if (milliseconds >= 1000) return compactDurationParts(milliseconds)
+  return new Intl.NumberFormat(language, {
+    style: "unit",
+    unit: "millisecond",
+  }).format(milliseconds)
+}
+
 export function formatCompactDuration(
   startedAt: string | null | undefined,
   endedAt: string | null | undefined,
@@ -229,7 +247,10 @@ export function formatCompactDuration(
   const durationMs = ended.diff(started)
   if (durationMs < 0) return null
   if (durationMs < 1_000) return null
+  return compactDurationParts(durationMs)
+}
 
+function compactDurationParts(durationMs: number): string {
   const totalSeconds = Math.floor(durationMs / 1_000)
   const hours = Math.floor(totalSeconds / 3_600)
   const minutes = Math.floor((totalSeconds % 3_600) / 60)
