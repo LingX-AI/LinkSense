@@ -132,6 +132,8 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  /* The desktop shell scrolls inside its panes only; clip stray focus/scrollIntoView jumps. */
+  overflow: clip;
 }
 
 body {
@@ -140,7 +142,6 @@ body {
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  overflow: hidden;
   user-select: none;
 }
 

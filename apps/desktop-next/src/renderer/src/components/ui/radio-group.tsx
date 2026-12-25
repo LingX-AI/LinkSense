@@ -3,7 +3,9 @@ import { RadioGroup as RadioGroupPrimitive } from '@base-ui/react/radio-group'
 import { cn } from '@/lib/utils'
 
 function RadioGroup({ className, ...props }: RadioGroupPrimitive.Props) {
-  return <RadioGroupPrimitive data-slot="radio-group" className={cn('flex flex-col gap-2', className)} {...props} />
+  // `relative` keeps Base UI's visually hidden radio inputs inside the group's scroll container;
+  // otherwise they anchor to the document and clicking an option scrolls the whole app shell.
+  return <RadioGroupPrimitive data-slot="radio-group" className={cn('relative flex flex-col gap-2', className)} {...props} />
 }
 
 function RadioGroupItem({ className, ...props }: RadioPrimitive.Root.Props) {
