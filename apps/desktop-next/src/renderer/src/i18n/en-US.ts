@@ -1586,6 +1586,9 @@ export const enUS = {
       suggestionModels: 'Check the model provider settings, then retry.',
       suggestionRetry: 'This is usually temporary. Retry the message; your draft and history are kept.',
       suggestionSetup: 'Resolve the issue above, then retry the message.',
+      showDetails: 'View error details',
+      hideDetails: 'Hide error details',
+      copyDetails: 'Copy error details',
     },
     welcome: {
       title: "What should we do together in {{productName}}?",

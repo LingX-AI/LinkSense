@@ -1574,6 +1574,9 @@ export const zhCN: Messages = {
       suggestionModels: '请检查模型服务设置，然后重试。',
       suggestionRetry: '这通常是临时问题。重试该消息即可，草稿和历史记录都会保留。',
       suggestionSetup: '请先解决上面的问题，然后重试该消息。',
+      showDetails: '查看错误详情',
+      hideDetails: '收起错误详情',
+      copyDetails: '复制错误详情',
     },
     welcome: {
       title: "我们一起在 {{productName}} 中做些什么？",

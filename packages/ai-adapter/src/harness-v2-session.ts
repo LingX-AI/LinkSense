@@ -409,7 +409,7 @@ export async function openHarnessV2Session(options: {
               }
               signal.throwIfAborted();
               if (!responses.length) {
-                if (!finishReason || finishReason === "error") throw new Error("Incomplete harness turn");
+                if (!finishReason || finishReason === "error") throw new Error(`Incomplete harness turn (finishReason=${finishReason ?? "missing"})`);
                 emit({ type: "finish", finishReason });
                 break;
               }

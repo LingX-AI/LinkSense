@@ -22,6 +22,7 @@ import { contextBreakdownSchema, contextUsageEvent } from '../../shared/context-
 import { toolOutputText } from '../../shared/tool-output.ts'
 import { localToolKind, turnSteeringEvent, turnPermissionModeEvent, type LocalPermissionMode, type Part, type PermissionDetails } from '../../shared/protocol.ts'
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
+import { describeFailureCause, failureWithDetail } from '../../shared/failure-message.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
 import { expandSkillPrompt } from '../skill-prompt.ts'
@@ -284,10 +285,12 @@ export class HarnessDriver implements NativeDriver {
     const readOnly = mode === 'read-only'
     let runtimeHome: string | undefined
     let mcp: Awaited<ReturnType<typeof openSessionMcp>> | undefined
+    let providerSecret: string | undefined
     try {
       this.setActiveMode(mode)
       // A signed-out or revoked route must be checked again by Electron before every turn.
       const provider = await this.resolveProvider(signal)
+      providerSecret = provider.apiKey
       if (this.catalog.providerId !== provider.providerId) throw new Error('MODEL_PROVIDER_SELECTION_REQUIRED')
       this.applyProvider(provider)
       const model = provider.models.find(item => item.id === provider.defaultModel)
@@ -397,7 +400,8 @@ export class HarnessDriver implements NativeDriver {
         } else this.emitPart(parts, sensitiveEditIds, event, provider.apiKey)
       } })
       signal.throwIfAborted()
-      if (finishReason !== 'stop' && finishReason !== 'length') throw new Error('HARNESS_TURN_INCOMPLETE')
+      if (finishReason !== 'stop' && finishReason !== 'length')
+        throw new Error(failureWithDetail('HARNESS_TURN_INCOMPLETE', `finish_reason: ${finishReason ?? 'missing'}`))
       const stopReason = finishReason === 'length' ? 'max_tokens' : 'end_turn'
       if (!this.options.sideChat) {
         const resume = await turn.exportCheckpoint()
@@ -414,13 +418,15 @@ export class HarnessDriver implements NativeDriver {
       return { stopReason }
     } catch (error) {
       if (signal.aborted) return { stopReason: 'cancelled' }
-      const detail = error instanceof Error ? error.message : ''
-      if (/^(?:MODEL_PROVIDER|MAGPIE|HARNESS)_[A-Z_]+$/.test(detail)) throw error
+      const detail = describeFailureCause(error)
+        .replaceAll(providerSecret || '\u0000', '[redacted]')
+      if (/^(?:MODEL_PROVIDER|MAGPIE|HARNESS)_[A-Z_]+(?:\n|:|$)/.test(detail)) throw error
       // Gateways report throttling and exhausted quotas as HTTP 429 or a provider-specific phrase.
-      // Keep that recovery distinct from an opaque runtime failure so the user knows to switch models.
+      // Keep that recovery distinct from the generic runtime failure and keep the provider's text
+      // so the failure card can show the user what actually happened.
       if (/\b429\b|rate[ _-]?limit|too many requests|usage limit|quota|overloaded/iu.test(detail))
-        throw new Error('MODEL_PROVIDER_RATE_LIMITED')
-      throw new Error('HARNESS_TURN_FAILED')
+        throw new Error(failureWithDetail('MODEL_PROVIDER_RATE_LIMITED', detail))
+      throw new Error(failureWithDetail('HARNESS_TURN_FAILED', detail))
     } finally {
       await Promise.allSettled([this.turn?.close(), mcp?.close()])
       if (runtimeHome) await rm(runtimeHome, { recursive: true, force: true }).catch(() => undefined)

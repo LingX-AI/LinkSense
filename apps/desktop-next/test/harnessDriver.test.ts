@@ -1090,19 +1090,32 @@ test('separates upstream rate limits from opaque turn failures', async () => {
     const limited = failing('API Error: Request rejected (429) · OpenCode Go: Free usage limit reached. '
       + 'Free models work in OpenCode; subscribe to OpenCode Go to keep going (reset after 15m40s)')
     await limited.open(f)
-    await assert.rejects(limited.prompt(input), { message: 'MODEL_PROVIDER_RATE_LIMITED' })
+    await assert.rejects(limited.prompt(input), error => {
+      assert.match((error as Error).message, /^MODEL_PROVIDER_RATE_LIMITED\nAPI Error: Request rejected \(429\)/u)
+      assert.match((error as Error).message, /Free usage limit reached/u)
+      return true
+    })
 
     const throttled = failing('Too Many Requests: rate limit exceeded')
     await throttled.open(f)
-    await assert.rejects(throttled.prompt(input), { message: 'MODEL_PROVIDER_RATE_LIMITED' })
+    await assert.rejects(throttled.prompt(input), error => {
+      assert.match((error as Error).message, /^MODEL_PROVIDER_RATE_LIMITED\nToo Many Requests/u)
+      return true
+    })
 
     const quota = failing('insufficient_quota: quota exceeded')
     await quota.open(f)
-    await assert.rejects(quota.prompt(input), { message: 'MODEL_PROVIDER_RATE_LIMITED' })
+    await assert.rejects(quota.prompt(input), error => {
+      assert.match((error as Error).message, /^MODEL_PROVIDER_RATE_LIMITED\ninsufficient_quota/u)
+      return true
+    })
 
     const generic = failing('socket hang up')
     await generic.open(f)
-    await assert.rejects(generic.prompt(input), { message: 'HARNESS_TURN_FAILED' })
+    await assert.rejects(generic.prompt(input), error => {
+      assert.equal((error as Error).message, 'HARNESS_TURN_FAILED\nsocket hang up')
+      return true
+    })
   } finally {
     await f.cleanup()
   }
