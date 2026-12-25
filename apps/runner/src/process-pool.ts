@@ -857,7 +857,7 @@ type PendingStopHook = {
   supersededItemId: string | null;
 };
 
-type UserMcpProxyRuntime = {
+export type UserMcpProxyRuntime = {
   id: string;
   bindings: Map<string, { token: string; target: UserMcpProxyTarget }>;
 };
@@ -1082,6 +1082,19 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
       (entry) =>
         entry.starting || entry.activeTurnId || entry.uncertainStartOperationId,
     ).length;
+  }
+
+  setUserMcpProxyRuntime(
+    conversationId: string,
+    runtime: UserMcpProxyRuntime,
+  ): void {
+    this.userMcpProxyRuntimes.set(conversationId, runtime);
+  }
+
+  clearUserMcpProxyRuntime(conversationId: string, runtimeId: string): void {
+    if (this.userMcpProxyRuntimes.get(conversationId)?.id === runtimeId) {
+      this.userMcpProxyRuntimes.delete(conversationId);
+    }
   }
 
   resolveUserMcpProxyTarget(

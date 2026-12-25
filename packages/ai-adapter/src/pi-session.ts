@@ -3,6 +3,7 @@ import type { HarnessV2 } from "@ai-sdk/harness";
 import type { Context, ToolSet } from "@ai-sdk/provider-utils";
 import { HarnessAgent } from "@ai-sdk/harness/agent";
 import { createPi } from "@ai-sdk/harness-pi";
+import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 import { z } from "zod";
 
 import {
@@ -13,6 +14,7 @@ import {
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
+  mergeHarnessInstructions,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -107,6 +109,7 @@ export function createDurablePiAgent(options: {
         reasoning: context.reasoningEffort,
         activeTools: activeTools as never,
         builtinToolApprovalPolicy: approvalPolicy,
+        instructions: mergeHarnessInstructions(),
         ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
       };
     },
@@ -138,7 +141,19 @@ export async function openPiSession(
   if (planning && configuration.goal) {
     throw unsupported("A Pi planning turn cannot execute a goal");
   }
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId);
+  const effectiveContextWindow = contextWindow ?? 128_000;
+  const reserveTokens =
+    effectiveContextWindow - modelAutoCompactTokenLimitFor(effectiveContextWindow);
+  const compaction = {
+    maxContextTokens: effectiveContextWindow,
+    reserveTokens,
+    keepRecentTokens: Math.min(20_000, reserveTokens),
+  };
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
+    inheritProcessEnvironment: false,
+    bashPath: input.host.bashPath,
+    processEnvironment: input.host.environment,
+  }), ...(input.host?.devServer ? { devServer: input.host.devServer } : {}) });
   return openHarnessV2Session({
     harnessId: "pi",
     configuration,
@@ -166,15 +181,16 @@ export async function openPiSession(
             models: [{
               id: model,
               name: model,
-              reasoning: true,
+              reasoning: input.host ? reasoningEffort !== undefined : true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
-              input: ["text"],
-              contextWindow: contextWindow ?? 128_000,
+              input: input.host?.imageInput ? ["text", "image"] : ["text"],
+              contextWindow: effectiveContextWindow,
               maxTokens: 16_384,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],
           },
         },
+        compaction,
       });
       return new HarnessAgent<HarnessV2, ToolSet>({
         harness,
@@ -185,11 +201,18 @@ export async function openPiSession(
           env: { OPENAI_API_KEY: gatewayToken, OPENAI_BASE_URL: gatewayBaseUrl },
         },
         model: `linksense/${model}`,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
+        // Pi's system prompt omits its working directory, so the model otherwise
+        // guesses absolute paths from skill locations instead of the workspace.
+        instructions: mergeHarnessInstructions([
+          `Current working directory: ${workspace}`,
+          'Use this directory for relative paths and when a tool asks for a working directory.',
+        ].join('\n')),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

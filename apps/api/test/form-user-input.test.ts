@@ -1,14 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
+import { LINKSENSE_HARNESS_FORM_THREAD_ID } from "@linksense/shared";
 
-import type {
-  ConversationUserInputRequest,
-  PrismaClient,
+import {
+  Prisma,
+  type ConversationUserInputRequest,
+  type PrismaClient,
 } from "../src/generated/prisma/client.js";
+import type { RunnerClient } from "../src/adapters/runner.js";
 import { respondToFormUserInput } from "../src/modules/conversations/form-user-input.js";
 
 const ownerId = "10000000-0000-4000-8000-000000000001";
 const conversationId = "20000000-0000-4000-8000-000000000001";
 const requestId = "30000000-0000-4000-8000-000000000001";
+const turnId = "40000000-0000-4000-8000-000000000001";
 
 function request(
   overrides: Partial<ConversationUserInputRequest> = {},
@@ -17,19 +21,23 @@ function request(
     id: requestId,
     ownerId,
     conversationId,
-    turnId: "40000000-0000-4000-8000-000000000001",
-    codexThreadId: "native-thread",
-    codexTurnId: "native-turn",
-    codexItemId: "native-item",
+    turnId,
+    codexThreadId: LINKSENSE_HARNESS_FORM_THREAD_ID,
+    codexTurnId: turnId,
+    codexItemId: "linksense-form-17",
     nativeRequestId: 17n,
     requestKind: "form",
     questionsJson: [],
     serverName: "linksense_core",
     messageText: "Choose scope",
-    formSchemaJson: { type: "object" },
+    formSchemaJson: {
+      type: "object",
+      properties: { scope: { type: "string", enum: ["small", "full"] } },
+      required: ["scope"],
+    },
     formUiHintsJson: {},
     formResponseSemanticsJson: { kind: "input" },
-    formWaitingPolicyJson: null,
+    formWaitingPolicyJson: { kind: "required" },
     responseSource: null,
     responseContentJson: null,
     responseDeliveryJson: null,
@@ -43,30 +51,128 @@ function request(
   } as ConversationUserInputRequest;
 }
 
-function fixture(stored: ConversationUserInputRequest) {
-  const update = vi.fn();
+function readFixture(stored: ConversationUserInputRequest) {
+  const tx = {
+    $queryRaw: vi.fn(async () => []),
+    conversationUserInputRequest: {
+      findFirst: vi.fn(async () => stored),
+    },
+  };
   const prisma = {
     conversationUserInputRequest: {
       findFirst: vi.fn(async () => stored),
-      update,
     },
+    $transaction: (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
   } as unknown as PrismaClient;
-  return { prisma, update };
+  const runner = {
+    respondUserInputRequest: vi.fn<RunnerClient["respondUserInputRequest"]>(async () => ({
+      accepted: true as const,
+    })),
+  };
+  return { prisma, runner };
+}
+
+function pendingFixture(overrides: { codexThreadId?: string | null; codexTurnId?: string | null } = {}) {
+  let row = request();
+  const update = vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+    row = {
+      ...row,
+      ...Object.fromEntries(
+        Object.entries(data).map(([key, value]) => [key, value === Prisma.DbNull ? null : value]),
+      ),
+    };
+    return row;
+  });
+  const updateMany = vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+    row = {
+      ...row,
+      ...Object.fromEntries(
+        Object.entries(data).map(([key, value]) => [key, value === Prisma.DbNull ? null : value]),
+      ),
+    };
+    return { count: 1 };
+  });
+  const model = {
+    findFirst: vi.fn(async () => row),
+    findUniqueOrThrow: vi.fn(async () => row),
+    update,
+    updateMany,
+  };
+  const tx = {
+    $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(async () => 1),
+    conversationUserInputRequest: model,
+    conversation: {
+      findFirst: vi.fn(async () => ({ id: conversationId, ownerId, codexThreadId: null })),
+    },
+    conversationTurn: {
+      findFirst: vi.fn(async () => ({
+        id: turnId,
+        codexThreadId: overrides.codexThreadId ?? null,
+        codexTurnId: overrides.codexTurnId ?? null,
+      })),
+    },
+    conversationEvent: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
+    },
+  };
+  const prisma = {
+    conversationUserInputRequest: model,
+    $transaction: (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+  } as unknown as PrismaClient;
+  const runner = {
+    respondUserInputRequest: vi.fn<RunnerClient["respondUserInputRequest"]>(async () => ({
+      accepted: true as const,
+    })),
+  };
+  return { prisma, runner, tx, get row() { return row; } };
 }
 
 describe("Harness V2 form user input", () => {
-  it("rejects a pending native form without persisting an acknowledgement", async () => {
-    const { prisma, update } = fixture(request());
+  it("delivers a Harness form answer to the runner and acknowledges it", async () => {
+    const fixture = pendingFixture();
+    const result = await respondToFormUserInput({
+      prisma: fixture.prisma,
+      runner: fixture.runner,
+      ownerId,
+      conversationId,
+      requestId,
+      response: { action: "accept", content: { scope: "full" } },
+    });
+    expect(fixture.runner.respondUserInputRequest).toHaveBeenCalledExactlyOnceWith({
+      conversationId,
+      ownerId,
+      requestId: 17,
+      turnId,
+      itemId: "linksense-form-17",
+      response: { action: "accept", content: { scope: "full" } },
+    });
+    expect(result.request).toMatchObject({
+      status: "answered",
+      resolvedAction: "accept",
+      responseSource: "user",
+      responseContentJson: { scope: "full" },
+    });
+    expect(result.event).toMatchObject({
+      eventType: "conversation.user_input_request.updated",
+      payloadJson: { schema_version: 1, user_input_request_id: requestId, status: "answered" },
+    });
+  });
+
+  it("rejects a pending Harness form whose projected turn identity is no longer active", async () => {
+    const fixture = pendingFixture({ codexThreadId: "legacy-thread" });
     await expect(
       respondToFormUserInput({
-        prisma,
+        prisma: fixture.prisma,
+        runner: fixture.runner,
         ownerId,
         conversationId,
         requestId,
         response: { action: "accept", content: { scope: "full" } },
       }),
     ).rejects.toMatchObject({ code: "USER_INPUT_REQUEST_UNAVAILABLE" });
-    expect(update).not.toHaveBeenCalled();
+    expect(fixture.runner.respondUserInputRequest).not.toHaveBeenCalled();
   });
 
   it("keeps an already answered form idempotent without calling a runner", async () => {
@@ -76,17 +182,18 @@ describe("Harness V2 form user input", () => {
       responseSource: "user",
       responseContentJson: { scope: "full" },
     });
-    const { prisma, update } = fixture(answered);
+    const { prisma, runner } = readFixture(answered);
     await expect(
       respondToFormUserInput({
         prisma,
+        runner,
         ownerId,
         conversationId,
         requestId,
         response: { action: "accept", content: { scope: "full" } },
       }),
     ).resolves.toEqual({ request: answered, event: null });
-    expect(update).not.toHaveBeenCalled();
+    expect(runner.respondUserInputRequest).not.toHaveBeenCalled();
   });
 
   it("rejects a changed answer to an already answered form", async () => {
@@ -96,10 +203,11 @@ describe("Harness V2 form user input", () => {
       responseSource: "user",
       responseContentJson: { scope: "full" },
     });
-    const { prisma } = fixture(answered);
+    const { prisma, runner } = readFixture(answered);
     await expect(
       respondToFormUserInput({
         prisma,
+        runner,
         ownerId,
         conversationId,
         requestId,

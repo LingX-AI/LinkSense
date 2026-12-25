@@ -55,6 +55,7 @@ import {
   SettingsFieldRow,
 } from "@/components/forms/form-field"
 import { PasswordInput } from "@/components/forms/password-input"
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog"
 import { SettingsCard } from "@/components/settings/settings-card"
 import { SettingsSectionHeader } from "@/components/settings/settings-section-header"
 import { TaskAutoNamingSettings } from "@/components/settings/task-auto-naming-settings"
@@ -388,6 +389,10 @@ export function SettingsProfilePage() {
         }}
       >
         <DialogContent closeLabel={t("common.close")}>
+          <SettingsLeaveDialog
+            dirty={nameDialogOpen && name.trim() !== user.name}
+            pending={profileMutation.isPending}
+          />
           <form
             className="grid gap-6"
             onSubmit={(event: FormEvent) => {
@@ -452,7 +457,6 @@ export function SettingsProfilePage() {
 
 export function SettingsPersonalizationPage() {
   const { t } = useTranslation()
-  const location = useLocation()
   const [customInstructionsDraft, setCustomInstructions] = useState<
     string | null
   >(null)
@@ -793,41 +797,17 @@ export function SettingsPersonalizationPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog
-        open={blocker.state === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.state === "blocked") {
-            blocker.reset()
-          }
+      <SettingsLeaveDialog
+        dirty={hasUnsavedInstructions}
+        pending={customInstructionsMutation.isPending}
+        blocker={blocker}
+        description={t("settings.unsavedChangesDescription")}
+        onDiscard={() => {
+          // A query-only navigation keeps this route mounted. A confirmed
+          // desktop selection must also pass the router's subsequent check.
+          setCustomInstructions(savedCustomInstructionsOverride)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("settings.unsavedChangesTitle")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("settings.unsavedChangesDescription")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("settings.stayOnPage")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                if (blocker.state !== "blocked") return
-                // A search/hash-only navigation keeps this route mounted, so
-                // the confirmed discard must also drop the in-memory draft.
-                if (blocker.location.pathname === location.pathname)
-                  setCustomInstructions(savedCustomInstructionsOverride)
-                blocker.proceed()
-              }}
-            >
-              {t("settings.discardChanges")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      />
     </SettingsPageFrame>
   )
 }
@@ -1048,6 +1028,10 @@ export function SettingsSecurityPage() {
       description={t("settings.securityPageDescription")}
     >
       <div className="grid min-w-0 gap-8">
+        <SettingsLeaveDialog
+          dirty={Boolean(currentPassword || newPassword || confirmation)}
+          pending={passwordMutation.isPending}
+        />
         <SocialAccounts />
         {error && <StatusBanner variant="error">{error}</StatusBanner>}
         <SettingsCard

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ const requestSchema = z.object({
   model: z.literal(model),
   stream: z.literal(true),
   input: z.array(z.json()),
+  reasoning: z.object({ effort: z.string() }).optional(),
   tools: z.array(z.object({ name: z.string() })).optional(),
 });
 
@@ -126,6 +127,8 @@ it("streams, resumes, steers, and aborts a Vercel Pi session", {
     expect(fixtureError).toBeUndefined();
     expect(parts.filter((part) => part.type === "text-delta")
       .map((part) => part.delta).join("")).toBe("reply-1");
+    expect(requests[0]?.reasoning?.effort).toBe("max");
+    expect(JSON.stringify(requests[0]?.input[0])).toContain(`Current working directory: ${workspace}`);
     expect(requests[0]?.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining([
       "read",
       "write",
@@ -280,27 +283,66 @@ it.each(["default", "plan"] as const)(
   },
 );
 
+it("emits a file change for a successful Pi write", { timeout: 15_000 }, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-file-change-"));
+  const path = "package.json";
+  const before = '{"version":"0.0.0"}\n';
+  const after = '{"version":"0.0.1"}\n';
+  await writeFile(join(workspace, path), before);
+  let fixtureError: unknown;
+  let requests = 0;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      requestSchema.parse(JSON.parse(body));
+      if (requests++ === 0) {
+        respondWithToolCall(response, 0, "write", { path, content: after });
+      } else {
+        respond(response, 1, "done", false);
+      }
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession({
+      sessionId: randomUUID(), workspace, model,
+      signal: AbortSignal.timeout(12_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: randomBytes(32).toString("base64url"),
+      reasoningEffort: "max",
+    })).session;
+    await session.stream({ prompt: "update the version", emit: part => parts.push(part) });
+    expect(fixtureError).toBeUndefined();
+    expect(await readFile(join(workspace, path), "utf8")).toBe(after);
+    expect(parts).toContainEqual({
+      type: "file-change", toolCallId: "call_write_0|fc_write_0", files: [{
+        path, operation: "update", before, after,
+      }],
+    });
+    await session.exportCheckpoint();
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 it("restricts Plan file reads to the workspace and named attachments", {
   timeout: 15_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-plan-"));
-  let restorePath = () => {};
-  if (process.platform === "darwin") {
-    const bin = join(root, "bin");
-    await mkdir(bin);
-    const shim = join(bin, "base64");
-    await writeFile(shim, `#!/bin/sh
-if [ "$#" -eq 0 ]; then exec /usr/bin/base64; fi
-exec /usr/bin/base64 < "$1"
-`, { mode: 0o755 });
-    await chmod(shim, 0o755);
-    const previous = process.env.PATH;
-    process.env.PATH = bin + ":" + (previous ?? "");
-    restorePath = () => {
-      if (previous === undefined) delete process.env.PATH;
-      else process.env.PATH = previous;
-    };
-  }
   const workspace = join(root, "workspace");
   const attachmentPath = join(root, "attachment.txt");
   const privateText = `private-${randomUUID()}`;
@@ -363,7 +405,6 @@ exec /usr/bin/base64 < "$1"
     expect(parts).not.toContainEqual(expect.objectContaining({ type: "tool-approval-request" }));
     await expect(readFile(join(workspace, "created.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
-    restorePath();
     server.closeAllConnections();
     await Promise.all([
       session?.close(),
@@ -439,6 +480,667 @@ it("keeps linked attachments read-only during an ordinary Pi turn", {
   }
 });
 
+it("compacts Pi context before a model call and restores it without re-summarizing", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-compaction-"));
+  const token = randomBytes(32).toString("base64url");
+  await writeFile(join(workspace, "large.txt"), `LARGE-CONTENT-${"x".repeat(2400)}`);
+  const summaryText = `COMPACTED-SUMMARY-${randomUUID()}`;
+  const requests: z.infer<typeof requestSchema>[] = [];
+  const bodies: string[] = [];
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      bodies.push(body);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      if (isSummaryRequest(body)) {
+        respond(response, index, summaryText, false);
+        return;
+      }
+      const inputText = JSON.stringify(parsed.input);
+      if (index === 0) {
+        expect(inputText).toContain("ORIGINAL-PROMPT-MARKER");
+        respondWithToolCall(response, index, "read", { path: "large.txt" }, {
+          input_tokens: 1800, output_tokens: 10, total_tokens: 1810,
+        });
+        return;
+      }
+      expect(inputText).toContain(summaryText);
+      if (inputText.includes("SECOND-TURN-MARKER")) {
+        respond(response, index, "second-reply", false);
+        return;
+      }
+      expect(inputText).toContain("The conversation history before this point was compacted");
+      expect(inputText).toContain("LARGE-CONTENT-");
+      expect(inputText).not.toContain("ORIGINAL-PROMPT-MARKER");
+      respond(response, index, "final-after-compaction", false, {
+        input_tokens: 100, output_tokens: 5, total_tokens: 105,
+      });
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const options: Parameters<typeof openPiSession>[0] = {
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      contextWindow: 2000,
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "low",
+    };
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession(options)).session;
+    await session.stream({
+      prompt: "ORIGINAL-PROMPT-MARKER inspect large.txt",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(requests).toHaveLength(3);
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "compaction" }));
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("final-after-compaction");
+
+    const resumeFrom = await session.exportCheckpoint();
+    session = (await openPiSession({ ...options, resumeFrom })).session;
+    parts.length = 0;
+    await session.stream({
+      prompt: "SECOND-TURN-MARKER",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(requests).toHaveLength(4);
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("second-reply");
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("skips Pi compaction when summarization fails and continues the turn", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-compaction-failure-"));
+  const token = randomBytes(32).toString("base64url");
+  await writeFile(join(workspace, "large.txt"), `LARGE-CONTENT-${"x".repeat(2400)}`);
+  const requests: z.infer<typeof requestSchema>[] = [];
+  const bodies: string[] = [];
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      bodies.push(body);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      if (isSummaryRequest(body)) {
+        response.writeHead(400, { "content-type": "application/json" });
+        response.end(JSON.stringify({
+          error: { message: "invalid request", type: "invalid_request_error", code: "invalid_request" },
+        }));
+        return;
+      }
+      const inputText = JSON.stringify(parsed.input);
+      if (index === 0) {
+        respondWithToolCall(response, index, "read", { path: "large.txt" }, {
+          input_tokens: 1800, output_tokens: 10, total_tokens: 1810,
+        });
+        return;
+      }
+      expect(inputText).toContain("ORIGINAL-PROMPT-MARKER");
+      expect(inputText).toContain("LARGE-CONTENT-");
+      expect(inputText).not.toContain("The conversation history before this point was compacted");
+      respond(response, index, "final-without-compaction", false, {
+        input_tokens: 100, output_tokens: 5, total_tokens: 105,
+      });
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession({
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      contextWindow: 2000,
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "low",
+    })).session;
+    await session.stream({
+      prompt: "ORIGINAL-PROMPT-MARKER inspect large.txt",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(requests).toHaveLength(3);
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(parts).not.toContainEqual(expect.objectContaining({ type: "compaction" }));
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("final-without-compaction");
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("compacts and retries once after a recoverable length stop", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-compaction-length-"));
+  const token = randomBytes(32).toString("base64url");
+  await writeFile(join(workspace, "large.txt"), `LARGE-CONTENT-${"x".repeat(2400)}`);
+  const summaryText = `RECOVERY-SUMMARY-${randomUUID()}`;
+  const requests: z.infer<typeof requestSchema>[] = [];
+  const bodies: string[] = [];
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      bodies.push(body);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      if (isSummaryRequest(body)) {
+        respond(response, index, summaryText, false);
+        return;
+      }
+      const inputText = JSON.stringify(parsed.input);
+      if (index === 0) {
+        respondWithToolCall(response, index, "read", { path: "large.txt" }, {
+          input_tokens: 100, output_tokens: 10, total_tokens: 110,
+        });
+        return;
+      }
+      if (inputText.includes("ORIGINAL-PROMPT-MARKER")) {
+        respondIncomplete(response, index, "partial-answer", {
+          input_tokens: 1900, output_tokens: 10, total_tokens: 1910,
+        });
+        return;
+      }
+      expect(inputText).toContain(summaryText);
+      expect(inputText).toContain("LARGE-CONTENT-");
+      expect(inputText).not.toContain("ORIGINAL-PROMPT-MARKER");
+      respond(response, index, "recovered-after-length", false, {
+        input_tokens: 100, output_tokens: 5, total_tokens: 105,
+      });
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession({
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      contextWindow: 2000,
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "low",
+    })).session;
+    await session.stream({
+      prompt: "ORIGINAL-PROMPT-MARKER inspect large.txt",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(requests).toHaveLength(4);
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "compaction" }));
+    expect(JSON.stringify(parts)).not.toContain("partial-answer");
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("recovered-after-length");
+    await session.exportCheckpoint();
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("compacts and retries a length stop before a tool call and restores the recovered transcript", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-compaction-tool-"));
+  const token = randomBytes(32).toString("base64url");
+  await writeFile(join(workspace, "large.txt"), `LARGE-CONTENT-${"x".repeat(2400)}`);
+  await writeFile(join(workspace, "small.txt"), `SMALL-CONTENT-${"y".repeat(80)}`);
+  const summaryText = `RECOVERY-TOOL-SUMMARY-${randomUUID()}`;
+  const requests: z.infer<typeof requestSchema>[] = [];
+  const bodies: string[] = [];
+  let normalRequests = 0;
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      bodies.push(body);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      if (isSummaryRequest(body)) {
+        respond(response, index, summaryText, false);
+        return;
+      }
+      const normal = normalRequests++;
+      const inputText = JSON.stringify(parsed.input);
+      if (normal === 0) {
+        respondWithToolCall(response, index, "read", { path: "large.txt" }, {
+          input_tokens: 100, output_tokens: 10, total_tokens: 110,
+        });
+        return;
+      }
+      if (normal === 1) {
+        expect(inputText).toContain("ORIGINAL-PROMPT-MARKER");
+        respondIncomplete(response, index, "partial-answer", {
+          input_tokens: 1900, output_tokens: 10, total_tokens: 1910,
+        });
+        return;
+      }
+      if (normal === 2) {
+        expect(inputText).toContain(summaryText);
+        expect(inputText).toContain("LARGE-CONTENT-");
+        expect(inputText).not.toContain("ORIGINAL-PROMPT-MARKER");
+        expect(inputText.match(/call_read_0/gu)?.length ?? 0).toBeGreaterThanOrEqual(2);
+        respondWithToolCall(response, index, "read", { path: "small.txt" }, {
+          input_tokens: 100, output_tokens: 5, total_tokens: 105,
+        });
+        return;
+      }
+      if (inputText.includes("AFTER-RESUME-MARKER")) {
+        expect(inputText).toContain(summaryText);
+        respond(response, index, "resumed-after-recovery", false);
+        return;
+      }
+      expect(inputText).toContain(summaryText);
+      expect(inputText).toContain("SMALL-CONTENT-");
+      expect(inputText.match(/call_read_3/gu)?.length ?? 0).toBeGreaterThanOrEqual(2);
+      respond(response, index, "recovered-tool-final", false, {
+        input_tokens: 100, output_tokens: 5, total_tokens: 105,
+      });
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const options: Parameters<typeof openPiSession>[0] = {
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      contextWindow: 2000,
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "low",
+    };
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession(options)).session;
+    await session.stream({
+      prompt: "ORIGINAL-PROMPT-MARKER inspect large.txt",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(normalRequests).toBe(4);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "compaction" }));
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toContain("recovered-tool-final");
+
+    const resumeFrom = await session.exportCheckpoint();
+    session = (await openPiSession({ ...options, resumeFrom })).session;
+    parts.length = 0;
+    await session.stream({
+      prompt: "AFTER-RESUME-MARKER",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(normalRequests).toBe(5);
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("resumed-after-recovery");
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("ignores zero-usage assistant messages when estimating Pi context", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-compaction-zero-usage-"));
+  const token = randomBytes(32).toString("base64url");
+  await writeFile(join(workspace, "large.txt"), `LARGE-CONTENT-${"x".repeat(1400)}`);
+  const summaryText = `ZERO-USAGE-SUMMARY-${randomUUID()}`;
+  const bodies: string[] = [];
+  const requests: z.infer<typeof requestSchema>[] = [];
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      bodies.push(body);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      if (isSummaryRequest(body)) {
+        respond(response, index, summaryText, false);
+        return;
+      }
+      const inputText = JSON.stringify(parsed.input);
+      if (index === 0) {
+        respondWithToolCall(response, index, "read", { path: "large.txt" }, {
+          input_tokens: 0, output_tokens: 0, total_tokens: 0,
+        });
+        return;
+      }
+      expect(inputText).toContain(summaryText);
+      expect(inputText).toContain("LARGE-CONTENT-");
+      expect(inputText).not.toContain("ZERO-USAGE-MARKER");
+      respond(response, index, "zero-usage-compacted", false, {
+        input_tokens: 100, output_tokens: 5, total_tokens: 105,
+      });
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession({
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      contextWindow: 2000,
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "low",
+    })).session;
+    await session.stream({
+      prompt: `ZERO-USAGE-MARKER ${"z".repeat(8_000)}`,
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "compaction" }));
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("zero-usage-compacted");
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("reuses Pi split-turn and file-list summaries for Pi compaction", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-compaction-split-"));
+  const token = randomBytes(32).toString("base64url");
+  await writeFile(join(workspace, "early.txt"), "EARLY-CONTENT");
+  await writeFile(join(workspace, "large.txt"), `LARGE-CONTENT-${"x".repeat(1400)}`);
+  const historySummary = `HISTORY-SUMMARY-${randomUUID()}`;
+  const turnSummary = `TURN-SUMMARY-${randomUUID()}`;
+  const bodies: string[] = [];
+  const requests: z.infer<typeof requestSchema>[] = [];
+  let normalRequests = 0;
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      bodies.push(body);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      if (isSummaryRequest(body)) {
+        respond(response, index, body.includes("Create a concise checkpoint") ? turnSummary : historySummary, false);
+        return;
+      }
+      const normal = normalRequests++;
+      const inputText = JSON.stringify(parsed.input);
+      if (normal === 0) {
+        respondWithToolCall(response, index, "read", { path: "early.txt" }, {
+          input_tokens: 100, output_tokens: 5, total_tokens: 105,
+        });
+        return;
+      }
+      if (normal === 1) {
+        respond(response, index, "FIRST-REPLY-MARKER", false, {
+          input_tokens: 100, output_tokens: 5, total_tokens: 105,
+        });
+        return;
+      }
+      if (normal === 2) {
+        expect(inputText).toContain("SECOND-USER-MARKER");
+        respondWithToolCall(response, index, "read", { path: "large.txt" }, {
+          input_tokens: 1800, output_tokens: 10, total_tokens: 1810,
+        });
+        return;
+      }
+      expect(inputText).toContain(historySummary);
+      expect(inputText).toContain(turnSummary);
+      expect(inputText).toContain("**Turn Context (split turn):**");
+      expect(inputText).toContain("<read-files>");
+      expect(inputText).toContain("early.txt");
+      expect(inputText).toContain("LARGE-CONTENT-");
+      expect(inputText).not.toContain("FIRST-USER-MARKER");
+      expect(inputText).not.toContain("SECOND-USER-MARKER");
+      expect(inputText).not.toContain("FIRST-REPLY-MARKER");
+      respond(response, index, "split-turn-final", false, {
+        input_tokens: 100, output_tokens: 5, total_tokens: 105,
+      });
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const parts: HarnessTurnEvent[] = [];
+    const options: Parameters<typeof openPiSession>[0] = {
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      contextWindow: 2000,
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "low",
+    };
+    session = (await openPiSession(options)).session;
+    await session.stream({
+      prompt: "FIRST-USER-MARKER inspect early.txt",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    const firstResume = await session.exportCheckpoint();
+    session = (await openPiSession({ ...options, resumeFrom: firstResume })).session;
+    await session.stream({
+      prompt: "SECOND-USER-MARKER inspect large.txt",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(2);
+    expect(normalRequests).toBe(4);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "compaction" }));
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toContain("split-turn-final");
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("compacts after a successful response that silently overflowed the context window", {
+  timeout: 20_000,
+}, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-compaction-silent-"));
+  const token = randomBytes(32).toString("base64url");
+  const summaryText = `SILENT-OVERFLOW-SUMMARY-${randomUUID()}`;
+  const bodies: string[] = [];
+  const requests: z.infer<typeof requestSchema>[] = [];
+  let normalRequests = 0;
+  let fixtureError: unknown;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      bodies.push(body);
+      const parsed = requestSchema.parse(JSON.parse(body));
+      const index = requests.push(parsed) - 1;
+      if (isSummaryRequest(body)) {
+        respond(response, index, summaryText, false);
+        return;
+      }
+      const normal = normalRequests++;
+      const inputText = JSON.stringify(parsed.input);
+      if (normal === 0) {
+        expect(inputText).toContain("FIRST-TURN-MARKER");
+        respond(response, index, "first-reply", false, {
+          input_tokens: 100, output_tokens: 5, total_tokens: 105,
+        });
+        return;
+      }
+      if (normal === 1) {
+        expect(inputText).toContain("SECOND-TURN-MARKER");
+        respond(response, index, "silent-overflow-answer", false, {
+          input_tokens: 7000, output_tokens: 10, total_tokens: 7010,
+        });
+        return;
+      }
+      expect(inputText).toContain(summaryText);
+      expect(inputText).toContain("THIRD-TURN-MARKER");
+      expect(inputText).not.toContain("FIRST-TURN-MARKER");
+      expect(inputText).not.toContain("first-reply");
+      respond(response, index, "third-reply", false, {
+        input_tokens: 100, output_tokens: 5, total_tokens: 105,
+      });
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const options: Parameters<typeof openPiSession>[0] = {
+      sessionId: randomUUID(),
+      workspace,
+      model,
+      contextWindow: 6000,
+      signal: AbortSignal.timeout(18_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: token,
+      reasoningEffort: "low",
+    };
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession(options)).session;
+    await session.stream({
+      prompt: "FIRST-TURN-MARKER",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    const firstResume = await session.exportCheckpoint();
+    session = (await openPiSession({ ...options, resumeFrom: firstResume })).session;
+    parts.length = 0;
+    await session.stream({
+      prompt: `SECOND-TURN-MARKER ${"b".repeat(4000)}`,
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(parts).toContainEqual(expect.objectContaining({ type: "compaction" }));
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("silent-overflow-answer");
+
+    const resumeFrom = await session.exportCheckpoint();
+    session = (await openPiSession({ ...options, resumeFrom })).session;
+    parts.length = 0;
+    await session.stream({
+      prompt: "THIRD-TURN-MARKER",
+      emit: (part) => parts.push(part),
+    });
+    expect(fixtureError).toBeUndefined();
+    expect(bodies.filter(isSummaryRequest)).toHaveLength(1);
+    expect(parts.filter((part) => part.type === "text-delta").map((part) => part.delta).join(""))
+      .toBe("third-reply");
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 function listen(server: ReturnType<typeof createServer>): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -446,11 +1148,19 @@ function listen(server: ReturnType<typeof createServer>): Promise<void> {
   });
 }
 
+type TestUsage = { input_tokens: number; output_tokens: number; total_tokens: number };
+const defaultUsage: TestUsage = { input_tokens: 6, output_tokens: 3, total_tokens: 9 };
+
+function isSummaryRequest(body: string): boolean {
+  return body.includes("context summarization assistant");
+}
+
 function respond(
   response: ServerResponse,
   number: number,
   text: string,
   holdOpen: boolean,
+  usage: TestUsage = defaultUsage,
 ): void {
   const item = {
     type: "message",
@@ -491,7 +1201,7 @@ function respond(
     delta: text,
   });
   if (holdOpen) return;
-  finishResponse(response, number, text, item, completed, send);
+  finishResponse(response, number, text, item, completed, send, usage);
 }
 
 function finishResponse(
@@ -505,6 +1215,7 @@ function finishResponse(
     content: [{ type: "output_text", text, annotations: [] }],
   },
   send?: (type: string, data: object) => void,
+  usage: TestUsage = defaultUsage,
 ): void {
   let sequence = 100;
   const write = send ?? ((type: string, data: object) => {
@@ -525,7 +1236,62 @@ function finishResponse(
       model,
       status: "completed",
       output: [completed],
-      usage: { input_tokens: 6, output_tokens: 3, total_tokens: 9 },
+      usage,
+    },
+  });
+  response.end();
+}
+
+function respondIncomplete(
+  response: ServerResponse,
+  number: number,
+  text: string,
+  usage: TestUsage,
+): void {
+  const item = { type: "message", id: `msg_${number}`, role: "assistant" };
+  const completed = {
+    ...item,
+    status: "incomplete",
+    content: [{ type: "output_text", text, annotations: [] }],
+  };
+  let sequence = 0;
+  const send = (type: string, data: object) => {
+    response.write(`event: ${type}\ndata: ${JSON.stringify({
+      type,
+      sequence_number: sequence++,
+      ...data,
+    })}\n\n`);
+  };
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  send("response.created", {
+    response: {
+      id: `resp_${number}`,
+      object: "response",
+      model,
+      status: "in_progress",
+      output: [],
+    },
+  });
+  send("response.output_item.added", {
+    output_index: 0,
+    item: { ...item, status: "in_progress", content: [] },
+  });
+  send("response.output_text.delta", {
+    output_index: 0,
+    content_index: 0,
+    item_id: item.id,
+    delta: text,
+  });
+  send("response.output_item.done", { output_index: 0, item: completed });
+  send("response.incomplete", {
+    response: {
+      id: `resp_${number}`,
+      object: "response",
+      model,
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [completed],
+      usage,
     },
   });
   response.end();
@@ -536,6 +1302,7 @@ function respondWithToolCall(
   number: number,
   toolName: string,
   args: Record<string, unknown>,
+  usage: TestUsage = defaultUsage,
 ): void {
   const item = {
     id: `fc_${toolName}_${number}`,
@@ -579,7 +1346,7 @@ function respondWithToolCall(
       model,
       status: "completed",
       output: [completed],
-      usage: { input_tokens: 6, output_tokens: 3, total_tokens: 9 },
+      usage,
     },
   });
   response.end();

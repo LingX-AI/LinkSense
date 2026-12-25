@@ -171,7 +171,15 @@ ${sourceStartHook}`);
   const stopped = replaceBridgeHook(reapable, sourceExitHook, "\t\t\treapDshChild();");
   // A completed private journal can resume through native ACP with freshly
   // authorized MCP servers. It has no Vercel host tools or in-flight turn.
-  const content = replaceBridgeHook(stopped, sourceColdRestoreHook, `} else if (start.recoveryMode?.type === "cold-restore" || env.${dshCompletedSessionEnvironment} != null) {
+  const desktop = replaceBridgeHook(stopped,
+    "child = spawn(bridgeConfiguration.agent.command, [...bridgeConfiguration.agent.args], {",
+    `const desktop = env.LINKSENSE_DSH_DESKTOP === "1";
+    const executable = desktop ? process.execPath : bridgeConfiguration.agent.command;
+    const args = desktop
+      ? [fileURLToPath(new URL("./node_modules/@deepseek-ai/dsh/lib/bin.js", import.meta.url)), ...bridgeConfiguration.agent.args]
+      : bridgeConfiguration.agent.args;
+    child = spawn(executable, [...args], {`);
+  const content = replaceBridgeHook(desktop, sourceColdRestoreHook, `} else if (start.recoveryMode?.type === "cold-restore" || env.${dshCompletedSessionEnvironment} != null) {
     recoveredSessionId = start.recoveryMode?.type === "cold-restore"
       ? start.recoveryMode.acpSessionId
       : env.${dshCompletedSessionEnvironment};`);

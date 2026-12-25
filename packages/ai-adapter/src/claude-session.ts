@@ -18,6 +18,7 @@ import {
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
+  HARNESS_SHELL_GUIDANCE,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -111,6 +112,7 @@ export function createDurableClaudeAgent(options: {
         reasoning: context.reasoningEffort,
         activeTools: activeTools as never,
         builtinToolApprovalPolicy: approvalPolicy,
+        instructions: HARNESS_SHELL_GUIDANCE,
         ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
       };
     },
@@ -146,7 +148,11 @@ export async function openClaudeSession(
   const claudeConfigDir = runtimeHome === undefined
     ? undefined
     : join(runtimeHome, ".claude");
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { modelGatewayBaseUrl: gatewayBaseUrl });
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { modelGatewayBaseUrl: gatewayBaseUrl, ...(input.host && {
+    inheritProcessEnvironment: false,
+    bashPath: input.host.bashPath,
+    processEnvironment: input.host.environment,
+  }), ...(input.host?.devServer ? { devServer: input.host.devServer } : {}) });
   return openHarnessV2Session({
     harnessId: "claude",
     configuration,
@@ -156,7 +162,7 @@ export async function openClaudeSession(
     createAgent(mcpTools, approvalPolicy) {
       const activeTools = planning
         ? ["Read", ...Object.keys(mcpTools)]
-        : ["Read", "Write", "Edit", "Glob", "Grep", ...Object.keys(mcpTools)];
+        : ["Read", "Write", "Edit", "Glob", "Grep", ...(input.host ? ["Bash"] : []), ...Object.keys(mcpTools)];
       const harness = createClaudeCode({
         env: {
           ...(claudeConfigDir === undefined
@@ -181,11 +187,13 @@ export async function openClaudeSession(
         },
         getSandboxSession: async () => sandbox,
         model,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        instructions: HARNESS_SHELL_GUIDANCE,
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

@@ -32,8 +32,9 @@ function directory(t) {
 }
 
 function run(args, env = {}, input = "") {
+  // Full plan previews run many native shell commands, even with Docker and curl fixtures.
   const result = spawnSync(process.env.LINKSENSE_TEST_SHELL ?? "/bin/sh", args, {
-    cwd: release, encoding: "utf8", input, timeout: 15000, stdio: ["pipe", "pipe", "pipe", "pipe"],
+    cwd: release, encoding: "utf8", input, timeout: args.includes("--plan") ? 45_000 : 15_000, stdio: ["pipe", "pipe", "pipe", "pipe"],
     env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_PROXY_HINT: "off", ...env },
   })
   assert.ifError(result.error)

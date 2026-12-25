@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 import {
   lstat,
   mkdir,
@@ -27,6 +29,7 @@ import {
   shellQuote,
 } from "@ai-sdk/harness/utils";
 import {
+  modelAutoCompactContextRatio,
   modelContextWindowSchema,
   modelIdentifierSchema,
   reasoningEffortSchema,
@@ -35,7 +38,7 @@ import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } fr
 import { z } from "zod";
 
 import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
-import type { HarnessTurn } from "./harness-v2-session.js";
+import type { HarnessToolApproval, HarnessTurn, HarnessTurnEvent } from "./harness-v2-session.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
 import { gitBashPath, nativeWindowsPath } from "./workspace-sandbox.js";
 
@@ -55,7 +58,8 @@ const bridgeEnvironmentSchema = z.strictObject({
   BRIDGE_WS_PORT: z.literal("0"),
 });
 const pathSchema = z.string().refine((value) => isAbsolute(value) && !value.includes("\0"));
-const effortSchema = reasoningEffortSchema.exclude(["ultra"]);
+import { harnessReasoningEffortSchema } from "./harness-v2-session.js";
+const effortSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "none"]);
 const settingsSchema = z.object({
   sessionId: z.uuid(),
   workspace: pathSchema,
@@ -74,7 +78,7 @@ const settingsSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
-  reasoningEffort: reasoningEffortSchema,
+  reasoningEffort: harnessReasoningEffortSchema.optional(),
   /** The owner's toolchain for DSH's builtin bash, read, write, and search tools. */
   toolEnvironment: z.strictObject({
     PATH: z.string().min(1),
@@ -88,16 +92,24 @@ const settingsSchema = z.object({
    */
   mcpServers: z.record(
     z.string().regex(/^[A-Za-z0-9_-]{1,32}$/u),
-    z.strictObject({
-      command: z.string().min(1),
-      args: z.array(z.string()),
-      env: z.record(z.string().min(1), z.string()),
-    }),
+    z.union([
+      z.strictObject({
+        command: z.string().min(1),
+        args: z.array(z.string()),
+        env: z.record(z.string().min(1), z.string()),
+      }),
+      z.strictObject({
+        url: z.url({ protocol: /^https?$/u }),
+        headers: z.record(z.string().min(1), z.string()),
+      }),
+    ]),
   ).optional(),
 });
-type Settings = z.infer<typeof settingsSchema>;
+type ApprovalEndpoint = { url: string; token: string };
+type Settings = z.infer<typeof settingsSchema> & { desktopApproval?: ApprovalEndpoint };
 type OpenDshSessionInput = Settings & {
   resumeFrom?: unknown;
+  approveTool?: (tool: HarnessToolApproval, signal: AbortSignal) => Promise<boolean>;
   signal: AbortSignal;
 };
 
@@ -131,24 +143,78 @@ const nativeHeaderSchema = z.looseObject({
   delegationDepth: z.literal(0),
 });
 
+const dshContextUpdateSchema = z.object({
+  sessionUpdate: z.literal("usage_update"),
+  used: z.int().nonnegative(),
+  size: z.int().positive(),
+});
+
+export function readDshContextUsage(value: unknown): Extract<HarnessTurnEvent, { type: "context-usage" }> | null {
+  const update = dshContextUpdateSchema.safeParse(value).data;
+  return update ? { type: "context-usage", usedTokens: update.used, modelContextWindow: update.size } : null;
+}
+
+const dshCompactionUpdateSchema = z.object({
+  sessionUpdate: z.literal("session_info_update"),
+  _meta: z.object({
+    linksense: z.object({
+      contextCompacted: z.object({ id: z.string().min(1) }),
+    }),
+  }),
+});
+
+export function readDshCompaction(value: unknown): Extract<HarnessTurnEvent, { type: "compaction" }> | null {
+  const update = dshCompactionUpdateSchema.safeParse(value).data;
+  return update
+    ? { type: "compaction", toolCallId: `dsh-compaction-${update._meta.linksense.contextCompacted.id}` }
+    : null;
+}
+
 // The ACP adapter still speaks V1. Keep that protocol inside the DSH integration.
 export async function openDshTurn(input: OpenDshSessionInput) {
-  const { session, model } = await openDshSession(input);
+  const approval = input.approveTool && await serveToolApproval(input.approveTool, input.signal);
+  let active: Awaited<ReturnType<typeof openDshSession>>;
+  try {
+    active = await openDshSession(input, approval?.endpoint);
+  } catch (error) {
+    approval?.close();
+    throw error;
+  }
+  const { session, model } = active;
+  let stopped = false;
   return {
     session: {
       steer: undefined,
       async stream({ prompt, emit }: Parameters<HarnessTurn["stream"]>[0]) {
+        if (typeof prompt !== "string") throw unsupported("DSH accepts text prompts only");
         const turn = await session.doPromptTurn({
           prompt, model, tools: [], skills: [], abortSignal: input.signal,
           emit(part) {
             switch (part.type) {
               case "stream-start":
               case "text-delta":
+              case "reasoning-delta":
               case "tool-call":
                 emit(part);
                 break;
               case "tool-result":
                 emit({ ...part, isError: part.isError === true });
+                break;
+              case "raw": {
+                const compaction = readDshCompaction(part.rawValue);
+                if (compaction) emit(compaction);
+                if (approval) {
+                  const contextUsage = readDshContextUsage(part.rawValue);
+                  if (contextUsage) emit(contextUsage);
+                }
+                break;
+              }
+              case "finish-step":
+                if (approval) emit({
+                  type: "usage",
+                  ...(part.usage.inputTokens.total === undefined ? {} : { inputTokens: part.usage.inputTokens.total }),
+                  ...(part.usage.outputTokens.total === undefined ? {} : { outputTokens: part.usage.outputTokens.total }),
+                });
                 break;
               case "finish":
                 emit({ type: "finish", finishReason: part.finishReason.unified });
@@ -161,14 +227,80 @@ export async function openDshTurn(input: OpenDshSessionInput) {
         });
         await turn.done;
       },
-      exportCheckpoint: () => session.doStop(),
-      close: () => session.doDestroy(),
+      async exportCheckpoint() {
+        try {
+          const checkpoint = await session.doStop();
+          stopped = true;
+          return checkpoint;
+        } finally {
+          approval?.close();
+        }
+      },
+      async close() {
+        approval?.close();
+        if (!stopped) await session.doDestroy();
+      },
+    },
+  };
+}
+
+const approvalRequest = z.strictObject({
+  toolCallId: z.string().min(1).max(512),
+  toolName: z.string().min(1).max(512),
+  input: z.json(),
+});
+
+async function serveToolApproval(
+  approve: NonNullable<OpenDshSessionInput["approveTool"]>,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const token = randomBytes(32).toString("base64url");
+  const server = createServer((request, response) => {
+    void (async () => {
+      if (request.method !== "POST" || request.url !== "/" || request.headers.origin ||
+        request.headers.host !== new URL(endpoint.url).host || request.headers.authorization !== `Bearer ${token}`) {
+        response.writeHead(403).end();
+        return;
+      }
+      let body = "";
+      request.setEncoding("utf8");
+      for await (const chunk of request) {
+        body += chunk;
+        if (body.length > 256 * 1024) {
+          response.writeHead(413).end();
+          return;
+        }
+      }
+      const call = approvalRequest.parse(JSON.parse(body));
+      const closed = new AbortController();
+      response.once("close", () => closed.abort());
+      const allowed = await approve(call, AbortSignal.any([signal, closed.signal]));
+      response.writeHead(allowed ? 204 : 403).end();
+    })().catch(() => {
+      if (!response.headersSent) response.writeHead(403);
+      response.end();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  server.unref();
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("DSH approval host unavailable");
+  const endpoint = { url: `http://127.0.0.1:${address.port}/`, token };
+  return {
+    endpoint,
+    close() {
+      server.close();
+      server.closeAllConnections();
     },
   };
 }
 
 export async function openDshSession(
-  input: OpenDshSessionInput,
+  input: OpenDshSessionInput, desktopApproval?: ApprovalEndpoint,
 ): Promise<{ session: HarnessV1Session; model: string }> {
   input.signal.throwIfAborted();
   const parsed = settingsSchema.safeParse(input);
@@ -190,6 +322,7 @@ export async function openDshSession(
     ...parsed.data,
     workspace: await realpath(parsed.data.workspace),
     runtimeHome,
+    ...(desktopApproval && { desktopApproval }),
   };
   const resume = input.resumeFrom === undefined ? undefined : resumeSchema.safeParse(input.resumeFrom);
   if (
@@ -208,12 +341,15 @@ export async function openDshSession(
     reconnect: { maxElapsedMs: disconnectTimeoutMs },
     ...(settings.mcpServers === undefined ? {} : {
       mcpServers: Object.fromEntries(Object.entries(settings.mcpServers).map(
-        ([name, server]) => [name, {
-          command: server.command,
-          args: server.args,
-          // ACP carries env as ordered name/value entries.
-          env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })),
-        }],
+        ([name, server]) => [name, "url" in server
+          ? {
+              type: "http" as const, url: server.url,
+              headers: Object.entries(server.headers).map(([key, value]) => ({ name: key, value })),
+            }
+          : {
+              command: server.command, args: server.args,
+              env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })),
+            }],
       )),
     }),
   }, profileName);
@@ -421,6 +557,10 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
           SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
           USERPROFILE: runtimeHome, TEMP: temp, TMP: temp,
         } : {}),
+        ...(settings.desktopApproval && {
+          LINKSENSE_DSH_DESKTOP: "1",
+          ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
+        }),
         // DSH's builtin tools inherit this environment; the owner's toolchain
         // makes the same programs available that Codex can run. No LinkSense
         // secret is passed: the gateway token is scoped to this one session.
@@ -537,19 +677,43 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   return { sandbox, sessionsRoot, closeReceipt, kill: () => terminate(), started: () => detachStartAbort() };
 }
 
-function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
+export function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
   const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
   const { workspace } = settings;
   const plan = settings.collaborationMode === "plan";
-  const reasoningEfforts = Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
+  const desktop = settings.desktopApproval !== undefined;
+  const reasoningEfforts = desktop && reasoningEffort === undefined
+    ? false : Object.fromEntries(effortSchema.options.map((effort) => [effort === "none" ? "off" : effort, effort === "none" ? null : effort]));
+  const effectiveContextWindow = contextWindow ?? 128_000;
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
     name: id,
-    contextWindow: contextWindow ?? 128_000,
+    contextWindow: effectiveContextWindow,
     maxTokens: 16_384,
     input: ["text"],
     reasoningEfforts,
   }));
+  // Keep DSH compaction valid for every configured window: the plugin rejects
+  // a retained budget at or above its threshold (W * ratio or W - output - headroom).
+  const compactionHeadroomTokens = 1_024;
+  const compactionThreshold = Math.floor(Math.min(
+    effectiveContextWindow * modelAutoCompactContextRatio,
+    effectiveContextWindow - 16_384 - compactionHeadroomTokens,
+  ));
+  const compactionRows = desktop && compactionThreshold > 1
+    ? [
+      { id: "compaction-tool-result-pruner", name: "@deepseek-ai/dsh-compaction-tool-result-pruner" },
+      {
+        id: "compaction-basic", name: "@deepseek-ai/dsh-compaction-basic",
+        config: {
+          thresholdRatio: modelAutoCompactContextRatio,
+          headroomTokens: compactionHeadroomTokens,
+          maxTokens: Math.min(16_384, Math.max(1_024, Math.floor(compactionThreshold / 2))),
+          retainTokens: Math.min(20_000, Math.max(1, Math.floor(compactionThreshold / 2))),
+        },
+      },
+    ]
+    : [];
   // Mount the session kernel plus the unsandboxed local toolchain, and leave out
   // the default base bundle's provider discovery, permission, and sandbox
   // services. Isolation comes from the Worker container, as it does for Codex.
@@ -559,6 +723,8 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       "llm",
       "session-data-persisted",
       "session-projection",
+      // ACP only reports context usage when the native meter is mounted.
+      ...(desktop ? ["token-meter"] : []),
       "agent",
       "system-prompt",
       "tools",
@@ -569,6 +735,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       "shell-env",
       "bash-local",
     ].map((id) => ({ id, name: `@deepseek-ai/dsh-${id}` })),
+    ...compactionRows,
     {
       id: "working-directory",
       name: "@deepseek-ai/dsh-working-directory",
@@ -598,6 +765,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       // Keep arbitrary goal text and paths out of profile expression evaluation.
       config: { settings: Buffer.from(JSON.stringify({
         plan, workspace, attachments: settings.readableAttachmentPaths ?? [], objective: settings.goal?.objective,
+        desktopApproval: settings.desktopApproval,
       })).toString("base64url") },
     },
     {
@@ -613,7 +781,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
         apiKeyEnv: "LINKSENSE_DSH_GATEWAY_TOKEN",
         baseURL: gatewayBaseUrl,
         models,
-        reasoning: reasoningEffort,
+        reasoning: reasoningEffort === "none" ? "off" : reasoningEffort,
         transport: "sse",
         retryPolicy: { mode: "normal", maxRetries: 0 },
       } } },
@@ -622,7 +790,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
     {
       id: "acp",
       name: "@deepseek-ai/dsh-acp",
-      inject: ["acpAppStartup", "linksenseModes"],
+      inject: ["acpAppStartup", "linksenseModes", ...(desktop ? ["tokenMeter"] : [])],
       config: { provider: providerName, model, streamAssistantText: true },
     },
   ] }]);

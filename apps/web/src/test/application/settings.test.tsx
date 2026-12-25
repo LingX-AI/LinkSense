@@ -331,65 +331,78 @@ describe("LinkSense application", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("shows the profile hero, personal usage, activity, and name editor", async () => {
-    const { requests } = installApiMock()
-    const interaction = userEvent.setup()
-    renderApp("/settings/profile")
+  it.each(["Web settings", "desktop editor"])(
+    "shows and edits the same profile in %s",
+    async (surface) => {
+      const { requests } = installApiMock()
+      const interaction = userEvent.setup()
+      renderApp(
+        surface === "desktop editor"
+          ? "/settings/profile?desktop_settings=1"
+          : "/settings/profile"
+      )
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "个人资料" })
-    ).toBeVisible()
-    expect(
-      screen.getByRole("heading", { level: 2, name: "林晓" })
-    ).toBeVisible()
-    expect(
-      screen.getByText("林", { selector: "[data-slot=avatar-fallback]" })
-    ).toHaveClass("profile-hero-avatar-fallback", "text-xl", "font-semibold")
-    expect(screen.getByText("lin@example.com")).toBeVisible()
-    expect(await screen.findByText("累计 Token 数")).toBeVisible()
-    expect(screen.getByText("12.3K")).toBeVisible()
-    expect(screen.getByText("聊天总数")).toBeVisible()
-    expect(screen.getByText("技能使用次数")).toBeVisible()
-    expect(screen.getByText("当前连续天数")).toBeVisible()
-    expect(screen.getByText("2 天")).toBeVisible()
-    expect(
-      screen.getByRole("group", {
-        name: "最近 365 天的 Token 活动热力图",
-      })
-    ).toBeVisible()
-    expect(screen.getByRole("heading", { name: "最常用的模型" })).toBeVisible()
-    expect(screen.getByText("Model A")).toBeVisible()
-    expect(screen.getByRole("heading", { name: "最常用的技能" })).toBeVisible()
-    expect(screen.getByText("dashi-ppt")).toBeVisible()
-    expect(
-      screen.queryByRole("heading", { name: "身份资料" })
-    ).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "上传新头像" })).toBeEnabled()
-    const editNameButton = screen.getByRole("button", { name: "编辑名称" })
-    expect(editNameButton).toHaveClass("h-9")
-    await interaction.click(editNameButton)
-    expect(screen.getByRole("dialog", { name: "编辑名称" })).toBeInTheDocument()
-    const nameInput = screen.getByRole("textbox", { name: "名称" })
-    const nameLabel = document.querySelector('label[for="profile-name"]')
-    expect(nameLabel?.lastElementChild).toHaveTextContent("*")
-    expect(nameLabel?.lastElementChild).toHaveClass("text-destructive")
-    await interaction.clear(nameInput)
-    await interaction.type(nameInput, "林晓新")
-    await interaction.click(screen.getByRole("button", { name: "保存" }))
-    await waitFor(() =>
       expect(
-        requests.find(
-          (request) =>
-            request.path === "/api/v1/me" &&
-            request.method === "PATCH" &&
-            (request.body as { name?: string })?.name === "林晓新"
-        )
-      ).toBeDefined()
-    )
-    expect(
-      requests.some((request) => request.path === "/api/v1/me/usage")
-    ).toBe(true)
-  })
+        await screen.findByRole("heading", { level: 1, name: "个人资料" })
+      ).toBeVisible()
+      expect(
+        screen.getByRole("heading", { level: 2, name: "林晓" })
+      ).toBeVisible()
+      expect(
+        screen.getByText("林", { selector: "[data-slot=avatar-fallback]" })
+      ).toHaveClass("profile-hero-avatar-fallback", "text-xl", "font-semibold")
+      expect(screen.getByText("lin@example.com")).toBeVisible()
+      expect(await screen.findByText("累计 Token 数")).toBeVisible()
+      expect(screen.getByText("12.3K")).toBeVisible()
+      expect(screen.getByText("聊天总数")).toBeVisible()
+      expect(screen.getByText("技能使用次数")).toBeVisible()
+      expect(screen.getByText("当前连续天数")).toBeVisible()
+      expect(screen.getByText("2 天")).toBeVisible()
+      expect(
+        screen.getByRole("group", {
+          name: "最近 365 天的 Token 活动热力图",
+        })
+      ).toBeVisible()
+      expect(
+        screen.getByRole("heading", { name: "最常用的模型" })
+      ).toBeVisible()
+      expect(screen.getByText("Model A")).toBeVisible()
+      expect(
+        screen.getByRole("heading", { name: "最常用的技能" })
+      ).toBeVisible()
+      expect(screen.getByText("dashi-ppt")).toBeVisible()
+      expect(
+        screen.queryByRole("heading", { name: "身份资料" })
+      ).not.toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "上传新头像" })).toBeEnabled()
+      const editNameButton = screen.getByRole("button", { name: "编辑名称" })
+      expect(editNameButton).toHaveClass("h-9")
+      await interaction.click(editNameButton)
+      expect(
+        screen.getByRole("dialog", { name: "编辑名称" })
+      ).toBeInTheDocument()
+      const nameInput = screen.getByRole("textbox", { name: "名称" })
+      const nameLabel = document.querySelector('label[for="profile-name"]')
+      expect(nameLabel?.lastElementChild).toHaveTextContent("*")
+      expect(nameLabel?.lastElementChild).toHaveClass("text-destructive")
+      await interaction.clear(nameInput)
+      await interaction.type(nameInput, "林晓新")
+      await interaction.click(screen.getByRole("button", { name: "保存" }))
+      await waitFor(() =>
+        expect(
+          requests.find(
+            (request) =>
+              request.path === "/api/v1/me" &&
+              request.method === "PATCH" &&
+              (request.body as { name?: string })?.name === "林晓新"
+          )
+        ).toBeDefined()
+      )
+      expect(
+        requests.some((request) => request.path === "/api/v1/me/usage")
+      ).toBe(true)
+    }
+  )
 
   it("rolls back an immediate language change when automatic saving fails", async () => {
     installApiMock({ languagePatchFails: true })

@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { coreMcpServerKey } from "@linksense/shared";
+import {
+  aiHarnessCapabilities,
+  coreMcpServerKey,
+  harnessToolActivityKind,
+  type HarnessToolActivityKind,
+} from "@linksense/shared";
 
 import {
   harnessChildInputSchema,
@@ -13,11 +18,9 @@ import {
   maxHarnessToolEvents,
   maxHarnessTextCharacters,
   readHarnessFrames,
-  toolActivityKind,
   writeHarnessFrame,
   type HarnessChildInput,
   type HarnessChildOutput,
-  type HarnessToolActivityKind,
 } from "./protocol.js";
 
 const controller = new AbortController();
@@ -40,7 +43,7 @@ try {
   const {
     harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, toolEnvironment,
     readableAttachmentPaths, collaborationMode, goal, disableBuiltinTools, validateWorkDirSkills,
-    instructions, modelAutoCompactTokenLimit, ...configuration
+    instructions, modelAutoCompactTokenLimit, mcpServers: personalMcpServers, ...configuration
   } = first;
   void (async () => {
     let started = false;
@@ -55,7 +58,7 @@ try {
       if (
         message.type !== "steer" ||
         !started ||
-        (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") ||
+        aiHarnessCapabilities(harness).steer !== "native" ||
         collaborationMode === "plan" ||
         goal
       ) {
@@ -107,9 +110,13 @@ try {
           env: configuration.coreMcpServer.env,
         },
       };
+  const mcpServers = {
+    ...(coreMcpServers ?? {}),
+    ...(personalMcpServers ?? {}),
+  };
   const options = {
     ...sessionInput,
-    ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
+    ...(Object.keys(mcpServers).length === 0 ? {} : { mcpServers }),
   };
   const open = async () => {
     switch (harness) {
@@ -224,12 +231,12 @@ try {
           finished = part.finishReason === "stop" ||
             (part.finishReason === "length" && collaborationMode !== "plan" && !goal);
         } else if (part.type === "tool-call") {
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName));
+          reportTool(part.toolCallId, "started", harnessToolActivityKind(part.toolName, part.canonicalKind));
         } else if (part.type === "tool-result") {
           reportTool(
             part.toolCallId,
             part.isError === true ? "failed" : "completed",
-            toolActivityKind(part.toolName),
+            harnessToolActivityKind(part.toolName, part.canonicalKind),
           );
         }
       };

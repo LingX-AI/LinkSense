@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { aiHarnessKindSchema, harnessGoalOutcomeSchema } from "./ai-harness.js";
+import { aiHarnessKindSchema, harnessGoalOutcomeSchema, harnessToolActivityKindSchema } from "./ai-harness.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 import {
   conversationFormWaitingPolicySchema,
@@ -403,22 +403,10 @@ const runnerProgressPayloadSchema = z.strictObject({
   capability_fallback_reference: z.string().min(1).max(240).optional(),
 });
 
-/**
- * A Pi or DSH builtin tool call (read, write, edit, bash, search). Only the
- * sanitized category crosses the boundary: never the tool name, arguments,
- * paths, or results.
- */
-const runnerHarnessToolActivitySchema = z.enum([
-  "command",
-  "read",
-  "write",
-  "search",
-  "other",
-]);
 const runnerHarnessToolPayloadSchema = z.strictObject({
   ...runnerSchemaVersionShape,
   item_id: z.string().min(1).max(160),
-  activity: runnerHarnessToolActivitySchema,
+  activity: harnessToolActivityKindSchema,
 });
 
 /**
@@ -517,6 +505,19 @@ const runnerHarnessTurnEventBaseSchema = z.strictObject({
 export const runnerHarnessUsageSchema = runnerUsageMeasurementSchema;
 export type RunnerHarnessUsage = z.infer<typeof runnerHarnessUsageSchema>;
 
+export const LINKSENSE_HARNESS_FORM_THREAD_ID = "linksense-harness";
+
+const runnerLinkSenseFormRequestFieldsSchema = z.strictObject({
+  itemId: z.string().min(1).max(240),
+  requestId: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  serverName: z.string().min(1).max(240),
+  message: z.string().min(1).max(4_000),
+  requestedSchema: conversationFormRequestedSchema,
+  uiHints: conversationFormUiHintsSchema,
+  responseSemantics: conversationFormResponseSemanticsSchema,
+  waitingPolicy: conversationFormWaitingPolicySchema.default({ kind: "required" }),
+  autoResolutionMs: z.number().int().positive().nullable(),
+});
 export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("linksense/harness/usage"),
@@ -542,6 +543,11 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
     eventType: z.literal("conversation.tool.completed"),
     visibility: z.literal("user_visible"),
     payload: runnerHarnessToolPayloadSchema,
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("linksense/form/request"),
+    visibility: z.literal("user_visible"),
+    payload: runnerLinkSenseFormRequestFieldsSchema,
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.status.changed"),
@@ -1649,18 +1655,9 @@ const runnerCodexUserInputRequestParamsSchema = z.strictObject({
     .max(240_000)
     .nullable(),
 });
-const runnerLinkSenseFormRequestParamsSchema = z.strictObject({
+const runnerLinkSenseFormRequestParamsSchema = runnerLinkSenseFormRequestFieldsSchema.extend({
   threadId: runnerNativeIdSchema,
   turnId: runnerNativeIdSchema,
-  itemId: runnerNativeIdSchema,
-  requestId: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  serverName: z.string().min(1).max(240),
-  message: z.string().min(1).max(4_000),
-  requestedSchema: conversationFormRequestedSchema,
-  uiHints: conversationFormUiHintsSchema,
-  responseSemantics: conversationFormResponseSemanticsSchema,
-  waitingPolicy: conversationFormWaitingPolicySchema.default({ kind: "required" }),
-  autoResolutionMs: z.number().int().positive().nullable(),
 });
 export const runnerInteractiveApplicationCustomEventParamsSchema =
   z.strictObject({

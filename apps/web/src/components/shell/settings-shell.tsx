@@ -4,9 +4,10 @@ import { DesignIcon } from "@/components/ui/design-icon"
 import { SearchShortcut } from "@/components/ui/search-shortcut"
 import { ArrowLeftIcon, PanelLeftIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { NavLink, Outlet, useLocation } from "react-router-dom"
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 
 import { useAuth } from "@/app/auth-state"
+import { isDesktopEditor } from "@/app/desktop-editor"
 import { useProductName } from "@/app/product-branding"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
 import { ProductLogo } from "@/components/brand/product-logo"
@@ -38,6 +39,29 @@ export function SettingsShell() {
   const productName = useProductName()
   const { user } = useAuth()
   const location = useLocation()
+  const desktopEditor =
+    isDesktopEditor(location.pathname) ||
+    (new URLSearchParams(location.search).get("desktop_settings") === "1" &&
+      personalSettingsItems.some((item) => item.to === location.pathname))
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (!desktopEditor || !isDesktopEditor(location.pathname)) return
+    const select = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return
+      const path: unknown = event.detail
+      if (
+        typeof path !== "string" ||
+        !personalSettingsItems.some((item) => item.to === path)
+      ) {
+        return
+      }
+      event.preventDefault()
+      void navigate(path + "?desktop_settings=1", { replace: true })
+    }
+    window.addEventListener("linksense:settings", select)
+    return () => window.removeEventListener("linksense:settings", select)
+  }, [desktopEditor, location.pathname, navigate])
+
   const [search, setSearch] = useState("")
   const [mobileOpen, setMobileOpen] = useState(false)
   const focusSearchRequestedRef = useRef(false)
@@ -54,7 +78,7 @@ export function SettingsShell() {
     if (focusSearch()) return
     focusSearchRequestedRef.current = true
     setMobileOpen(true)
-  })
+  }, !desktopEditor)
   const mobileNavigationTriggerRef = useRef<HTMLButtonElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const normalizedSearch = search.trim().toLocaleLowerCase()
@@ -91,6 +115,25 @@ export function SettingsShell() {
     desktopViewport.addEventListener("change", closeOnDesktop)
     return () => desktopViewport.removeEventListener("change", closeOnDesktop)
   }, [mobileOpen])
+
+  if (desktopEditor) {
+    return (
+      <div className="settings-shell settings-shell-desktop-editor">
+        <div className="shell-content @container/shell-content flex min-h-0 min-w-0 flex-col">
+          <main
+            className="settings-main min-h-0 flex-1 [scrollbar-gutter:stable]"
+            key={location.pathname}
+            id="main-content"
+            tabIndex={0}
+          >
+            <div className="settings-content">
+              <Outlet />
+            </div>
+          </main>
+        </div>
+      </div>
+    )
+  }
 
   const navigation = (
     <div className="settings-navigation-body">

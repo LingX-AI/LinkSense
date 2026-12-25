@@ -48,6 +48,10 @@ export const conversationReferenceContextSchema = z.strictObject({
     role: z.enum(["user", "assistant"]),
     text: z.string().max(sideChatBackgroundMaximumLength),
   })).max(2),
+  main_chat_messages: z.array(z.strictObject({
+    role: z.enum(["user", "assistant"]),
+    text: z.string().max(4_000),
+  })).max(8).optional(),
 });
 
 /**

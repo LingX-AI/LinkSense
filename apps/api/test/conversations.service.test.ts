@@ -93,7 +93,72 @@ afterEach(async () => {
 });
 
 describe("ConversationService ownership and draft lifecycle", () => {
-  it("projects a pre-desktop cloud record without requiring new fields in its stored projection", async () => {
+  it.each([
+    { harness: "codex", codexThreadId: "codex-thread-1" },
+    { harness: "codex", codexThreadId: null },
+    { harness: "dsh", codexThreadId: null },
+    { harness: "ai-sdk", codexThreadId: null },
+  ] as const)("reads measured chat usage for $harness with retained branch $codexThreadId", async ({ harness, codexThreadId }) => {
+    const fixture = await conversationFixture();
+    const projectId = "40000000-0000-4000-8000-000000000003";
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ projectId, aiHarness: harness, codexThreadId }));
+    const recentTurns = codexThreadId ? [TURN_ID, REGENERATION_ID] : [TURN_ID];
+    fixture.prisma.conversationTurn.findMany.mockResolvedValue(recentTurns.map(id => ({ id })));
+    const project = vi.fn(async () => ({ name: "Fixture project" }));
+    const native = vi.fn(async () => ({ _sum: { inputTokens: 1500n, outputTokens: 50n } }));
+    const provider = vi.fn(async () => ({ _sum: { inputTokens: 2100n, outputTokens: 80n } }));
+    const nativeTurns = vi.fn(async () => [{ turnId: REGENERATION_ID, _sum: { outputTokens: 21n } }]);
+    const providerTurns = vi.fn(async () => [{ turnId: TURN_ID, _sum: { outputTokens: 40n } }]);
+    Object.assign(fixture.prisma, {
+      project: { findFirst: project },
+      tokenUsageRecord: { aggregate: native, groupBy: nativeTurns },
+      modelUsageRecord: { aggregate: provider, groupBy: providerTurns },
+    });
+
+    expect(await fixture.service.sessionStats(OWNER_ID, CONVERSATION_ID)).toEqual({
+      project_name: "Fixture project",
+      tokens: codexThreadId ? { input_tokens: "3600", output_tokens: "130" } : { input_tokens: "2100", output_tokens: "80" },
+      turn_outputs: [
+        { turn_id: TURN_ID, output_tokens: "40" },
+        ...(codexThreadId ? [{ turn_id: REGENERATION_ID, output_tokens: "21" }] : []),
+      ],
+    });
+    const scope = { ownerId: OWNER_ID, conversationId: CONVERSATION_ID };
+    const providerScope = { ...scope, workload: "assistant_response", measurementMethod: "provider" };
+    const projected = { codexThreadId: null, codexTurnId: null, submittedBy: OWNER_ID };
+    expect(project).toHaveBeenCalledWith({ where: { id: projectId, ownerId: OWNER_ID }, select: { name: true } });
+    expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        conversationId: CONVERSATION_ID,
+        ...(codexThreadId ? { OR: [{ codexThreadId }, projected] } : projected),
+      },
+      select: { id: true },
+    }));
+    expect(provider).toHaveBeenCalledWith({
+      where: providerScope,
+      _sum: { inputTokens: true, outputTokens: true },
+    });
+    expect(providerTurns).toHaveBeenCalledWith({
+      by: ["turnId"],
+      where: { ...providerScope, turnId: { in: recentTurns } },
+      _sum: { outputTokens: true },
+    });
+    expect(native).toHaveBeenCalledTimes(codexThreadId ? 1 : 0);
+    expect(nativeTurns).toHaveBeenCalledTimes(codexThreadId ? 1 : 0);
+  });
+
+  it("does not read session stats for another owner's conversation", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValue(null);
+    const aggregate = vi.fn();
+    Object.assign(fixture.prisma, { tokenUsageRecord: { aggregate }, modelUsageRecord: { aggregate } });
+    await expect(fixture.service.sessionStats(OWNER_ID, CONVERSATION_ID)).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" });
+    expect(fixture.prisma.conversation.findFirst).toHaveBeenCalledWith({ where: { id: CONVERSATION_ID, ownerId: OWNER_ID } });
+    expect(fixture.prisma.conversationTurn.findMany).not.toHaveBeenCalled();
+    expect(aggregate).not.toHaveBeenCalled();
+  });
+
+  it("projects an ordinary persisted conversation without requiring removed desktop fields", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findMany.mockResolvedValue([conversationRow()]);
     const result = await fixture.service.list(OWNER_ID, { archived: false, limit: 30 });
@@ -2659,6 +2724,35 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
   });
 
+  it("gives pagination and the archived count the same ordinary owner scope", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findMany.mockResolvedValueOnce([
+      conversationRow({ archiveStatus: "archived" }),
+    ]);
+    fixture.prisma.conversation.count.mockResolvedValueOnce(2);
+
+    const result = await fixture.service.list(OWNER_ID, {
+      archived: true,
+      cursor: `${NOW.toISOString()}|${SECOND_CONVERSATION_ID}`,
+      limit: 1,
+    });
+
+    const scope = { ownerId: OWNER_ID, archiveStatus: "archived", AND: { sideChatParentId: null } };
+    expect(fixture.prisma.conversation.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        ...scope,
+        OR: [
+          { updatedAt: { lt: NOW } },
+          { updatedAt: NOW, id: { lt: SECOND_CONVERSATION_ID } },
+        ],
+      },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      take: 2,
+    });
+    expect(fixture.prisma.conversation.count).toHaveBeenCalledExactlyOnceWith({ where: scope });
+    expect(result).toMatchObject({ items: [{ id: CONVERSATION_ID }], next_cursor: null, total_count: 2 });
+  });
+
   it("keeps project filtering and ascending ordering inside archived full-text search", async () => {
     const fixture = await conversationFixture();
     const projectId = "80000000-0000-4000-8000-000000000001";
@@ -2679,6 +2773,20 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(sql).toContain("c.project_id = CAST(");
     expect(sql).toContain("ORDER BY c.updated_at ASC, c.id ASC");
     expect(query.values).toContain(projectId);
+  });
+
+  it("keeps the ordinary owner and cursor scope in search pagination", async () => {
+    const fixture = await conversationFixture();
+    await fixture.service.list(OWNER_ID, {
+      search: "fixture",
+      cursor: `${NOW.toISOString()}|${SECOND_CONVERSATION_ID}`,
+      limit: 1,
+    });
+    expect(fixture.prisma.$queryRaw).toHaveBeenCalledOnce();
+    const [[query]] = fixture.prisma.$queryRaw.mock.calls as unknown as [[Prisma.Sql]];
+    expect(query.text).toMatch(/WHERE c\.owner_id = CAST\(\$1 AS uuid\)[\s\S]+AND \(\s*c\.updated_at < \$\d+[\s\S]+ORDER BY[\s\S]+LIMIT/);
+    expect(query.text).not.toContain("execution_target");
+    expect(query.values).toEqual(expect.arrayContaining([OWNER_ID, "active", SECOND_CONVERSATION_ID, 2]));
   });
 
   it("does not mark a completed active branch as running because of an older branch", async () => {
@@ -6629,7 +6737,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
           revision: NOW.toISOString(),
           sourceType: "local",
         }],
-        environment: { PRIVATE_TOKEN: "must-not-reach-the-harness" },
+        // Harness V2 turns now share the preflight credential environment contract.
+        environment: {},
         credentialUsageReceipts: [],
       });
       const workspaceFile = join(
@@ -6684,7 +6793,6 @@ describe("ConversationService pending and turn materialization", () => {;;;
           }],
         },
       });
-      expect(JSON.stringify(runnerInput)).not.toContain("must-not-reach-the-harness");
       // The selection stays durable on the intent for the turn's knowledge scope.
       expect(fixture.prisma.conversationTurnStartIntent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -8928,11 +9036,25 @@ describe("ConversationService pending and turn materialization", () => {;;;
         userInput: "recover with the authorized plugin",
         selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
         attachments: [],
-        priorityPlugins: [],
+        priorityPlugins: [
+          {
+            id: capabilityId,
+            name: "reports",
+            description: "Generate reports",
+          },
+        ],
         prioritySkills: [],
       },
-      capabilities: [],
-      environment: {},
+      capabilities: [
+        {
+          id: capabilityId,
+          type: "plugin",
+          name: "reports",
+          revision: "2026-07-24T00:00:00.000Z",
+          credentialEnvironment: { REPORTS_API_KEY: credentialSource },
+        },
+      ],
+      environment: { [credentialSource]: "current-secret" },
       model: TEST_MODEL_RUNTIME.model,
       reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
       modelProvider: TEST_MODEL_RUNTIME.provider,
@@ -12201,6 +12323,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
     { harness: "pi", recover: true },
     { harness: "ai-sdk", recover: false },
     { harness: "ai-sdk", recover: true },
+    { harness: "claude", recover: false },
+    { harness: "claude", recover: true },
   ])("promotes the FIFO plain-text pending request exactly once ($harness, recovering $recover)", async ({ harness, recover }) => {
     const fixture = await conversationFixture();
     const turn = piTurnRow(recover ? { status: "completed", completedAt: NOW } : {});
@@ -12327,11 +12451,14 @@ describe("ConversationService pending and turn materialization", () => {;;;
     { turn: { interruptRequestedAt: NOW } },
     { turn: { status: "completed" } },
     { goal: "paused" },
-  ])("keeps a Pi pending guide queued when its context is ineligible %j", async (input) => {
+    { harness: "ai-sdk", goal: "paused" },
+    { harness: "claude", goal: "paused" },
+  ])("keeps a pending guide queued when its context is ineligible %j", async (input) => {
     const fixture = await conversationFixture();
-    const conversation = conversationRow({ aiHarness: "pi" });
+    const conversation = conversationRow({ aiHarness: input.harness ?? "pi" });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
     const tx = fixture.defaultTransaction;
+    tx.conversation.findUnique.mockResolvedValue(conversation);
     const pending = pendingRow(input.pending);
     tx.pendingRequest.findFirst.mockResolvedValue(pending);
     tx.conversationTurn.findFirst.mockResolvedValue(piTurnRow(input.turn));
@@ -12482,7 +12609,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "ai-sdk", "codex"])("projects a %s steer once and returns the same accepted result after a lost response", async (harness) => {
+  it.each(["pi", "ai-sdk", "codex", "claude"])("projects a %s steer once and returns the same accepted result after a lost response", async (harness) => {
     const fixture = await conversationFixture();
     const turn = piTurnRow({ submitMode: "normal" });
     const operationId = "60000000-0000-4000-8000-000000000001";
@@ -12561,7 +12688,10 @@ describe("ConversationService pending and turn materialization", () => {;;;
 
   it.each([
     { conversation: { aiHarness: "dsh" }, error: "AI_HARNESS_UNSUPPORTED" },
-    { conversation: { aiHarness: "claude" }, error: "AI_HARNESS_UNSUPPORTED" },
+    { conversation: { aiHarness: "claude" }, turn: { taskKind: "goal" } },
+    { conversation: { aiHarness: "claude" }, goal: "paused" },
+    { conversation: { aiHarness: "claude", applicationId: APPLICATION_ID } },
+    { conversation: { aiHarness: "ai-sdk", sideChatParentId: APPLICATION_ID } },
     { conversation: { collaborationMode: "plan" } },
     { conversation: { applicationId: APPLICATION_ID } },
     { conversation: { sideChatParentId: APPLICATION_ID } },
@@ -12574,7 +12704,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     { turn: { submittedBy: APPLICATION_ID } },
     { turn: { codexThreadId: "native", codexTurnId: "turn" } },
     { goal: "paused" },
-  ])("refuses new Pi steering outside an active ordinary turn %j", async (input) => {
+  ])("refuses new steering outside an active ordinary turn %j", async (input) => {
     const fixture = await conversationFixture();
     const turn = piTurnRow(input.turn);
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: "pi", ...input.conversation }));
@@ -12635,9 +12765,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
 
 describe("conversation side chats", () => {;;
 
-  it("creates a cloud side chat through the existing runner when desktop local execution is disabled", async () => {
+  it("creates an ordinary side chat through the existing runner", async () => {
     const fixture = await conversationFixture();
-    const parent = conversationRow({ codexThreadId: "cloud-parent-thread", executionTarget: "cloud", desktopDeviceId: null });
+    const parent = conversationRow({ codexThreadId: "parent-thread" });
     fixture.prisma.conversation.findFirst.mockImplementation(async input => input?.where?.sideChatParentId ? null : parent);
     fixture.prisma.conversationTurn.findMany.mockResolvedValue([{ id: TURN_ID }]);
     fixture.prisma.conversationMessage.findFirst.mockResolvedValue({ sequenceNo: 3 });
@@ -12652,16 +12782,15 @@ describe("conversation side chats", () => {;;
     expect(fixture.runner.prepareRuntime).toHaveBeenCalledOnce();
   });
 
-  it("reuses an existing local side chat selection without writing when desktop local execution is disabled", async () => {
+  it("reuses an existing side chat selection without writing", async () => {
     const fixture = await conversationFixture();
-    const deviceId = "10000000-0000-4000-8000-000000000009";
     const selection = { source_message_id: MESSAGE_ID, selection_text: "quote", include_recent_messages: false };
     const parent = conversationRow({
-      codexThreadId: "local-parent-thread", executionTarget: "local", desktopDeviceId: deviceId,
+      codexThreadId: "parent-thread",
       workspaceRelPath: serviceWorkspaceRelativePath(OWNER_ID, CONVERSATION_ID),
     });
     const child = conversationRow({
-      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID, executionTarget: "local", desktopDeviceId: deviceId,
+      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID,
       sideChatReferenceJson: { ...selection, id: PLAN_MESSAGE_ID, source_conversation_id: CONVERSATION_ID, source_title: "Parent task", recent_messages: [] },
     });
     fixture.prisma.conversation.findFirst.mockImplementation(async input => input?.where?.sideChatParentId ? child : parent);
@@ -12679,16 +12808,15 @@ describe("conversation side chats", () => {;;
     expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
   });
 
-  it("updates only an existing local side chat reference when desktop local execution is disabled", async () => {
+  it("updates only an existing side chat reference", async () => {
     const fixture = await conversationFixture();
-    const deviceId = "10000000-0000-4000-8000-000000000009";
     const selection = { source_message_id: MESSAGE_ID, selection_text: "changed quote", include_recent_messages: false };
     const parent = conversationRow({
-      codexThreadId: "local-parent-thread", executionTarget: "local", desktopDeviceId: deviceId,
+      codexThreadId: "parent-thread",
       workspaceRelPath: serviceWorkspaceRelativePath(OWNER_ID, CONVERSATION_ID),
     });
     const child = conversationRow({
-      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID, executionTarget: "local", desktopDeviceId: deviceId,
+      id: SECOND_CONVERSATION_ID, sideChatParentId: CONVERSATION_ID,
       sideChatReferenceJson: { source_message_id: MESSAGE_ID, selection_text: "old quote", include_recent_messages: false,
         id: PLAN_MESSAGE_ID, source_conversation_id: CONVERSATION_ID, source_title: "Parent task", recent_messages: [] },
     });

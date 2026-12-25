@@ -398,9 +398,16 @@ describe("controller and dynamic worker HTTP contracts", () => {
               name: "Knowledge base",
             },
           ],
+          capabilities: [
+            {
+              id: capabilityId,
+              name: "pdf",
+              type: "plugin",
+              revision: "2026-07-19T00:00:00.000Z",
+            },
+          ],
+          environment: {},
         });
-        expect(workerInput).not.toHaveProperty("capabilities");
-        expect(workerInput).not.toHaveProperty("environment");
         expect(forwardedBody).not.toHaveProperty("capabilities.0.sourcePath");
       } finally {
         await controllerServer.close();

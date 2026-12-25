@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { aiHarnessKindSchema } from "./ai-harness.js";
 import { INTERACTIVE_APPLICATION_FILE_SOURCE } from "./interactive-applications.js";
 import { conversationReferenceInputSchema, conversationReferenceDisplaySchema } from "./conversation-side-chat.js";
 import { taskReferencesInputSchema, taskReferencesDisplaySchema } from "./conversation-references.js";
@@ -31,9 +32,24 @@ import {
   modelIdentifierSchema,
   reasoningEffortSchema,
 } from "./model-provider.js";
+import { CONVERSATION_HISTORY_PAGE_TURN_LIMIT } from "./conversation-history.js";
+import { projectNameSchema } from "./projects.js";
 
 export const conversationArchiveStatusSchema = z.enum(["active", "archived"]);
 export const conversationOrderGroupSchema = z.enum(["pinned", "recent"]);
+const sessionTokenCountSchema = z.string().regex(/^\d{1,30}$/u);
+export const conversationSessionStatsSchema = z.strictObject({
+  project_name: projectNameSchema.nullable(),
+  tokens: z.strictObject({
+    input_tokens: sessionTokenCountSchema,
+    output_tokens: sessionTokenCountSchema,
+  }).nullable(),
+  turn_outputs: z.array(z.strictObject({
+    turn_id: uuidSchema,
+    output_tokens: sessionTokenCountSchema,
+  })).max(CONVERSATION_HISTORY_PAGE_TURN_LIMIT).optional(),
+});
+export type ConversationSessionStats = z.infer<typeof conversationSessionStatsSchema>;
 export const conversationApplicationDevelopmentRoleSchema = z.enum(["development", "preview"]);
 export type ConversationApplicationDevelopmentRole = z.infer<typeof conversationApplicationDevelopmentRoleSchema>;
 export const conversationOrderUpdateSchema = z.strictObject({
@@ -110,6 +126,7 @@ export const conversationStartFailurePayloadSchema = z.object({
 
 export const conversationSchema = z.strictObject({
   id: uuidSchema,
+  ai_harness: aiHarnessKindSchema.optional(),
   owner_id: uuidSchema,
   title: z.string().min(1).max(240),
   title_source: conversationTitleSourceSchema,

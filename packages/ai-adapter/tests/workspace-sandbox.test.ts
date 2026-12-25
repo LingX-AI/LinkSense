@@ -1,11 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createWorkspaceSandbox, gitBashPath, nativeWindowsPath } from "../src/workspace-sandbox.js";
+import { createWorkspaceSandbox, gitBashPath, nativeWindowsPath, renderBashEnvPrelude } from "../src/workspace-sandbox.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -19,6 +19,71 @@ async function fixture() {
 }
 
 describe("createWorkspaceSandbox", () => {
+  it("records bounded text writes with the previous and new contents", async () => {
+    const { root, sandbox } = await fixture();
+
+    await sandbox.writeTextFile({ path: "notes/a.txt", content: "first\n" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: "notes/a.txt", operation: "add", after: "first\n" },
+    ]);
+
+    await sandbox.writeTextFile({ path: "notes/a.txt", content: "second\n" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: "notes/a.txt", operation: "update", before: "first\n", after: "second\n" },
+    ]);
+
+    await writeFile(join(root, "notes", "large.txt"), Buffer.alloc(512 * 1024 + 1, "x"));
+    await sandbox.writeTextFile({ path: "notes/large.txt", content: "replacement\n" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: "notes/large.txt", operation: "update" },
+    ]);
+  });
+
+  it("records only path and operation for sensitive files, including aliases", async () => {
+    const { root, sandbox } = await fixture();
+    await sandbox.writeTextFile({ path: ".env.local", content: "old=value" });
+    await sandbox.writeTextFile({ path: ".env.local", content: "new=value" });
+    await sandbox.writeTextFile({ path: "certs/private.pem", content: "fixture" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: ".env.local", operation: "add" },
+      { path: ".env.local", operation: "update" },
+      { path: "certs/private.pem", operation: "add" },
+    ]);
+    if (process.platform !== "win32") {
+      await symlink(".env.local", join(root, "configuration.txt"));
+      await sandbox.writeTextFile({ path: "configuration.txt", content: "through alias" });
+      expect(sandbox.drainFileChanges()).toEqual([
+        { path: "configuration.txt", operation: "update" },
+      ]);
+      expect(await readFile(join(root, ".env.local"), "utf8")).toBe("through alias");
+    }
+  });
+
+  it("writes a file even when the host cannot read the old version", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const { root, sandbox } = await fixture();
+    const path = join(root, "write-only.txt");
+    await writeFile(path, "old", { mode: 0o200 });
+    await expect(readFile(path, "utf8")).rejects.toMatchObject({ code: "EACCES" });
+
+    await sandbox.writeTextFile({ path, content: "new" });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "write-only.txt", operation: "update" }]);
+  });
+
+  it("omits previews above the combined byte limit or after the turn budget", async () => {
+    const { root, sandbox } = await fixture();
+    const version = "界".repeat(100 * 1024);
+    await writeFile(join(root, "large.txt"), version);
+    await sandbox.writeTextFile({ path: "large.txt", content: version });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "large.txt", operation: "update" }]);
+
+    const content = "x".repeat(512 * 1024);
+    await sandbox.writeTextFile({ path: "at-limit.txt", content });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "at-limit.txt", operation: "add", after: content }]);
+    await sandbox.writeTextFile({ path: "next.txt", content: "new" });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "next.txt", operation: "add" }]);
+  });
+
   it("round trips Windows paths through the harness POSIX workspace without shell interpolation", () => {
     const folder = "D:\\Link Sense\\项目 (1)\\$data";
     expect(gitBashPath(folder)).toBe("/d/Link Sense/项目 (1)/$data");
@@ -134,6 +199,75 @@ describe("createWorkspaceSandbox", () => {
     await expect(child.wait()).resolves.toEqual({ exitCode: 143 });
   });
 
+  it("detaches development servers and stops them through the observer", async () => {
+    const { root, sandbox } = await fixture();
+    await writeFile(join(root, "package.json"), JSON.stringify({
+      scripts: { dev: "node -e \\\"setInterval(() => {}, 1000)\\\"" },
+    }));
+    let started: { id: string; stop(): Promise<void> } | undefined;
+    let exited: Promise<number> | undefined;
+    let resolveExit: ((code: number) => void) | undefined;
+    exited = new Promise(resolve => { resolveExit = resolve; });
+    const detached = createWorkspaceSandbox(root, "Task workspace", "dev-server-test", {
+      devServer: {
+        started(server) { started = server; },
+        output() {},
+        exited(_id, code) { resolveExit?.(code); },
+      },
+    });
+
+    const result = await detached.run({ command: "npm run dev" });
+    expect(result.exitCode).toBe(0);
+    expect(started?.id).toBeTruthy();
+    await started?.stop();
+    await expect(exited).resolves.toBeGreaterThan(0);
+  });
+
+  it("stops a detached development server after its shell leader exits", async () => {
+    if (process.platform === "win32") return;
+    const { root, sandbox } = await fixture();
+    await writeFile(join(root, "package.json"), JSON.stringify({
+      scripts: { dev: "node -e \"require('fs').writeFileSync('dev.pid', String(process.pid)); setInterval(() => {}, 1000)\"" },
+    }));
+    let started: { id: string; stop(): Promise<void> } | undefined;
+    const detached = createWorkspaceSandbox(root, "Task workspace", "dev-server-leader-exit", {
+      devServer: {
+        started(server) { started = server; },
+        output() {},
+        exited() {},
+      },
+    });
+
+    await expect(detached.run({ command: "npm run dev >/dev/null 2>&1 & disown" })).resolves.toMatchObject({ exitCode: 0 });
+    let pid = 0;
+    for (let attempt = 0; attempt < 100 && !pid; attempt++) {
+      try {
+        pid = Number((await readFile(join(root, "dev.pid"), "utf8")).trim());
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
+    expect(pid).toBeGreaterThan(0);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      await started?.stop();
+      let alive = true;
+      for (let attempt = 0; attempt < 100 && alive; attempt++) {
+        try {
+          process.kill(pid, 0);
+          await new Promise(resolve => setTimeout(resolve, 20));
+        } catch (error) {
+          alive = !(error instanceof Error && "code" in error && error.code === "ESRCH");
+        }
+      }
+      expect(alive).toBe(false);
+    } finally {
+      try { process.kill(pid, "SIGKILL"); } catch {}
+      await detached.stop();
+      await sandbox.stop();
+    }
+  });
+
   it("kills a running command when its abort signal fires", async () => {
     const { sandbox } = await fixture();
     const abort = new AbortController();
@@ -162,6 +296,189 @@ describe("createWorkspaceSandbox", () => {
       abort.abort();
       stdout.releaseLock();
     }
+  });
+
+  it("settles a command that exits while a background job keeps the output pipes open", async () => {
+    const { sandbox } = await fixture();
+    const started = Date.now();
+
+    const result = await sandbox.run({ command: "sleep 10 & echo ready" });
+
+    expect(result).toEqual({ exitCode: 0, stdout: "ready\n", stderr: "" });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("reaps background jobs left behind by a finished command", async () => {
+    if (process.platform === "win32") return;
+    const { sandbox } = await fixture();
+
+    const result = await sandbox.run({ command: "sleep 30 & echo $!" });
+    const pid = Number(result.stdout.trim());
+    expect(pid).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      alive = false;
+      expect(error).toMatchObject({ code: "ESRCH" });
+    }
+    expect(alive).toBe(false);
+  });
+
+  it("times out a hung command with exit code 124 and a notice", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
+    roots.push(root);
+    const sandbox = createWorkspaceSandbox(root, "Task workspace", "timeout-test", {
+      commandTimeoutMs: 150,
+    });
+    const started = Date.now();
+
+    const result = await sandbox.run({ command: "echo start; sleep 10" });
+
+    expect(result.exitCode).toBe(124);
+    expect(result.stdout).toBe("start\n");
+    expect(result.stderr).toContain("timed out after 150ms");
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await sandbox.stop();
+  });
+
+  it("preserves buffered stdout when many short commands exit immediately", async () => {
+    const { sandbox } = await fixture();
+
+    const results = await Promise.all(
+      Array.from({ length: 24 }, (_, index) =>
+        sandbox.run({ command: `printf '%s' 'probe-${index}-end'` })),
+    );
+
+    for (const [index, result] of results.entries()) {
+      expect(result).toEqual({ exitCode: 0, stdout: `probe-${index}-end`, stderr: "" });
+    }
+  });
+
+  it("does not time out long-lived protocol processes that request stdin", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
+    roots.push(root);
+    const sandbox = createWorkspaceSandbox(root, "Task workspace", "stdin-test", {
+      commandTimeoutMs: 80,
+    });
+    const child = await sandbox.spawn({ command: "sleep 0.25; echo alive", stdin: true });
+
+    await expect(child.wait()).resolves.toEqual({ exitCode: 0 });
+    await expect(new Response(child.stdout).text()).resolves.toBe("alive\n");
+    await sandbox.stop();
+  });
+
+  it("bounds curl probes that omit a timeout even when a background job keeps the pipes open", async () => {
+    const { sandbox } = await fixture();
+    const server = createServer(() => {
+      // Accept the connection but never respond, like a wedged local server.
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address() as { port: number };
+    try {
+      const started = Date.now();
+      const result = await sandbox.run({
+        command: `sleep 30 & curl -sS -o /dev/null http://127.0.0.1:${port}/; echo after`,
+        env: { LINKSENSE_CURL_MAX_TIME: "1" },
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe("after\n");
+      expect(result.stderr).toMatch(/timed out/iu);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("reaps background jobs in nested bash shells that inherit BASH_ENV", async () => {
+    if (process.platform === "win32") return;
+    const { root, sandbox } = await fixture();
+    const pidFile = join(root, "nested.pid");
+
+    const result = await sandbox.run({
+      command: [
+        `/bin/bash -c 'sleep 30 & echo $! > "${pidFile}"'`,
+        "sleep 0.2",
+        `pid="$(cat "${pidFile}")"`,
+        'if kill -0 "$pid" 2>/dev/null; then echo alive; else echo dead; fi',
+      ].join("; "),
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe("dead\n");
+  });
+
+  it("renders a prelude that sources an existing BASH_ENV and uses conversion-safe taskkill switches", () => {
+    const original = "/opt/linksense/runtime/shell/linksense-bash-env.sh";
+    const prelude = renderBashEnvPrelude(original);
+
+    expect(prelude.startsWith(`if [ -r '${original}' ]; then . '${original}'; fi\n`)).toBe(true);
+    expect(prelude).toContain('taskkill -F -T -PID "$winpid"');
+    expect(prelude).not.toContain("taskkill //");
+    expect(renderBashEnvPrelude().startsWith("__linksense_is_local_url() {")).toBe(true);
+  });
+
+  it("keeps a caller-provided BASH_ENV active while installing the sandbox prelude", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
+    roots.push(root);
+    const managed = join(root, "managed-bash-env.sh");
+    await writeFile(managed, "export LINKSENSE_PROBE_MANAGED=yes\n");
+    const sandbox = createWorkspaceSandbox(root, "Task workspace", "bash-env-test", {
+      toolEnvironment: { BASH_ENV: managed },
+    });
+    try {
+      const result = await sandbox.run({
+        command: 'echo "managed=${LINKSENSE_PROBE_MANAGED:-missing}"',
+      });
+      expect(result).toEqual({ exitCode: 0, stdout: "managed=yes\n", stderr: "" });
+    } finally {
+      await sandbox.stop();
+    }
+  });
+
+  it("bounds a local curl probe that only sets --connect-timeout", async () => {
+    const { sandbox } = await fixture();
+    const server = createServer(() => {
+      // Accept the connection but never respond, like a wedged local server.
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address() as { port: number };
+    try {
+      const started = Date.now();
+      const result = await sandbox.run({
+        command: `curl -sS --connect-timeout 5 -o /dev/null http://127.0.0.1:${port}/`,
+        env: { LINKSENSE_CURL_MAX_TIME: "1" },
+      });
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toMatch(/timed out/iu);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("only treats URL arguments whose host is local as local probes", async () => {
+    const { sandbox } = await fixture();
+    const result = await sandbox.run({
+      command: [
+        "for url in 'http://localhost:3000/x' 'http://127.0.0.1:9' 'https://[::1]:8443' 'http://localhost.evil.test/' 'http://example.com/?next=http://127.0.0.1'; do",
+        'if __linksense_is_local_url "$url"; then echo local; else echo remote; fi;',
+        "done",
+      ].join(" "),
+    });
+
+    expect(result.stdout).toBe("local\nlocal\nlocal\nremote\nremote\n");
   });
 
   it("rejects a path containing a NUL byte", async () => {
@@ -226,7 +543,7 @@ describe("createWorkspaceSandbox", () => {
         `}).then(async (response) => console.log(await response.text()))`,
       ].join(" ");
       const result = await sandbox.run({
-        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
+        command: `node -e ${JSON.stringify(script)}`,
         env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}` },
       });
       expect(result).toEqual({ exitCode: 0, stdout: "proxied\n", stderr: "" });
@@ -234,7 +551,7 @@ describe("createWorkspaceSandbox", () => {
       expect(receivedAuthorization).toBe("Bearer actual-secret");
       const beforeBlocked = requests;
       const blocked = await sandbox.run({
-        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify([
+        command: `node -e ${JSON.stringify([
           `const http = require("node:http");`,
           `const target = new URL(process.env.ANTHROPIC_BASE_URL);`,
           `const request = http.request({`,
@@ -287,7 +604,7 @@ describe("createWorkspaceSandbox", () => {
       }]);
       const script = `fetch(${JSON.stringify(`${baseUrl}/responses`)}, { headers: { authorization: "Bearer placeholder" } }).then(async (response) => console.log(await response.text()))`;
       await expect(sandbox.run({
-        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
+        command: `node -e ${JSON.stringify(script)}`,
       })).resolves.toEqual({
         exitCode: 0,
         stdout: "proxied\n",

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -295,6 +296,32 @@ describe("sensitive data settings and selection", () => {
     expect(
       await screen.findByRole("button", { name: "切换本地模型，当前使用 Local B" })
     ).toHaveTextContent("敏感 · Local B")
+  })
+
+  it("keeps an unsaved personal detection prompt when returning to the desktop form", async () => {
+    const url = window.location.href
+    window.history.replaceState(null, "", "/settings/sensitive-data")
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => envelope({
+        enabled: true,
+        local_models: models,
+        system_default_model_id: "local-a",
+        preference: { selection: "ask", default_model_id: null },
+      })))
+      const user = userEvent.setup()
+      renderWithClient(<PersonalSensitiveDataPage />)
+      const prompt = await screen.findByLabelText("自定义检测提示词")
+      await user.type(prompt, "draft")
+      await act(async () => {
+        expect(window.dispatchEvent(new Event("linksense:settings:leave", { cancelable: true }))).toBe(false)
+      })
+      await user.click(await screen.findByRole("button", { name: "留在此页" }))
+      expect(prompt).toHaveValue("draft")
+    } finally {
+      window.history.replaceState(null, "", url)
+      window.sessionStorage.removeItem("linksense.desktopEditor")
+    }
   })
 
   it("saves and clears a personal detection prompt alongside the local model preference", async () => {

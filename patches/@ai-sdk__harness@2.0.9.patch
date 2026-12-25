@@ -1,5 +1,5 @@
 diff --git a/dist/agent/index.d.ts b/dist/agent/index.d.ts
-index aee0360dd67fa26678bb15d8ed75ec32f89e90bf..f515647bbc51ae18f55d15015059d74174c0a4ab 100644
+index aee0360..f515647 100644
 --- a/dist/agent/index.d.ts
 +++ b/dist/agent/index.d.ts
 @@ -2081,7 +2081,7 @@ type HarnessV2BuiltinTool<INPUT = unknown, OUTPUT = unknown> = Readonly<Omit<Fun
@@ -20,7 +20,7 @@ index aee0360dd67fa26678bb15d8ed75ec32f89e90bf..f515647bbc51ae18f55d15015059d741
    /**
     * Optional specification for generating typed output. The same output
 diff --git a/dist/agent/index.js b/dist/agent/index.js
-index 689cf1c1888d0a657714f99f4997f011ff15902a..ca4d730d4a77b4fb5b50e935254d9bb60c4c8411 100644
+index 689cf1c..ca4d730 100644
 --- a/dist/agent/index.js
 +++ b/dist/agent/index.js
 @@ -5609,7 +5609,7 @@ function createExecuteToolFunctions(options) {
@@ -133,7 +133,7 @@ index 689cf1c1888d0a657714f99f4997f011ff15902a..ca4d730d4a77b4fb5b50e935254d9bb6
  			stopAbortSignal,
  			yieldAbortSignal
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index bdb87b79dedd7d9414704c763bb6ba66a12a80f7..567903dfb7b9b7dd53f4e4121010fb9b41fc1b89 100644
+index bdb87b7..567903d 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -2529,7 +2529,7 @@ export type HarnessV2BuiltinTool<INPUT = unknown, OUTPUT = unknown> = Readonly<O

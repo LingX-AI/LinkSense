@@ -4916,6 +4916,12 @@ describe("default Agent settings", () => {
     expect(
       screen.getByRole("button", { name: "正在准备 Agent…" })
     ).toBeDisabled()
+    expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
+    await user.click(screen.getByRole("radio", { name: "Codex" }))
+    expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
     finish()
     await waitFor(() =>
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()

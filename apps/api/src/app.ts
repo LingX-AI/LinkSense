@@ -11,6 +11,8 @@ import { applicationCenterRoutes, adminApplicationCenterRoutes } from "./modules
 import { applicationDevelopmentRoutes, internalApplicationBuilderRoutes } from "./modules/applications/development-routes.js";
 import { registerRunnerRuntimeScope } from "./modules/events/runtime-scope.js";
 import { registerBrowserUseRoutes } from "./modules/browser-use/routes.js";
+import { desktopLocalModelRoutes } from "./modules/model-proxy/local-routes.js";
+import { desktopHandoffRoutes } from "./modules/desktop-handoff/routes.js";
 import { BrowserUseService } from "./modules/browser-use/service.js";
 import { RedisBrowserStore } from "./modules/browser-use/store.js";
 import { finishTaskRequest, withTaskLatencyContext } from "./lib/task-latency.js";
@@ -34,6 +36,9 @@ import jwt from "@fastify/jwt";
 import multipart from "@fastify/multipart";
 import {
   FEEDBACK_MAX_TOTAL_IMAGE_SIZE_BYTES,
+  DESKTOP_LOCAL_MODEL_PATH,
+  DESKTOP_HANDOFF_PATH,
+  DESKTOP_HANDOFF_KEY_HEADER,
   initializeSystemResultSchema,
   knowledgeBaseCreationCapabilitySchema,
   knowledgeSearchCapabilitySchema,
@@ -55,6 +60,7 @@ import {
 } from "./lib/logger.js";
 import { authenticationPlugin } from "./plugins/authentication.js";
 import { systemRoutes, adminSystemRoutes } from "./modules/system/routes.js";
+import { desktopInstanceRoutes } from "./modules/system/desktop-instance-routes.js";
 import { sensitiveDataRoutes } from "./modules/sensitive-data/routes.js";
 import { projectRoutes } from "./modules/projects/routes.js";
 import { conversationRoutes } from "./modules/conversations/routes.js";
@@ -78,6 +84,7 @@ import {
   projectAuthenticatedUser,
   type PasswordMailGateway,
 } from "./modules/auth/index.js";
+import { DesktopLoginService, RedisDesktopLoginStore } from "./modules/auth/desktop-login.js";
 import { ACCESS_TOKEN_TTL_SECONDS } from "./config.js";
 import { capabilityRoutes } from "./modules/capabilities/routes.js";
 import { internalSkillCreatorRoutes } from "./modules/capabilities/internal-skill-creator-routes.js";
@@ -145,6 +152,9 @@ export const SENSITIVE_REQUEST_LOG_PATHS = [
   'req.headers["x-fallback-cookies"]',
   'req.headers["x-linksense-app-capability"]',
   'req.headers["x-linksense-file-name"]',
+  `req.headers["${DESKTOP_HANDOFF_KEY_HEADER}"]`,
+  "req.body.messages[*].text",
+  "req.body.text",
   "req.headers.authorization",
   "req.headers.cookie",
   "req.body.passcode",
@@ -163,6 +173,7 @@ export const SENSITIVE_REQUEST_LOG_PATHS = [
   "req.body.json",
   "req.body.client_secret",
   "req.body.secret",
+  "req.body.command.prompt",
   "req.body.signing_private_key",
   "req.body.SAMLResponse",
   "req.body.RelayState",
@@ -279,6 +290,7 @@ export async function buildApi(
 
   registerMaintenanceGuard(app, services.system);
 
+  await app.register(desktopInstanceRoutes, { services });
   await app.register(systemRoutes, { prefix: "/api/v1/system", services });
   const organizationMemory = new OrganizationMemoryService(new OrganizationMemoryRepository(services.prisma));
   await app.register(organizationMemoryRoutes, { prefix: "/api/v1", service: organizationMemory });
@@ -300,6 +312,10 @@ export async function buildApi(
   await app.register(authRoutes, {
     prefix: "/api/v1/auth",
     service: authService,
+    desktopLogin: new DesktopLoginService(
+      authService,
+      new RedisDesktopLoginStore(services.redis),
+    ),
     secureCookies: services.config.publicUrlUsesHttps,
     publicBaseUrl: services.config.publicBaseUrl,
     authenticate: app.authenticate,
@@ -591,7 +607,10 @@ export async function buildApi(
     service: services.conversationShares,
   });
   await app.register(conversationBrowserRoutes, { prefix: "/api/v1/conversations", services });
-  await app.register(htmlPreviewRoutes, { prefix: "/api/v1/conversations", service: services.htmlPreviews });
+  await app.register(htmlPreviewRoutes, {
+    prefix: "/api/v1/conversations",
+    service: services.htmlPreviews,
+  });
   await app.register(htmlPreviewResourceRoutes, { prefix: "/html-preview", service: services.htmlPreviews });
   await app.register(webSiteRoutes, { prefix: "/api/v1/web-sites", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl });
   await app.register(publicWebSiteRoutes, { prefix: "/web", service: services.webSites, publicBaseUrl: services.config.publicBaseUrl, accessSecret: services.config.jwtSecret, unlockLimits,
@@ -701,6 +720,24 @@ export async function buildApi(
     prisma: services.prisma,
     sharedSecret: services.config.runnerSharedSecret,
     socketPath: `${browserUseEndpoint.pathname}/socket`,
+  });
+  await app.register(desktopHandoffRoutes, {
+    prefix: DESKTOP_HANDOFF_PATH,
+    prisma: services.prisma,
+    redis: services.redis,
+    publicBaseUrl: services.config.publicBaseUrl,
+  });
+  await app.register(desktopLocalModelRoutes, {
+    prefix: DESKTOP_LOCAL_MODEL_PATH,
+    auth: authService,
+    defaultLocale: services.system.defaultLocale,
+    settings: services.modelProviderSettings,
+    creditLimits: services.creditLimits,
+    privacyMasking: services.privacyMaskingSettings,
+    sensitiveData: services.sensitiveData.settings,
+    usage: services.usageAnalytics,
+    redis: services.redis.client,
+    rateLimitSecret: services.config.loginRateLimitHmacSecret,
   });
   await app.register(internalAutomationRoutes, {
     prefix: "/internal/automations",

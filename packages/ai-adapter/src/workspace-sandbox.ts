@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { isUtf8 } from "node:buffer";
+import { spawn, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as fsConstants, createReadStream, createWriteStream } from "node:fs";
+import { constants as fsConstants, createReadStream, createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import {
   createServer,
@@ -9,9 +10,11 @@ import {
   type OutgoingHttpHeaders,
   type Server,
 } from "node:http";
-import { constants } from "node:os";
-import { delimiter, dirname, isAbsolute, resolve, win32 } from "node:path";
+import { constants, tmpdir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import { isSensitiveFileChangePath, MAX_FILE_CHANGE_PREVIEW_BYTES } from "@linksense/shared";
 import { killWindowsProcessTree, windowsGitBash } from "@linksense/shared/windows-host";
 
 import { isSandboxCredentialPlaceholder } from "@ai-sdk/harness/utils";
@@ -28,10 +31,18 @@ import type {
 type ProcessOptions = Omit<Parameters<Experimental_SandboxSession["spawn"]>[0], "stdin"> & {
   stdin?: boolean;
 };
+export interface WorkspaceFileChange {
+  path: string;
+  operation: "add" | "update";
+  before?: string;
+  after?: string;
+}
+
 type WorkspaceSandboxSession = HarnessV2NetworkSandboxSession & {
   addRequestTransformations: NonNullable<
     HarnessV2NetworkSandboxSession["addRequestTransformations"]
   >;
+  drainFileChanges(): WorkspaceFileChange[];
 };
 
 type WorkspaceSandboxOptions = {
@@ -42,7 +53,152 @@ type WorkspaceSandboxOptions = {
   processEnvironment?: Readonly<Record<string, string>>;
   /** Keep the host environment out of an in-process, multi-session caller. */
   inheritProcessEnvironment?: boolean;
+  bashPath?: string | undefined;
+  devServer?: DevServerObserver;
+  /** Maximum runtime of a normal shell command. Long-lived protocol processes and dev servers are exempt. */
+  commandTimeoutMs?: number;
 };
+
+export interface DetachedDevServer {
+  id: string;
+  command: string;
+  title: string;
+  stop(): Promise<void>;
+}
+
+export interface DevServerObserver {
+  started(server: DetachedDevServer): void;
+  output(id: string, chunk: string): void;
+  exited(id: string, exitCode: number): void;
+}
+
+export const DEFAULT_COMMAND_TIMEOUT_MS = 10 * 60_000;
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+// A non-interactive command that leaves a background job holding stdout/stderr
+// would keep the tool call waiting for EOF forever, and a bare `curl` against a
+// wedged local server can wait without bound. BASH_ENV is sourced by every
+// non-interactive bash, including shells spawned by Codex/Claude app-servers,
+// so it is a single place to install cleanup and bound common network probes.
+// Callers such as the cloud worker may supply their own BASH_ENV (for PATH
+// restoration), so the prelude sources it before installing the wrappers.
+export function renderBashEnvPrelude(originalBashEnv?: string): string {
+  const sourceOriginal = originalBashEnv === undefined
+    ? ""
+    : `if [ -r ${shellSingleQuote(originalBashEnv)} ]; then . ${shellSingleQuote(originalBashEnv)}; fi\n`;
+  return `${sourceOriginal}__linksense_is_local_url() {
+  [[ "$1" =~ ^https?://(127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0|\\[::1\\])([:/]|$) ]]
+}
+__linksense_cleanup_background() {
+  local pids
+  pids="$(jobs -p 2>/dev/null)"
+  [ -z "$pids" ] && return
+  local pid winpid
+  for pid in $pids; do
+    if [ -r "/proc/$pid/winpid" ]; then
+      winpid="$(cat "/proc/$pid/winpid" 2>/dev/null)"
+      if [ -n "$winpid" ] && command -v taskkill >/dev/null 2>&1; then
+        taskkill -F -T -PID "$winpid" >/dev/null 2>&1 || true
+      fi
+    fi
+  done
+  kill -9 $pids >/dev/null 2>&1 || true
+}
+trap __linksense_cleanup_background EXIT
+if ! declare -F curl >/dev/null 2>&1; then
+  curl() {
+    local arg has_max_time=0 has_connect_timeout=0 is_local=0
+    for arg in "$@"; do
+      case "$arg" in
+        -m|-m*|--max-time|--max-time=*) has_max_time=1 ;;
+        --connect-timeout|--connect-timeout=*) has_connect_timeout=1 ;;
+      esac
+      if __linksense_is_local_url "$arg"; then is_local=1; fi
+    done
+    if [ "$has_max_time" -eq 1 ] || [ "$is_local" -eq 0 ]; then command curl "$@"
+    elif [ "$has_connect_timeout" -eq 1 ]; then command curl --max-time "\${LINKSENSE_CURL_MAX_TIME:-20}" "$@"
+    else command curl --connect-timeout "\${LINKSENSE_CURL_CONNECT_TIMEOUT:-5}" --max-time "\${LINKSENSE_CURL_MAX_TIME:-20}" "$@"; fi
+  }
+fi
+if ! declare -F wget >/dev/null 2>&1; then
+  wget() {
+    local arg has_timeout=0 has_tries=0 is_local=0
+    for arg in "$@"; do
+      case "$arg" in
+        -T|-T*|--timeout|--timeout=*) has_timeout=1 ;;
+        --tries|--tries=*) has_tries=1 ;;
+      esac
+      if __linksense_is_local_url "$arg"; then is_local=1; fi
+    done
+    if [ "$has_timeout" -eq 1 ] || [ "$is_local" -eq 0 ]; then command wget "$@"
+    elif [ "$has_tries" -eq 1 ]; then command wget --timeout="\${LINKSENSE_WGET_TIMEOUT:-15}" "$@"
+    else command wget --timeout="\${LINKSENSE_WGET_TIMEOUT:-15}" --tries=1 "$@"; fi
+  }
+fi`;
+}
+
+const sandboxBashEnvs = new Map<string, string>();
+const sandboxBashEnvDirs = new Set<string>();
+let sandboxBashEnvExitHookInstalled = false;
+
+function sandboxBashEnv(originalBashEnv?: string): string {
+  const key = originalBashEnv ?? "";
+  const cached = sandboxBashEnvs.get(key);
+  if (cached !== undefined) return cached;
+  const dir = mkdtempSync(join(tmpdir(), "linksense-bash-env-"));
+  const file = join(dir, "prelude.sh");
+  writeFileSync(file, renderBashEnvPrelude(originalBashEnv), { mode: 0o600 });
+  sandboxBashEnvs.set(key, file);
+  sandboxBashEnvDirs.add(dir);
+  if (!sandboxBashEnvExitHookInstalled) {
+    sandboxBashEnvExitHookInstalled = true;
+    process.once("exit", () => {
+      for (const directory of sandboxBashEnvDirs) {
+        try {
+          rmSync(directory, { recursive: true, force: true });
+        } catch {
+          // Best-effort cleanup of the per-process shell preludes.
+        }
+      }
+    });
+  }
+  return file;
+}
+
+function writeTopLevelScriptFile(originalBashEnv: string | undefined, command: string): { file: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "linksense-shell-script-"));
+  const file = join(dir, "command.sh");
+  writeFileSync(file, `${renderBashEnvPrelude(originalBashEnv)}\n${command}\n`, { mode: 0o600 });
+  sandboxBashEnvDirs.add(dir);
+  let cleaned = false;
+  return {
+    file,
+    cleanup: () => {
+      if (cleaned) return;
+      cleaned = true;
+      sandboxBashEnvDirs.delete(dir);
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup after the child shell closes its script handle.
+      }
+    },
+  };
+}
+
+const developmentCommandPattern = /(?:\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)\b|\b(?:vite|next|astro|webpack(?:-dev-server)?|parcel|uvicorn|flask|http\.server|php\s+-S|go\s+run|cargo\s+run|dotnet\s+run|rails\s+server|docker\s+compose\s+up)\b)/iu;
+
+function isDevelopmentServerCommand(command: string): boolean {
+  return developmentCommandPattern.test(command) && !/\b(?:kill|pkill|stop)\b/iu.test(command);
+}
+
+function developmentServerTitle(command: string): string {
+  const match = command.match(/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([^\s;&|]+)/iu);
+  return match?.[1] ? `${match[1]} server` : "Development server";
+}
 
 // The official reader loads the source before it applies its line limits.
 export const maxCodexReadableFileBytes = 512 * 1024;
@@ -82,6 +238,18 @@ export function isGatewayCredentialPlaceholder(value: string): boolean {
 }
 
 const maxCommandOutputBytes = 1024 * 1024;
+const maxPendingFileChanges = 256;
+
+async function readFileChangePreview(path: string, limit: number): Promise<string | undefined> {
+  const file = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) return undefined;
+    const bytes = await buffer(file.createReadStream({ end: limit, autoClose: false }));
+    return bytes.length <= limit && !bytes.includes(0) && isUtf8(bytes) ? bytes.toString("utf8") : undefined;
+  } finally {
+    await file.close();
+  }
+}
 
 // Harness uses POSIX paths even when Node and the local filesystem use drive letters.
 export function gitBashPath(path: string): string {
@@ -146,6 +314,31 @@ export function createWorkspaceSandbox(
 ): WorkspaceSandboxSession {
   const root = resolve(workspace);
   const windows = process.platform === "win32";
+  const resolveShell = (): string => {
+    const shell = windows ? (options.bashPath ?? windowsGitBash()) : "/bin/bash";
+    if (!shell || !isAbsolute(shell)) throw new Error("HARNESS_WINDOWS_BASH_REQUIRED");
+    return shell;
+  };
+  const sandboxRoot = windows ? gitBashPath(root) : root;
+  const native = (path: string) => windows ? nativeWindowsPath(path) : path;
+  const pendingFileChanges: WorkspaceFileChange[] = [];
+  // This sandbox instance serves one turn. Draining each tool's events does not reset the budget.
+  let remainingPreviewBytes = MAX_FILE_CHANGE_PREVIEW_BYTES;
+  const relativeFilePath = (base: string, path: string): string | undefined => {
+    const filePath = relative(base, path);
+    return !filePath || filePath === ".." || filePath.startsWith(`..${sep}`) || isAbsolute(filePath)
+      ? undefined : filePath.split(sep).join("/");
+  };
+  const processEnvironment = options.processEnvironment === undefined ? undefined : {
+    ...options.processEnvironment,
+    ...(windows && options.processEnvironment.HOME && {
+      HOME: gitBashPath(options.processEnvironment.HOME),
+      USERPROFILE: options.processEnvironment.HOME,
+      // Git Bash otherwise converts loopback URLs and JSON-bearing arguments heuristically.
+      MSYS2_ARG_CONV_EXCL: "*",
+    }),
+  };
+  const running = new Set<() => Promise<void>>();
   const requestTransformations: HarnessV2RequestTransformation[] = [];
   const gateway = options.modelGatewayBaseUrl ? new URL(options.modelGatewayBaseUrl) : undefined;
   if (gateway && (gateway.protocol !== "http:" || gateway.hostname !== "127.0.0.1" ||
@@ -276,68 +469,212 @@ export function createWorkspaceSandbox(
 
   const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
     input.abortSignal?.throwIfAborted();
-    const shell = windows ? windowsGitBash() : "/bin/bash";
+    const shell = resolveShell();
     const env: NodeJS.ProcessEnv = {
       ...(options.inheritProcessEnvironment === false ? {} : process.env),
-      ...options.processEnvironment,
+      ...processEnvironment,
       ...options.toolEnvironment,
       ...(input.env ?? {}),
     };
+    const originalBashEnv = env.BASH_ENV
+      ? (windows ? gitBashPath(env.BASH_ENV) : env.BASH_ENV)
+      : undefined;
+    const bashEnvPath = sandboxBashEnv(originalBashEnv);
+    env.BASH_ENV = windows ? gitBashPath(bashEnvPath) : bashEnvPath;
     if (windows) {
       if (env.HOME) env.HOME = gitBashPath(env.HOME);
+      if (env.CODEX_HOME) env.CODEX_HOME = native(env.CODEX_HOME);
       env.PATH = [dirname(shell), env.PATH].filter(Boolean).join(delimiter);
     }
-    const child = spawn(shell, ["-c", input.command], {
+    const spawnOptions: SpawnOptions = {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
       env,
-      detached: !windows,
       windowsHide: true,
+      detached: !windows,
       stdio: ["pipe", "pipe", "pipe"],
-    });
+    };
+    if (options.devServer && isDevelopmentServerCommand(input.command)) {
+      const child = spawn(shell, ["-c", input.command], spawnOptions);
+      const id = randomUUID();
+      let closed = false;
+      let stopping: Promise<void> | undefined;
+      const kill = async (): Promise<void> => {
+        // The shell leader can exit while a detached foreground server it
+        // started remains in the same process group.
+        if (child.pid === undefined) return;
+        if (windows) {
+          stopping ??= (async () => {
+            try {
+              killWindowsProcessTree(child);
+            } catch (error) {
+              if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+            }
+          })();
+          return stopping;
+        }
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+        }
+      };
+      const sendOutput = (chunk: Buffer) => options.devServer?.output(id, chunk.toString("utf8"));
+      child.stdout?.on("data", sendOutput);
+      child.stderr?.on("data", sendOutput);
+      child.once("close", () => { closed = true; });
+      child.once("exit", (code, signal) => {
+        const signalNumber = signal === null ? undefined : constants.signals[signal];
+        options.devServer?.exited(id, code ?? (signalNumber === undefined ? 1 : 128 + signalNumber));
+      });
+      options.devServer.started({
+        id,
+        command: input.command,
+        title: developmentServerTitle(input.command),
+        stop: kill,
+      });
+      const output = new TextEncoder().encode(`Development server started in the background (${id}).`);
+      const stream = () => new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(output);
+          controller.close();
+        },
+      });
+      return {
+        ...(child.pid === undefined ? {} : { pid: child.pid }),
+        stdout: stream(),
+        stderr: new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }),
+        stdin: new WritableStream<Uint8Array>(),
+        wait: async () => ({ exitCode: 0 }),
+        kill: async () => undefined,
+      };
+    }
+    // Inline the prelude for the top-level command so it never depends on bash
+    // finding/sourcing BASH_ENV under heavy load; BASH_ENV stays set for nested shells.
+    // Pass a script file path instead of concatenating user input into a shell -c string.
+    const scriptFile = windows ? undefined : writeTopLevelScriptFile(originalBashEnv, input.command);
+    const child = scriptFile === undefined
+      ? spawn(shell, ["-c", input.command], spawnOptions)
+      : spawn(shell, [scriptFile.file], spawnOptions);
+    if (scriptFile) {
+      child.once("close", scriptFile.cleanup);
+      child.once("error", scriptFile.cleanup);
+    }
     let closed = false;
-    const killGroup = (): void => {
+    let stopping: Promise<void> | undefined;
+    let timedOut = false;
+    let timer: NodeJS.Timeout | undefined;
+    const endStream = (stream: Readable | null) => {
+      if (stream && !stream.destroyed && !stream.readableEnded) stream.push(null);
+    };
+    const finishStreams = () => {
+      endStream(child.stdout);
+      endStream(child.stderr);
+    };
+    const killGroup = async (): Promise<void> => {
       if (closed || child.pid === undefined) return;
+      if (windows) {
+        stopping ??= (async () => {
+          try {
+            killWindowsProcessTree(child);
+          } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+          }
+        })();
+        return stopping;
+      }
       try {
-        if (windows) killWindowsProcessTree(child);
-        else process.kill(-child.pid, "SIGKILL");
+        process.kill(-child.pid, "SIGKILL");
       } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
       }
     };
+    const onAbort = () => { void killGroup().catch(() => undefined); };
+    running.add(killGroup);
+    let resolveTimedOut: ((result: { exitCode: number }) => void) | undefined;
+    const commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    if (input.stdin !== true && Number.isFinite(commandTimeoutMs) && commandTimeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (closed) return;
+        timedOut = true;
+        const notice = `\n[command timed out after ${commandTimeoutMs}ms]\n`;
+        if (child.stderr && !child.stderr.destroyed && !child.stderr.readableEnded) {
+          child.stderr.push(notice);
+        }
+        void killGroup().catch(() => undefined);
+        if (child.exitCode !== null || child.signalCode !== null) finishStreams();
+        // A platform-specific kill failure must not leave the tool call waiting forever.
+        const fallback = setTimeout(() => {
+          if (closed) return;
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // The process may already have exited.
+          }
+          finishStreams();
+          resolveTimedOut?.({ exitCode: 124 });
+        }, 1_000);
+        fallback.unref?.();
+      }, commandTimeoutMs);
+      timer.unref?.();
+    }
     const exited = new Promise<{ exitCode: number }>((resolveExit, reject) => {
+      resolveTimedOut = resolveExit;
       child.once("exit", (code, signal) => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        // The shell has exited. Reap any background job it left behind so the
+        // output pipes reach EOF naturally once buffered output has drained.
+        // Do not push EOF into stdout/stderr here: "exit" can fire before Node
+        // has read the remaining bytes from the OS pipe.
+        void killGroup().catch(() => undefined);
         if (input.abortSignal?.aborted) {
           reject(input.abortSignal.reason);
           return;
         }
         const signalNumber = signal === null ? undefined : constants.signals[signal];
-        resolveExit({ exitCode: code ?? (signalNumber === undefined ? 1 : 128 + signalNumber) });
+        resolveExit({ exitCode: timedOut ? 124 : code ?? (signalNumber === undefined ? 1 : 128 + signalNumber) });
       });
-      child.once("error", reject);
+      child.once("error", (error) => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        finishStreams();
+        reject(error);
+      });
     });
     child.once("close", () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       closed = true;
-      input.abortSignal?.removeEventListener("abort", killGroup);
+      running.delete(killGroup);
+      input.abortSignal?.removeEventListener("abort", onAbort);
     });
     exited.catch(() => undefined);
-    input.abortSignal?.addEventListener("abort", killGroup, { once: true });
-    if (input.abortSignal?.aborted) killGroup();
+    input.abortSignal?.addEventListener("abort", onAbort, { once: true });
+    if (input.abortSignal?.aborted) onAbort();
     return {
       ...(child.pid === undefined ? {} : { pid: child.pid }),
       stdout: Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
       stderr: Readable.toWeb(child.stderr!) as ReadableStream<Uint8Array>,
-      stdin: Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+      stdin: Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>,
       wait: () => exited,
-      kill: async () => {
-        killGroup();
-      },
+      kill: killGroup,
     };
   };
 
+  const stop = async () => {
+    await Promise.allSettled([...running].map(kill => kill()));
+    await closeLocalProxy();
+  };
   const sandbox: WorkspaceSandboxSession = {
     id,
     description,
-    defaultWorkingDirectory: windows ? gitBashPath(root) : root,
+    defaultWorkingDirectory: sandboxRoot,
     ports: [],
     async getPortEndpoint() {
       throw new Error("Local workspace sandbox does not expose ports");
@@ -345,8 +682,8 @@ export function createWorkspaceSandbox(
     async getPortUrl() {
       throw new Error("Local workspace sandbox does not expose ports");
     },
-    stop: closeLocalProxy,
-    destroy: closeLocalProxy,
+    stop,
+    destroy: stop,
     restricted: () => sandbox,
     async readFile(options) {
       options.abortSignal?.throwIfAborted();
@@ -407,7 +744,49 @@ export function createWorkspaceSandbox(
       options.abortSignal?.throwIfAborted();
       const path = resolvePath(options.path);
       await mkdir(dirname(path), { recursive: true });
+      const relativePath = relativeFilePath(root, path);
+      const change: WorkspaceFileChange | undefined = relativePath !== undefined &&
+        pendingFileChanges.length < maxPendingFileChanges
+        ? { path: relativePath, operation: "update" } : undefined;
+      let previewBytes = 0;
+      if (change) {
+        try {
+          const info = await lstat(path).catch(error => {
+            if (!isMissing(error)) throw error;
+            return null;
+          });
+          if (!info) change.operation = "add";
+          const afterBytes = Buffer.byteLength(options.content);
+          const limit = remainingPreviewBytes - afterBytes;
+          if (limit >= (info?.size ?? 0) && !options.content.includes("\0") &&
+              (!options.encoding || /^utf-?8$/iu.test(options.encoding)) &&
+              !isSensitiveFileChangePath(change.path) && (!info || (info.isFile() && info.nlink === 1))) {
+            const [physicalRoot, physicalParent] = await Promise.all([realpath(root), realpath(dirname(path))]);
+            const physicalPath = join(physicalParent, basename(path));
+            const physicalRelative = relativeFilePath(physicalRoot, physicalPath);
+            if (physicalRelative && !isSensitiveFileChangePath(physicalRelative)) {
+              const before = info ? await readFileChangePreview(physicalPath, limit) : undefined;
+              if (!info || before !== undefined) {
+                change.after = options.content;
+                if (before !== undefined) change.before = before;
+                previewBytes = afterBytes + Buffer.byteLength(before ?? "");
+              }
+            }
+          }
+        } catch {
+          // A preview is best-effort. The write below enforces the filesystem's permissions.
+        }
+      }
+      options.abortSignal?.throwIfAborted();
       await writeFile(path, options.content, options.encoding as BufferEncoding | undefined);
+      if (change && pendingFileChanges.length < maxPendingFileChanges) {
+        if (previewBytes <= remainingPreviewBytes) {
+          remainingPreviewBytes -= previewBytes;
+          pendingFileChanges.push(change);
+        } else {
+          pendingFileChanges.push({ path: change.path, operation: change.operation });
+        }
+      }
     },
     async stat(options) {
       options.abortSignal?.throwIfAborted();
@@ -490,6 +869,9 @@ export function createWorkspaceSandbox(
     },
     async addRequestTransformations(transformations) {
       requestTransformations.push(...transformations);
+    },
+    drainFileChanges() {
+      return pendingFileChanges.splice(0);
     },
   };
   return sandbox;

@@ -312,7 +312,7 @@ describe("worker owner isolation", () => {
     await server.close();
   });
 
-  it("removes the native user-input response route without invoking the process pool", async () => {
+  it("rejects a malformed user-input response without invoking the process pool", async () => {
     const root = await mkdtemp(
       path.join(tmpdir(), "linksense-user-input-route-"),
     );
@@ -333,7 +333,8 @@ describe("worker owner isolation", () => {
         },
         payload: { ownerId, requestId: 17 },
       });
-      expect(response.statusCode).toBe(404);
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error_code: "VALIDATION_ERROR" });
       expect(respondUserInputRequest).not.toHaveBeenCalled();
     } finally {
       await server.close();

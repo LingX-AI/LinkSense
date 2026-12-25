@@ -1,0 +1,54 @@
+import i18n from 'i18next'
+import { initReactI18next } from 'react-i18next'
+
+import { desktopLocales, type DesktopLocale } from '../../shared/locale'
+import { enUS } from './i18n/en-US'
+import {
+  LANGUAGE_STORAGE_KEY,
+  readLanguagePreference,
+  resolveBrowserLanguage,
+  resolveInitialLanguage,
+} from './i18n/language'
+import { zhCN } from './i18n/zh-CN'
+
+const resources = {
+  'zh-CN': { translation: zhCN },
+  'en-US': { translation: enUS },
+}
+
+const storedLanguage = readLanguagePreference()
+const initialLanguage = resolveInitialLanguage({
+  stored: storedLanguage === 'system' ? null : storedLanguage,
+  languages: typeof navigator === 'undefined' ? undefined : navigator.languages,
+  language: typeof navigator === 'undefined' ? null : navigator.language,
+})
+
+void i18n.use(initReactI18next).init({
+  resources,
+  lng: initialLanguage,
+  fallbackLng: 'zh-CN',
+  supportedLngs: [...desktopLocales],
+  interpolation: { escapeValue: false },
+  returnNull: false,
+})
+
+i18n.on('languageChanged', (language) => {
+  document.documentElement.lang = language
+})
+document.documentElement.lang = initialLanguage
+
+export async function setAppLanguage(language: DesktopLocale): Promise<void> {
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, language)
+  await i18n.changeLanguage(language)
+}
+
+export async function useSystemLanguage(): Promise<void> {
+  localStorage.removeItem(LANGUAGE_STORAGE_KEY)
+  const language = resolveBrowserLanguage(
+    navigator.languages,
+    navigator.language,
+  )
+  await i18n.changeLanguage(language)
+}
+
+export { i18n }

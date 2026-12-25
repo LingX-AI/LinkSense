@@ -210,6 +210,13 @@ type HttpRunnerEventSinkOptions = {
   shutdownGraceMs?: number;
 };
 
+const organizationMemoryPaths = {
+  full: "/internal/organization-memory/full",
+  entry: "/internal/organization-memory/entry",
+  "prepare-proposal": "/internal/organization-memory/prepare-proposal",
+  proposals: "/internal/organization-memory/proposals",
+} satisfies Record<OrganizationMemoryApiAction["operation"], string>;
+
 /**
  * HTTP-backed event sink with a per-conversation durable outbox.
  *
@@ -734,8 +741,11 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     signal: AbortSignal;
   }): Promise<unknown> {
     const { signal, operation, ...body } = input;
+    if (!Object.hasOwn(organizationMemoryPaths, operation)) {
+      throw new OrganizationMemoryToolError("VALIDATION_ERROR", 400);
+    }
     const response = await this.request(
-      `/internal/organization-memory/${operation}`,
+      organizationMemoryPaths[operation],
       body,
       this.workspaceManager.ownerFor(input.conversationId),
       signal,

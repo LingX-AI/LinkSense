@@ -69,3 +69,47 @@ it("settles an unanswered request when the browser global has been removed", asy
   await expect(response).resolves.toEqual({ detected: false })
   expect(remove).toHaveBeenCalledExactlyOnceWith("message", expect.any(Function))
 })
+
+it("cancels its message listener and timer when the caller aborts", async () => {
+  vi.useFakeTimers()
+  const send = vi.spyOn(window, "postMessage")
+  const remove = vi.spyOn(window, "removeEventListener")
+  const clear = vi.spyOn(globalThis, "clearTimeout")
+  const controller = new AbortController()
+  const response = browserExtensionRequest("detect", undefined, {
+    owner_id: "user-1",
+    signal: controller.signal,
+  })
+
+  controller.abort()
+
+  await expect(response).resolves.toEqual({ detected: false })
+  expect(remove).toHaveBeenCalledWith("message", expect.any(Function))
+  expect(clear).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]?.[0]).not.toHaveProperty("signal")
+  send.mockRestore()
+  remove.mockRestore()
+  clear.mockRestore()
+})
+
+it("uses the listener cleanup captured when the request starts", async () => {
+  vi.useFakeTimers()
+  const send = vi.spyOn(window, "postMessage")
+  const originalRemove = window.removeEventListener
+  const response = browserExtensionRequest("detect")
+
+  Object.defineProperty(window, "removeEventListener", {
+    configurable: true,
+    value: undefined,
+  })
+  try {
+    vi.advanceTimersByTime(1500)
+    await expect(response).resolves.toEqual({ detected: false })
+  } finally {
+    Object.defineProperty(window, "removeEventListener", {
+      configurable: true,
+      value: originalRemove,
+    })
+    send.mockRestore()
+  }
+})

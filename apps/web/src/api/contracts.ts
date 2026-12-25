@@ -341,6 +341,7 @@ export const bootstrapSchema = z
     password_email: integrationStatusSchema.optional(),
     registration: sharedRegistrationAvailabilitySchema.optional(),
     knowledge: z.object({ enabled: z.boolean() }).optional(),
+    desktop_cloud_tasks: z.literal(true).optional(),
     ai_harness: aiHarnessKindSchema.optional(),
     default_ai_harness_selection_required: z.boolean().optional(),
     default_ai_harness_inherited: z.boolean().optional(),

@@ -1,4 +1,4 @@
-import { browserPanelRequestSchema, browserPanelStateSchema, browserPanelErrorCodes, type BrowserPanelRequest, type BrowserPanelState } from "@linksense/shared";
+import { browserPanelRequestSchema, browserPanelStateSchema, browserPanelErrorCodes, type BrowserPanelRequest, type BrowserPanelState, type ConversationUserInputResponse } from "@linksense/shared";
 import { publicKnowledgeRunnerResultSchema, type PublicKnowledgeRunnerInput, type PublicKnowledgeRunnerResult } from "@linksense/shared";
 import { diskUsageSchema, dockerResourceUsageSchema, runtimePlacementSchema, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, type RuntimePlacement } from "@linksense/shared";
 import type { AppConfig } from "../config.js";
@@ -742,6 +742,57 @@ export class RunnerClient {
       runnerHarnessStatusInputSchema.parse(body),
       { ownerId: body.ownerId },
     ));
+  }
+
+  async respondUserInputRequest(input: {
+    conversationId: string;
+    ownerId: string;
+    requestId: number;
+    turnId: string;
+    itemId: string;
+    response: ConversationUserInputResponse;
+    codexThreadId?: string;
+    codexTurnId?: string;
+  }): Promise<{ accepted: true }> {
+    let response: Response;
+    try {
+      response = await fetch(
+        new URL(
+          `/conversations/${input.conversationId}/user-input/respond`,
+          this.config.runnerUrl,
+        ),
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${this.config.runnerSharedSecret}`,
+            [OWNER_ID_HEADER]: input.ownerId,
+            ...await this.workspaceHeaders(`/conversations/${input.conversationId}`, input.ownerId),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            ownerId: input.ownerId,
+            requestId: input.requestId,
+            turnId: input.turnId,
+            ...(input.codexThreadId ? { codexThreadId: input.codexThreadId } : {}),
+            ...(input.codexTurnId ? { codexTurnId: input.codexTurnId } : {}),
+            itemId: input.itemId,
+            response: input.response,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+    } catch {
+      throw new AppError("RUNNER_UNAVAILABLE");
+    }
+    if (response.status === 409) {
+      throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
+    }
+    if (!response.ok) throw new AppError("RUNNER_UNAVAILABLE");
+    const parsed = z
+      .strictObject({ accepted: z.literal(true) })
+      .safeParse(await response.json().catch(() => null));
+    if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
+    return parsed.data;
   }
 
   async browserPanel(ownerId: string, conversationId: string, request: BrowserPanelRequest): Promise<BrowserPanelState> {

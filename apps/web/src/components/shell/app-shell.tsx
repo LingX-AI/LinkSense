@@ -27,6 +27,7 @@ import {
   LoaderCircleIcon,
   LogOutIcon,
   MenuIcon,
+  MonitorIcon,
   MessageSquarePlusIcon,
   Settings2Icon,
 } from "lucide-react"
@@ -52,6 +53,8 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
+import { isDesktopEditor } from "@/app/desktop-editor"
+import { SidebarDesktopTasks } from "@/features/desktop-handoff/sidebar-desktop-tasks"
 import { useProductName } from "@/app/product-branding"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
@@ -1035,6 +1038,25 @@ function AppSidebarContent({
             <p className="flex min-h-7 items-center px-2 py-1 text-xs leading-[var(--app-line-18)] text-muted-foreground">
               {t("workspaceHome.workspace")}
             </p>
+            <NavLink
+              to="/desktop-tasks"
+              end
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                cn(
+                  "sidebar-link h-(--app-sidebar-row-height) font-normal",
+                  isActive && "sidebar-link-active"
+                )
+              }
+            >
+              <MonitorIcon
+                aria-hidden="true"
+                className="size-(--app-font-15) shrink-0"
+              />
+              <span className="text-[length:var(--app-font-13)]">
+                {t("desktopHandoff.title")}
+              </span>
+            </NavLink>
             {userItems
               .slice(1)
               .map(({ to, labelKey, icon, activeClassName }) => (
@@ -1076,6 +1098,9 @@ function AppSidebarContent({
             >
               {actionError}
             </p>
+          )}
+          {user && (
+            <SidebarDesktopTasks accountId={user.id} onNavigate={onNavigate} />
           )}
           <SidebarConversationDnd
             conversations={sidebarConversations}
@@ -1457,7 +1482,7 @@ function AppSidebarContent({
               <DropdownMenuGroup>
                 <DropdownMenuItem
                   className="text-[length:var(--app-ui-font-size)]"
-                  onClick={openSignOutConfirmation}
+                  onClick={() => openSignOutConfirmation()}
                 >
                   <LogOutIcon className="size-3.5" aria-hidden="true" />
                   {t("common.signOut")}
@@ -1531,6 +1556,23 @@ function AppSidebarContent({
 }
 
 export function AppShell() {
+  const { pathname } = useLocation()
+  if (isDesktopEditor(pathname)) {
+    // Leave the sidebar and its polling, global search and mobile drawer unmounted.
+    return (
+      <div className="shell-content @container/shell-content relative flex h-svh min-h-0 min-w-0 flex-col overflow-hidden">
+        <main
+          id="main-content"
+          className="app-main min-h-0 flex-1 max-md:[&_[data-slot=page-top-bar]]:pl-4"
+          data-compact-top-bar={
+            isInteractiveApplicationRunPath(pathname) || undefined
+          }
+        >
+          <Outlet />
+        </main>
+      </div>
+    )
+  }
   return (
     <ShellHeaderActionsProvider>
       <AppShellContent />
@@ -1562,6 +1604,7 @@ function AppShellContent() {
     setMobileOpen(false)
     setSearchActivation("keyboard")
   })
+  const desktopTask = useMatch("/desktop-tasks/:taskId?")
   const usesCompactTopBar =
     location.pathname === "/conversations" ||
     location.pathname.startsWith("/conversations/") ||
@@ -1616,7 +1659,9 @@ function AppShellContent() {
           <SystemUpdateNotice />
           <Outlet />
         </main>
-        {!usesCompactTopBar && <PoweredByLinkSense />}
+        {!usesCompactTopBar && (
+          <PoweredByLinkSense placement={desktopTask ? "page" : "shell"} />
+        )}
       </div>
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent

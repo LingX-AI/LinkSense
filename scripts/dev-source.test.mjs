@@ -20,6 +20,7 @@ test("source synchronization mirrors offline edits and deletions while preservin
     write(sourceRoot, "apps/api/tsconfig.json", "{}");
     write(sourceRoot, "packages/shared/src/index.ts", "export {}");
     write(sourceRoot, "apps/docs/docs/channels.md", "current Chinese docs");
+    write(sourceRoot, "apps/web/src/styles/linksense-tokens.css", "shared extension theme");
     write(sourceRoot, "apps/docs/i18n/en-US/docusaurus-plugin-content-docs/current/channels.md", "current English docs");
     write(targetRoot, "apps/api/src/index.ts", "old");
     write(targetRoot, "apps/api/src/removed.ts", "old");
@@ -36,6 +37,7 @@ test("source synchronization mirrors offline edits and deletions while preservin
     assert.throws(() => readFileSync(resolve(targetRoot, "apps/api/src/removed.ts")), { code: "ENOENT" });
     assert.equal(readFileSync(resolve(targetRoot, "apps/api/src/generated/client.ts"), "utf8"), "Linux client");
     assert.equal(readFileSync(resolve(targetRoot, "apps/docs/docs/channels.md"), "utf8"), "current Chinese docs");
+    assert.equal(readFileSync(resolve(targetRoot, "apps/web/src/styles/linksense-tokens.css"), "utf8"), "shared extension theme");
     assert.equal(readFileSync(resolve(targetRoot, "apps/docs/i18n/en-US/docusaurus-plugin-content-docs/current/channels.md"), "utf8"), "current English docs");
     assert.throws(() => readFileSync(resolve(targetRoot, "apps/docs/docs/removed.md")), { code: "ENOENT" });
     assert.deepEqual(synchronizeDevelopmentSource("api", { sourceRoot, targetRoot }), { changed: false });

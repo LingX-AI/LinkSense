@@ -5,7 +5,6 @@ export const interactiveHtmlPreviewSandbox = [
   "allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock",
   "allow-pointer-lock", "allow-popups", "allow-popups-to-escape-sandbox",
   "allow-presentation", "allow-scripts", "allow-storage-access-by-user-activation",
-  "allow-top-navigation-by-user-activation", "allow-top-navigation-to-custom-protocols",
 ].join(" ");
 
 export const htmlPreviewSessionIdSchema = z.string().regex(/^[a-f0-9]{64}$/u);

@@ -5,6 +5,9 @@ import dayjs from "dayjs"
 import { jsPDF } from "jspdf"
 import JSZip from "jszip"
 import {
+  DESKTOP_HANDOFF_PATH,
+  desktopHandoffFollowupSchema,
+  type DesktopHandoffTask,
   type BrowserPanelRequest,
   updateVoiceTranscriptionSettingsSchema,
   voiceTranscriptionProviderDefinitions,
@@ -65,6 +68,112 @@ const HEALTH_STATUS = {
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page)
+})
+
+test("desktop handoff returns after sign-in and fits narrow and wide browsers", async ({
+  page,
+}) => {
+  const task: DesktopHandoffTask = {
+    id: "30000000-0000-4000-8000-000000000001",
+    title: "整理选中文件夹",
+    device_name: "Project".repeat(16),
+    status: "interrupted",
+    online: true,
+    updated_at: NOW,
+  }
+  let synced = false
+  let signedIn = false
+  let anonymousRequests = 0
+  const followups: string[] = []
+  const tasks = `**${DESKTOP_HANDOFF_PATH}/tasks`
+  await mockTaskHomeApi(page, "Long model name ".repeat(4).trim())
+  await page.route("**/api/v1/auth/refresh", (route) =>
+    signedIn
+      ? ok(route, createE2EAuthSession())
+      : route.fulfill({
+          status: 401,
+          json: { success: false, error_code: "AUTH_SESSION_EXPIRED" },
+        })
+  )
+  await page.route("**/api/v1/auth/login", (route) => {
+    signedIn = true
+    return ok(route, createE2EAuthSession())
+  })
+  await page.route(tasks, (route) => {
+    if (!signedIn) anonymousRequests++
+    return ok(route, { items: synced ? [task] : [] })
+  })
+  await page.route(`${tasks}/${task.id}`, (route) =>
+    ok(route, {
+      ...task,
+      history_truncated: false,
+      messages: [{ id: "initial", role: "user", text: "先列出文件" }],
+    })
+  )
+  await page.route(`${tasks}/${task.id}/events`, (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: ": connected\n\n" })
+  )
+  await page.route(`${tasks}/${task.id}/messages`, (route) => {
+    expect(route.request().method()).toBe("POST")
+    const { request_id, text } = desktopHandoffFollowupSchema.parse(
+      route.request().postDataJSON()
+    )
+    followups.push(text)
+    task.status = "running"
+    return ok(route, { request_id, status: "accepted" })
+  })
+
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.goto("/desktop-tasks")
+  await expect(page).toHaveURL(/\/login$/u)
+  await expectNoHorizontalOverflow(page)
+  await page.getByLabel(/^邮箱\s*\*?$/u).fill(ADMIN.email)
+  await page.getByLabel(/^密码\s*\*?$/u).fill("test-password")
+  await page.getByRole("button", { name: "登录", exact: true }).click()
+  await expect(page).toHaveURL(/\/desktop-tasks$/u)
+  await expect(page.getByText("没有已同步的本机任务")).toBeVisible()
+  expect(anonymousRequests).toBe(0)
+  await page.getByRole("button", { name: "打开导航" }).click()
+  const localTasks = page.getByRole("link", { name: "本机任务", exact: true })
+  await localTasks.click()
+  await expect(localTasks).toBeHidden()
+
+  synced = true
+  await page.reload()
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /整理选中文件夹/u })
+    .click()
+  await expect(page.getByText("先列出文件")).toBeVisible()
+  const prompt = page.getByRole("textbox", { name: "续聊消息" })
+  const send = page.getByRole("button", { name: "发送", exact: true })
+  await prompt.fill("继续整理")
+  await expect(send).toBeEnabled()
+  await expect(send).toBeInViewport({ ratio: 1 })
+  await expect(
+    page.getByRole("link", { name: "Powered by LinkSense" })
+  ).toBeInViewport({ ratio: 1 })
+  await expectNoHorizontalOverflow(page)
+  const { violations } = await createAxeBuilder(page).include("main").analyze()
+  expect(violations).toEqual([])
+  await send.click()
+  await expect(page.getByText("原电脑已接收消息。")).toBeVisible()
+  await expect(page.getByText("运行中", { exact: true })).toBeVisible()
+  await expect(prompt).toHaveValue("")
+  await prompt.fill("等待完成")
+  await expect(send).toBeDisabled()
+
+  task.status = "interrupted"
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  await expect(page.getByText("已中断", { exact: true })).toBeVisible()
+  await prompt.fill("继续处理剩下的文件")
+  await expect(send).toBeInViewport()
+  await expectNoHorizontalOverflow(page)
+  await send.click()
+  await expect(page.getByText("原电脑已接收消息。")).toBeVisible()
+  expect(followups).toEqual(["继续整理", "继续处理剩下的文件"])
 })
 
 test("goal-based application creation stays accessible on desktop and mobile", async ({
@@ -492,6 +601,11 @@ for (const [width, theme] of [
     const answer = page.getByRole("article", { name: "助手回复" })
     const result = page.getByTestId("assistant-rich-output")
     await expect(result).toBeVisible()
+    await page.getByRole("button", { name: "关闭会话侧栏" }).click()
+    await result
+      .getByRole("figure")
+      .filter({ hasText: "设计方案 A" })
+      .scrollIntoViewIfNeeded()
     const preview = result.getByRole("button", { name: "预览图片 设计方案 A" })
     await expect(preview).toBeEnabled()
     await expect(
@@ -4489,6 +4603,7 @@ test("task message rail stays compact at rest and expands into a message preview
   const messageNavigation = page.getByRole("navigation", {
     name: "任务消息导航",
   })
+  await page.getByRole("button", { name: "关闭会话侧栏" }).click()
   await expect(messageNavigation).toBeVisible()
   const markers = messageNavigation.locator("button > span")
   await expect(markers).toHaveCount(2)
@@ -4661,6 +4776,9 @@ for (const viewport of [
     )
 
     await page.goto(`/conversations/${conversationId}`)
+    if (viewport.name === "desktop") {
+      await page.getByRole("button", { name: "关闭会话侧栏" }).click()
+    }
     const scroller = page.locator(".conversation-scroll")
     const mountedMessages = page.locator(
       '.message-row[id^="conversation-message-history-"]'
@@ -5017,49 +5135,45 @@ test("user and assistant messages use consistent typography and radius", async (
   await expect(deleteIcon).toHaveCSS("opacity", "0.7")
 })
 
-test("user message editor uses a shorter borderless light surface", async ({
+test("V2 keeps the follow-up draft when toggling the session rail without offering regeneration", async ({
   page,
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000004"
-  await mockEditableConversation(page, conversationId)
+  await mockCompletedConversation(page, conversationId, { ai_harness: "codex" })
+  await mockModelPreference(
+    page,
+    `conversations/${conversationId}`,
+    "GPT-5.6 Terra"
+  )
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`/conversations/${conversationId}`)
   await page.getByRole("button", { name: "关闭会话侧栏" }).click()
 
   const userMessage = page.getByRole("article", { name: "用户消息" })
-  const editAction = userMessage.getByRole("button", { name: "编辑消息" })
-  const editIcon = editAction.locator("svg")
-  await expect(editAction).toHaveCSS("width", "28px")
-  await expect(editAction).toHaveCSS("height", "28px")
-  await expect(editIcon).toHaveCSS("width", "12px")
-  await expect(editIcon).toHaveCSS("height", "12px")
-  await expect(editIcon).toHaveAttribute("stroke-width", "1.5")
   await userMessage.hover()
-  await editAction.click()
+  await expect(userMessage.getByRole("button", { name: "编辑消息" })).toHaveCount(0)
+  const copy = userMessage.getByRole("button", { name: "复制消息" })
+  await copy.focus()
+  await expect(copy).toBeFocused()
 
-  const editorSurface = userMessage.locator(".message-content")
-  const editor = userMessage.getByRole("textbox", { name: "编辑消息内容" })
-  await expect(editorSurface).toHaveCSS(
-    "background-color",
-    "rgb(245, 247, 250)"
-  )
-  await expect(editorSurface).toHaveCSS("border-top-width", "0px")
-  await expect(editor).toHaveCSS("min-height", "72px")
-  await expect(editor).toHaveCSS("border-top-width", "0px")
-  await expect(editor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
-
-  const editorSurfaceBox = await editorSurface.boundingBox()
-  expect(editorSurfaceBox).not.toBeNull()
-  await expect(editor).toHaveAccessibleName("编辑消息内容")
-  await expect(editor).toHaveAttribute("aria-required", "true")
-  expect(editorSurfaceBox!.height).toBeLessThanOrEqual(140)
+  const input = page.getByRole("textbox", { name: "任务输入框" })
+  const followup = "请把背景改成蓝色"
+  await input.fill(followup)
+  await page.getByRole("button", { name: "打开会话侧栏" }).click()
+  await expect(input).toHaveValue(followup)
+  await page.getByRole("button", { name: "关闭会话侧栏" }).click()
+  await expect(input).toHaveValue(followup)
+  await expect(
+    page.getByRole("button", { name: "发送", exact: true })
+  ).toBeEnabled()
+  await expect(userMessage).toContainText("帮我生成一张小狗和可乐的图片")
 })
 
 test("session rail leaves room for messages and keeps the scrollbar at the workspace edge", async ({
   page,
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000005"
-  await mockEditableConversation(page, conversationId, { responseDelayMs: 750 })
+  await mockCompletedConversation(page, conversationId, { responseDelayMs: 750 })
   await page.addInitScript(() => {
     window.localStorage.setItem("linksense.taskOverviewOpen", "false")
   })
@@ -5126,11 +5240,13 @@ test("session rail leaves room for messages and keeps the scrollbar at the works
   const firstUserMessage = page
     .getByRole("article", { name: "用户消息" })
     .first()
-  await firstUserMessage.hover()
-  await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
-  await expect(
-    firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
-  ).toBeVisible()
+  const expectMessageActionsReachable = async () => {
+    await firstUserMessage.hover()
+    const copy = firstUserMessage.getByRole("button", { name: "复制消息" })
+    await expect(copy).toBeInViewport({ ratio: 1 })
+    await copy.click({ trial: true })
+  }
+  await expectMessageActionsReachable()
 
   await closeOverviewButton.click()
   await expect(overview).toHaveCount(0)
@@ -5168,11 +5284,7 @@ test("session rail leaves room for messages and keeps the scrollbar at the works
     const compactClosedLayout = await measureHorizontalLayout()
     await openOverviewButton.click()
     await expectRoomForOverview()
-    await firstUserMessage.hover()
-    await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
-    await expect(
-      firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
-    ).toBeVisible()
+    await expectMessageActionsReachable()
     await closeOverviewButton.click()
     await expect(overview).toHaveCount(0)
     expect(await measureHorizontalLayout()).toEqual(compactClosedLayout)
@@ -5184,7 +5296,7 @@ test("session rail keeps context labels readable across window widths", async ({
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000006"
   const model = "deepseek-v4.1-flash"
-  await mockEditableConversation(page, conversationId, {
+  await mockCompletedConversation(page, conversationId, {
     ai_harness: "claude",
     model_context_usage: {
       model,
@@ -6239,7 +6351,7 @@ test("settings navigation has no item dividers while tables and menus keep neces
     name: "管理",
   })
   for (const navigation of [personalNavigation, administrationNavigation]) {
-    await expect(navigation).toHaveCSS("row-gap", "4px")
+    await expect(navigation).toHaveCSS("row-gap", "0px")
     await expect(navigation).toHaveCSS("border-top-width", "0px")
     await expect(navigation).toHaveCSS("border-radius", "0px")
     await expect(navigation).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
@@ -6247,7 +6359,7 @@ test("settings navigation has no item dividers while tables and menus keep neces
   const activeLink = administrationNavigation.getByRole("link", {
     name: /角色与权限/,
   })
-  await expect(activeLink).toHaveCSS("border-radius", "8px")
+  await expect(activeLink).toHaveCSS("border-radius", "6px")
   await expect(activeLink).toHaveCSS(
     "background-color",
     "color(srgb 0.0313726 0.454902 1 / 0.06)"
@@ -6989,6 +7101,9 @@ test("mobile settings keep the default Agent save button clear of the attributio
   await expect(save).toBeEnabled()
   await page.evaluate(() => document.fonts.ready)
   const expectSeparateTargets = async () => {
+    await save.evaluate((button) =>
+      button.scrollIntoView({ block: "end", behavior: "instant" })
+    )
     await expect(link).toBeInViewport({ ratio: 1 })
     await expect(save).toBeInViewport({ ratio: 1 })
     const bottom = await page
@@ -7010,9 +7125,6 @@ test("mobile settings keep the default Agent save button clear of the attributio
     { width: 320, height: 568 },
   ]) {
     await page.setViewportSize(viewport)
-    await save.evaluate((button) =>
-      button.scrollIntoView({ block: "end", behavior: "instant" })
-    )
     await expectSeparateTargets()
   }
 })
@@ -7189,7 +7301,7 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(widths.document).toBeLessThanOrEqual(widths.viewport + 1)
 }
 
-async function mockEditableConversation(
+async function mockCompletedConversation(
   page: Page,
   conversationId: string,
   {
@@ -7199,7 +7311,7 @@ async function mockEditableConversation(
     responseDelayMs?: number
   } = {}
 ) {
-  const turnId = `turn-edit-${conversationId}`
+  const turnId = `turn-completed-${conversationId}`
   await page.route(
     `**/api/v1/conversations/${conversationId}/events*`,
     (route) =>
@@ -7216,7 +7328,7 @@ async function mockEditableConversation(
     return ok(route, {
       conversation: {
         id: conversationId,
-        title: "消息编辑样式",
+        title: "已完成的任务",
         archive_status: "active",
         project_id: null,
         execution_status: "completed",
@@ -7434,7 +7546,15 @@ async function mockNativeCommandConversation(
 
 async function mockTaskHomeApi(page: Page, displayName = "GPT-5.6 Terra") {
   await page.route("**/api/v1/projects", (route) => ok(route, []))
-  await page.route("**/api/v1/me/model-preference", (route) =>
+  await mockModelPreference(page, "me", displayName)
+}
+
+async function mockModelPreference(
+  page: Page,
+  scope: "me" | `conversations/${string}`,
+  displayName: string
+) {
+  await page.route(`**/api/v1/${scope}/model-preference`, (route) =>
     ok(route, {
       configured: true,
       models: [

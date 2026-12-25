@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent } from "react"
 
-export function useSearchShortcut(onSearch: () => void): void {
+export function useSearchShortcut(onSearch: () => void, enabled = true): void {
   const openSearch = useEffectEvent(onSearch)
   useEffect(() => {
+    if (!enabled) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -19,5 +20,5 @@ export function useSearchShortcut(onSearch: () => void): void {
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [])
+  }, [enabled])
 }

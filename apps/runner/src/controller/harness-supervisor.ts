@@ -288,10 +288,12 @@ export class HarnessSupervisor {
     this.settings = settings;
     // Gate the dedicated World's decoded delivery before SDK drive can consume a retry.
     const createQueueHandler = world.createQueueHandler;
-    world.createQueueHandler = (prefix, handler) =>
-      createQueueHandler.call(world, prefix, async (message, meta) => {
+    world.createQueueHandler = (
+      prefix: string,
+      handler: Parameters<typeof createQueueHandler>[1],
+    ) => createQueueHandler.call(world, prefix, async (message, meta) => {
         if (await this.canDeliverRun(message)) return handler(message, meta);
-      });
+    });
     this.world = world;
     this.idleSessionTtlMs = options.idleSessionTtlMs ?? 5 * 60_000;
     this.sessionRevokedHandler = options.onSessionRevoked;

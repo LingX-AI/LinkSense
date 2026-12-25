@@ -13,6 +13,7 @@ import {
   aiHarnessKindSchema,
   createHarness,
 } from "../src/index.js";
+import { aiHarnessCapabilities } from "@linksense/shared";
 import { describe, expect, it } from "vitest";
 
 describe("@linksense/ai-adapter", () => {
@@ -36,13 +37,21 @@ describe("@linksense/ai-adapter", () => {
       specificationVersion: kind === "dsh" ? "harness-v1" : "harness-v2",
       harnessId: kind === "claude" ? "claude-code" : kind,
     });
+    if (harness.specificationVersion === "harness-v2") {
+      const policy = aiHarnessCapabilities(kind);
+      expect(harness.capabilities).toMatchObject({
+        steering: policy.steer === "native",
+        manualCompaction: policy.compact === "native",
+      });
+    }
   });
 
-  it("uses the worker's packaged Codex runtime without installing it in the sandbox", () => {
-    const harness = createHarness("codex");
-    expect(harness.bootstrap).toMatchObject({ files: [], commands: [] });
-    expect(AI_HARNESS_VERSIONS.runtimes.codex).toBe("0.179.0");
-  });
+  it.each(["codex", "claude"] as const)(
+    "uses the packaged %s runtime without installation in the sandbox",
+    (kind) => {
+      expect(createHarness(kind).bootstrap).toMatchObject({ files: [], commands: [] });
+    },
+  );
 
   it("bootstraps the locked latest DSH ACP runtime", async () => {
     const bootstrap = await createHarness("dsh").getBootstrap?.();
@@ -68,6 +77,7 @@ describe("@linksense/ai-adapter", () => {
     expect(codexPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.codex);
     expect(piPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.pi);
 
+    expect(AI_HARNESS_VERSIONS.runtimes.codex).toBe("0.179.0");
     const sdk = findPackageJSON("@anthropic-ai/claude-agent-sdk", import.meta.url);
     if (!sdk) throw new Error("Missing Claude Agent SDK");
     expect(JSON.parse(readFileSync(sdk, "utf8"))).toMatchObject({

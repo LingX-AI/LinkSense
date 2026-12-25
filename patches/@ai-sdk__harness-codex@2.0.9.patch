@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index f27495d6b87a1997302a21ec7dbbf26f259e066a..566f79d6a5bb6b3c611d8422d651c589ecd9ebd9 100644
+index f27495d..566f79d 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -122,7 +122,7 @@ type CodexHarnessSettings = {
@@ -12,7 +12,7 @@ index f27495d6b87a1997302a21ec7dbbf26f259e066a..566f79d6a5bb6b3c611d8422d651c589
     * When `true`, allows Codex to use live web search. Defaults to `false`.
     */
 diff --git a/dist/index.js b/dist/index.js
-index a9ca75e29d2ffec29c10218335fc31383c224333..c03ca27a11fcddd07429bbff872a86869a630d29 100644
+index a9ca75e..d228157 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,5 +1,5 @@
@@ -70,16 +70,49 @@ index a9ca75e29d2ffec29c10218335fc31383c224333..c03ca27a11fcddd07429bbff872a8686
  }
  //#endregion
  //#region src/codex-builtin-tools.ts
-@@ -1181,7 +1177,7 @@ function getCodexCommand(options) {
+@@ -1160,6 +1156,10 @@ const UNGATED_FEATURES = [
+ * line, which tells the app-server of the session apart from other
+ * processes.
+ */
++function nativeWindowsPath(path) {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
+ function getCodexCommand(options) {
+ 	const { executablePath, provider, clientApp, codexHome, workDir, backgroundTerminals = false, subAgents = false } = options;
+ 	const disabledFeatures = UNGATED_FEATURES.filter((feature) => !(backgroundTerminals && feature === "unified_exec") && !(subAgents && feature === "multi_agent"));
+@@ -1181,10 +1181,10 @@ function getCodexCommand(options) {
  			...disabledFeatures.map((feature) => [`features.${feature}`, false]),
  			["features.default_mode_request_user_input", true],
  			["project_root_markers", []],
 -			[`projects.${toToml(workDir)}.trust_level`, "untrusted"],
-+			["projects", { [workDir]: { trust_level: "untrusted" } }],
++			["projects", { [nativeWindowsPath(workDir)]: { trust_level: "untrusted" } }],
  			["notify", []],
  			["project_doc_max_bytes", 0],
- 			["log_dir", `${codexHome}/log`]
-@@ -4560,7 +4556,7 @@ const CODEX_HARNESS_ID = "codex";
+-			["log_dir", `${codexHome}/log`]
++			["log_dir", `${nativeWindowsPath(codexHome)}/log`]
+ 		].flatMap(([key, value]) => ["-c", `${key}=${toToml(value)}`]),
+ 		"app-server",
+ 		"--stdio"
+@@ -2103,7 +2103,7 @@ async function hydrateCodexSandboxSkills(options) {
+ 		return codexSkillsListResponseSchema.parse(await server.request({
+ 			method: "skills/list",
+ 			params: {
+-				cwds: [workDir],
++				cwds: [nativeWindowsPath(workDir)],
+ 				forceReload: true
+ 			}
+ 		})).data.flatMap((entry) => entry.skills).filter((skill) => !allowed.has(skill.path) && (!skill.path.startsWith(bundled) || names.has(skill.name)));
+@@ -3043,7 +3043,7 @@ var CodexDrive = class {
+ 				settings,
+ 				provider
+ 			}),
+-			cwd: workDir,
++			cwd: nativeWindowsPath(workDir),
+ 			approvalPolicy: "untrusted",
+ 			sandbox: "danger-full-access",
+ 			config,
+@@ -4560,7 +4560,7 @@ const CODEX_HARNESS_ID = "codex";
  * in OpenAI's strict mode.
  */
  function createCodex(settings) {
@@ -88,7 +121,7 @@ index a9ca75e29d2ffec29c10218335fc31383c224333..c03ca27a11fcddd07429bbff872a8686
  	const webSearch = settings?.webSearch;
  	const backgroundTerminals = settings?.backgroundTerminals;
  	const subAgents = settings?.subAgents;
-@@ -4580,6 +4576,7 @@ function createCodex(settings) {
+@@ -4580,6 +4580,7 @@ function createCodex(settings) {
  		},
  		bootstrap: CODEX_BOOTSTRAP,
  		async drive({ sessionId, context }) {
@@ -97,7 +130,7 @@ index a9ca75e29d2ffec29c10218335fc31383c224333..c03ca27a11fcddd07429bbff872a8686
  				context,
  				sessionId,
 diff --git a/src/codex-binary.ts b/src/codex-binary.ts
-index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..4889a1a1ee34fa3b2481f22435f41ffd0b2d23ca 100644
+index a8cf43e..4889a1a 100644
 --- a/src/codex-binary.ts
 +++ b/src/codex-binary.ts
 @@ -1,12 +1,10 @@
@@ -167,15 +200,74 @@ index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..4889a1a1ee34fa3b2481f22435f41ffd
 +    : 'codex';
  }
 diff --git a/src/codex-command.ts b/src/codex-command.ts
-index d02ccdaf3f835f1d019ef9c0230458dc117f84b7..8015f5b3cdaec8efd03f6f89249b713af3136cad 100644
+index d02ccda..3f71732 100644
 --- a/src/codex-command.ts
 +++ b/src/codex-command.ts
-@@ -145,7 +145,7 @@ export function getCodexCommand(options: {
+@@ -61,6 +61,11 @@ type TomlValue =
+   | ReadonlyArray<TomlValue>
+   | { readonly [key: string]: TomlValue };
+ 
++export function nativeWindowsPath(path: string): string {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
++
+ /**
+  * Returns the shell command that starts the Codex app-server. The model
+  * provider goes on the command line: Codex only admits turns whose thread
+@@ -145,10 +150,10 @@ export function getCodexCommand(options: {
      ]),
      ['features.default_mode_request_user_input', true],
      ['project_root_markers', []],
 -    [`projects.${toToml(workDir)}.trust_level`, 'untrusted'],
-+    ['projects', { [workDir]: { trust_level: 'untrusted' } }],
++    ['projects', { [nativeWindowsPath(workDir)]: { trust_level: 'untrusted' } }],
      ['notify', []],
      ['project_doc_max_bytes', 0],
-     ['log_dir', `${codexHome}/log`],
+-    ['log_dir', `${codexHome}/log`],
++    ['log_dir', `${nativeWindowsPath(codexHome)}/log`],
+   ];
+   return [
+     executablePath,
+diff --git a/src/codex-drive.ts b/src/codex-drive.ts
+index a6fbf1a..339096b 100644
+--- a/src/codex-drive.ts
++++ b/src/codex-drive.ts
+@@ -53,6 +53,7 @@ import {
+   APP_SERVER_TYPE,
+   getAppServerCommand,
+   getCodexCommand,
++  nativeWindowsPath,
+ } from './codex-command';
+ import {
+   createCodexDynamicTools,
+@@ -1459,7 +1460,7 @@ export class CodexDrive {
+     });
+     const params = {
+       model: getModel({ settings, provider }),
+-      cwd: workDir,
++      cwd: nativeWindowsPath(workDir),
+       approvalPolicy: 'untrusted',
+       sandbox: 'danger-full-access',
+       config,
+diff --git a/src/codex-skills.ts b/src/codex-skills.ts
+index 3a24999..d75b3cd 100644
+--- a/src/codex-skills.ts
++++ b/src/codex-skills.ts
+@@ -3,7 +3,7 @@ import { shellQuote, writeSkills } from '@ai-sdk/harness/utils';
+ import type { Experimental_SandboxSession as SandboxSession } from '@ai-sdk/provider-utils';
+ import { posix } from 'node:path';
+ import type { CodexAppServer } from './codex-app-server';
+-import { toToml } from './codex-command';
++import { nativeWindowsPath, toToml } from './codex-command';
+ import { codexSkillsListResponseSchema } from './codex-protocol';
+ 
+ /**
+@@ -230,7 +230,7 @@ export async function hydrateCodexSandboxSkills(options: {
+     const response = codexSkillsListResponseSchema.parse(
+       await server.request({
+         method: 'skills/list',
+-        params: { cwds: [workDir], forceReload: true },
++        params: { cwds: [nativeWindowsPath(workDir)], forceReload: true },
+       }),
+     );
+     return response.data

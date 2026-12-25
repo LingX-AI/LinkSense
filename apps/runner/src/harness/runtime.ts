@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
   chown,
   lstat,
@@ -18,11 +18,21 @@ import {
   AI_HARNESS_TURN_FAILED,
   aiHarnessCapabilities,
   completedHarnessGoal,
+  conversationFormRecommendationDelayMs,
+  conversationFormResponseMatchesSchema,
+  conversationFormResponseSemanticsMatchesSchema,
+  conversationFormWaitingPolicyMatchesSchema,
+  coreMcpServerKey,
   RUNNER_EVENT_BATCH_TARGET_BYTES,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   type AiHarnessKind,
   type BrowserPanelRequest,
   type BrowserPanelState,
+  type ConversationFormRequestedSchema,
+  type ConversationFormResponseSemantics,
+  type ConversationFormUiHint,
+  type ConversationFormWaitingPolicy,
+  type ConversationUserInputResponse,
   type HarnessGoalOutcome,
   type RunnerKnowledgeBaseSelection,
   type RunnerHarnessStatus,
@@ -31,6 +41,8 @@ import {
 } from "@linksense/shared";
 import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
 import type { Logger } from "pino";
+
+import type { UserMcpProxyTarget } from "../mcp/http-egress-proxy.js";
 import { z } from "zod";
 
 import { HARNESS_DISCOVERY_TTL_MS } from "../agent-package-mount.js";
@@ -54,6 +66,7 @@ import {
   type CoreToolTurnAuthorizer,
 } from "../core-tool-authorization.js";
 import type { HttpRunnerEventSink } from "../event-sink.js";
+import { InteractiveFormRequestError } from "../interactive-form-error.js";
 import type { ModelGatewayRuntime } from "../model-gateway/model-gateway.js";
 import { OrderedBatchQueue } from "../ordered-batch-queue.js";
 import {
@@ -61,9 +74,11 @@ import {
   StartOperationIdempotencyConflictError,
   StartOperationRuntimeGenerationMismatchError,
   SteerOperationIdempotencyConflictError,
+  UserInputRequestUnavailableError,
   type SealStartOperationInput,
   type StartTurnInput,
   type SteerTurnInput,
+  type UserMcpProxyRuntime,
 } from "../process-pool.js";
 import { StartOperationStore, type StartOperationState } from "../start-operation.js";
 import {
@@ -100,6 +115,11 @@ const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 export type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort" | "operationKind"
 > & {
+  capabilityGeneration?: string;
+  mcpGeneration?: string;
+  mcpServers?: StartTurnInput["mcpServers"];
+  capabilities?: StartTurnInput["capabilities"];
+  environment?: StartTurnInput["environment"];
   text: string;
   conversationHistory?: string;
   requireFinalResponse?: boolean;
@@ -281,6 +301,14 @@ async function validateHarnessAttachments(home: string, attachmentPaths: readonl
   }
 }
 
+type PendingHarnessForm = {
+  requestId: number;
+  itemId: string;
+  requestedSchema: ConversationFormRequestedSchema;
+  resolve: (response: ConversationUserInputResponse) => void;
+  removeAbortListener: () => void;
+};
+
 type DurableTurnInput = SealStartOperationInput & Pick<HarnessStartInput, "collaborationMode" | "appServerProcessLimit">;
 
 type DurableTurnWorkspace = {
@@ -308,6 +336,8 @@ type ActiveTurn = {
   releaseProcessSlot: () => Promise<void>;
   /** Per-service credentials for LinkSense's core MCP tools, live for this turn only. */
   coreToolTokens: CoreToolTokens | null;
+  queue?: OrderedBatchQueue<RunnerHarnessTurnEvent>;
+  pendingForms: Map<number, PendingHarnessForm>;
   steering?: {
     send: HarnessChild["send"];
     signal: AbortSignal;
@@ -338,9 +368,80 @@ type HarnessRuntimeOptions = {
   ) => Record<string, string>;
   /** The core MCP stdio server every harness launches for its business tools. */
   coreMcpServer?: { command: string; args: string[] };
+  /** Local Runner route used by per-turn user MCP HTTP proxies. */
+  mcpProxyEndpointBase?: string;
+  setUserMcpProxyRuntime?: (conversationId: string, runtime: UserMcpProxyRuntime) => void;
+  clearUserMcpProxyRuntime?: (conversationId: string, runtimeId: string) => void;
   /** A protocol peer for tests; production provisions the real pinned runtime child. */
   spawnChild?: (...args: Parameters<typeof spawnHarnessChild>) => HarnessChild | Promise<HarnessChild>;
 };
+
+type HarnessMcpChildServer =
+  | { command: string; args: string[]; env: Record<string, string> }
+  | { url: string; headers?: Record<string, string> };
+
+function preparePersonalMcpServers(
+  input: Pick<HarnessStartInput, "conversationId" | "mcpServers" | "environment">,
+  compact: boolean,
+  planning: boolean,
+  endpointBase: string | undefined,
+): { runtime: UserMcpProxyRuntime | null; servers: Record<string, HarnessMcpChildServer> } {
+  const configured = compact || planning ? [] : input.mcpServers ?? [];
+  if (configured.length === 0) return { runtime: null, servers: {} };
+  const environment = input.environment ?? {};
+  let runtime: UserMcpProxyRuntime | null = null;
+  const servers: Record<string, HarnessMcpChildServer> = {};
+  for (const server of configured) {
+    if (server.transport === "stdio") {
+      const env: Record<string, string> = {};
+      for (const mapping of server.environmentVariables) {
+        const value = environment[mapping.source];
+        if (value === undefined) throw new Error("MCP environment is unavailable");
+        env[mapping.name] = value;
+      }
+      servers[server.serverKey] = {
+        command: server.command,
+        args: server.args,
+        env: {
+          PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+          ...env,
+        },
+      };
+      continue;
+    }
+    if (!endpointBase) throw new Error("MCP proxy endpoint is unavailable");
+    runtime ??= { id: randomBytes(24).toString("base64url"), bindings: new Map() };
+    const token = randomBytes(32).toString("base64url");
+    let auth: UserMcpProxyTarget["auth"] = { type: "none" };
+    if (server.credential) {
+      const value = environment[server.credential.source];
+      if (!value) throw new Error("MCP credential is unavailable");
+      auth = server.credential.type === "bearer"
+        ? { type: "bearer", value }
+        : { type: "api_key", headerName: server.credential.headerName, value };
+    }
+    const requestHeaders = (server.requestHeaders ?? []).map((header) => {
+      const value = environment[header.source];
+      if (!value) throw new Error("MCP request header is unavailable");
+      return { name: header.headerName, value };
+    });
+    runtime.bindings.set(server.id, {
+      token,
+      target: {
+        url: server.url,
+        startupTimeoutMs: server.startupTimeoutSeconds * 1_000,
+        toolTimeoutMs: server.toolTimeoutSeconds * 1_000,
+        auth,
+        ...(requestHeaders.length > 0 ? { requestHeaders } : {}),
+      },
+    });
+    servers[server.serverKey] = {
+      url: `${endpointBase}/${input.conversationId}/${server.id}`,
+      headers: { authorization: `Bearer ${token}` },
+    };
+  }
+  return { runtime, servers };
+}
 
 /** One Worker owns execution for its scope; durable start records survive that Worker. */
 export class HarnessRuntime implements CoreToolTurnAuthorizer {
@@ -563,6 +664,135 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     });
   }
 
+  hasActiveConversation(conversationId: string): boolean {
+    const run = this.active.get(conversationId);
+    return !!run && !run.finishing && !run.cancellation.signal.aborted;
+  }
+
+  async requestUserForm(
+    conversationId: string,
+    token: string,
+    input: {
+      message: string;
+      requestedSchema: ConversationFormRequestedSchema;
+      uiHints: Record<string, ConversationFormUiHint>;
+      responseSemantics: ConversationFormResponseSemantics;
+      waitingPolicy: ConversationFormWaitingPolicy;
+    },
+    signal?: AbortSignal,
+  ): Promise<ConversationUserInputResponse> {
+    const run = this.active.get(conversationId);
+    if (!run || !run.coreToolTokens || !run.queue || run.finishing || run.cancellation.signal.aborted) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_TURN_INACTIVE", false, 409);
+    }
+    if (!coreToolTokenMatches(run.coreToolTokens.interactiveForm, token)) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_FORBIDDEN", false, 403);
+    }
+    if (
+      !conversationFormResponseSemanticsMatchesSchema(input.responseSemantics, input.requestedSchema) ||
+      !conversationFormWaitingPolicyMatchesSchema(input.waitingPolicy, input.requestedSchema, input.responseSemantics)
+    ) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_INVALID", false, 400);
+    }
+    let requestId: number | undefined;
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      const candidate = randomInt(1, 2 ** 48 - 1);
+      if (!run.pendingForms.has(candidate)) {
+        requestId = candidate;
+        break;
+      }
+    }
+    if (requestId === undefined) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_UNAVAILABLE", true, 503);
+    }
+    const itemId = `linksense-form-${requestId}`;
+    let pending: PendingHarnessForm | undefined;
+    const response = new Promise<ConversationUserInputResponse>((resolve) => {
+      const created: PendingHarnessForm = {
+        requestId: requestId!,
+        itemId,
+        requestedSchema: input.requestedSchema,
+        resolve: (result) => {
+          if (run.pendingForms.get(created.requestId) !== created) return;
+          run.pendingForms.delete(created.requestId);
+          created.removeAbortListener();
+          resolve(result);
+        },
+        removeAbortListener: () => undefined,
+      };
+      pending = created;
+      run.pendingForms.set(created.requestId, created);
+    });
+    const abortRequest = () => {
+      pending?.resolve({ action: "cancel" });
+    };
+    const abortListener = () => abortRequest();
+    if (signal?.aborted) {
+      abortRequest();
+      return response;
+    }
+    signal?.addEventListener("abort", abortListener, { once: true });
+    run.cancellation.signal.addEventListener("abort", abortListener, { once: true });
+    pending!.removeAbortListener = () => {
+      signal?.removeEventListener("abort", abortListener);
+      run.cancellation.signal.removeEventListener("abort", abortListener);
+    };
+    try {
+      await run.queue.enqueue({
+        harness: this.options.harness,
+        turnId: run.turnId,
+        runtimeGeneration: run.runtimeGeneration,
+        eventType: "linksense/form/request",
+        visibility: "user_visible",
+        payload: {
+          itemId,
+          requestId,
+          serverName: coreMcpServerKey,
+          message: input.message,
+          requestedSchema: input.requestedSchema,
+          uiHints: input.uiHints,
+          responseSemantics: input.responseSemantics,
+          waitingPolicy: input.waitingPolicy,
+          autoResolutionMs: input.waitingPolicy.kind === "optional" ? conversationFormRecommendationDelayMs : null,
+        },
+      }, null, 0);
+    } catch {
+      abortRequest();
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_UNAVAILABLE", true, 503);
+    }
+    return response;
+  }
+
+  respondUserInputRequest(input: {
+    conversationId: string;
+    ownerId: string;
+    requestId: number;
+    turnId: string;
+    itemId: string;
+    response: ConversationUserInputResponse;
+  }): Promise<{ accepted: true }> {
+    return this.withLock(input.conversationId, async () => {
+      if (this.options.workspaceManager.ownerFor(input.conversationId) !== input.ownerId) {
+        throw new UserInputRequestUnavailableError();
+      }
+      const run = this.active.get(input.conversationId);
+      const pending = run?.turnId === input.turnId && !run.finishing && !run.cancellation.signal.aborted
+        ? run.pendingForms.get(input.requestId)
+        : undefined;
+      if (!pending || pending.itemId !== input.itemId) {
+        throw new UserInputRequestUnavailableError();
+      }
+      if (
+        input.response.action === "accept" &&
+        !conversationFormResponseMatchesSchema(pending.requestedSchema, input.response.content)
+      ) {
+        throw new UserInputRequestUnavailableError("form response does not match requested schema");
+      }
+      pending.resolve(input.response);
+      return { accepted: true as const };
+    });
+  }
+
   async browserPanel(
     conversationId: string,
     ownerId: string,
@@ -644,6 +874,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         finishing: false,
         done,
         coreToolTokens: compact ? null : issueCoreToolTokens(),
+        pendingForms: new Map(),
         releaseProcessSlot: () => {
           if (releaseReservation) {
             release = releaseReservation();
@@ -693,7 +924,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     const { conversationId, projectionTurnId, operationId, ownerId, text } = input;
     return this.withLock(conversationId, async () => {
       const harness = this.options.harness;
-      if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+      if (aiHarnessCapabilities(harness).steer !== "native") {
         throw new SteerOperationIdempotencyConflictError();
       }
       this.assertOwner(input);
@@ -754,7 +985,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     operationId: string,
   ): Promise<AlternativeSteerOperationState | null> {
     const harness = this.options.harness;
-    if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+    if (aiHarnessCapabilities(harness).steer !== "native") {
       throw new SteerOperationIdempotencyConflictError();
     }
     const state = await this.steers.readAlternative(conversationId, operationId);
@@ -903,6 +1134,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       (events) => eventSink.publishBatch(conversationId, events),
       { maxCount: RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT, maxBytes: RUNNER_EVENT_BATCH_TARGET_BYTES },
     );
+    run.queue = queue;
     let accepted = false;
     let live = true;
     let notified: Promise<void> | undefined;
@@ -918,6 +1150,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     let outcome: "completed" | "interrupted" | "failed" = "failed";
     let deliveryFailure = false;
     let childTimer: ReturnType<typeof setTimeout> | undefined;
+    let personalMcpRuntimeId: string | undefined;
 
     try {
       signal.throwIfAborted();
@@ -964,6 +1197,14 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         ? { PATH: bareToolPath() }
         : await this.options.runtimeEnvironmentForOwner(ownerId);
       signal.throwIfAborted();
+      const personalMcp = preparePersonalMcpServers(
+        input, compact, planning, this.options.mcpProxyEndpointBase,
+      );
+      if (personalMcp.runtime) {
+        if (!this.options.setUserMcpProxyRuntime) throw new Error("MCP proxy is unavailable");
+        this.options.setUserMcpProxyRuntime(conversationId, personalMcp.runtime);
+        personalMcpRuntimeId = personalMcp.runtime.id;
+      }
       // The core MCP server receives this turn's endpoints and tokens; the
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer } = this.options;
@@ -975,6 +1216,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             env: {
               ...environment,
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
+              ...(harness === "codex" && !planning
+                ? { LINKSENSE_CORE_TOOL_ALLOW_USER_FORM: "1" }
+                : {}),
               LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(
                 this.options.workspaceManager.pathsFor(conversationId).home, taskWorkspace,
               ).split(sep).join("/"),
@@ -1005,6 +1249,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             }
           : {}),
         ...(coreMcpConfiguration ? { coreMcpServer: coreMcpConfiguration } : {}),
+        ...(Object.keys(personalMcp.servers).length > 0 ? { mcpServers: personalMcp.servers } : {}),
         gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
         ...(input.modelProvider.modelContextWindow === undefined
           ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
@@ -1141,10 +1386,19 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       clearTimeout(childTimer);
       run.finishing = true;
       delete run.steering;
+      for (const pending of [...run.pendingForms.values()]) {
+        pending.resolve({ action: "cancel" });
+      }
+      run.pendingForms.clear();
+      delete run.queue;
       runtime.abort();
       release?.();
       try {
         await child?.closed;
+        if (personalMcpRuntimeId) {
+          this.options.clearUserMcpProxyRuntime?.(conversationId, personalMcpRuntimeId);
+          personalMcpRuntimeId = undefined;
+        }
         await run.releaseProcessSlot();
         if (runtimeHome) {
           try {
@@ -1314,6 +1568,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     this.options.logger.error({
       conversationId: input.conversationId, turnId: input.projectionTurnId,
       harness: this.options.harness, errorClass: error instanceof Error ? error.name : "unknown",
+      errorMessage: error instanceof Error ? error.message : String(error),
     }, "harness worker operation failed");
   }
 

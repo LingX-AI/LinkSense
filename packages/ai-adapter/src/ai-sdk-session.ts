@@ -5,6 +5,7 @@ import type { Context, ToolSet } from "@ai-sdk/provider-utils";
 import { HarnessAgent } from "@ai-sdk/harness/agent";
 import { createAiSdk } from "@ai-sdk/harness-ai-sdk";
 import { createAiSdkBuiltinTools } from "@ai-sdk/harness-ai-sdk/builtin-tools";
+import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 import { z } from "zod";
 
 import {
@@ -15,6 +16,7 @@ import {
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
+  HARNESS_SHELL_GUIDANCE,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -106,6 +108,7 @@ export function createDurableAiSdkAgent(options: {
         reasoning: context.reasoningEffort,
         activeTools: [...activeTools],
         builtinToolApprovalPolicy: approvalPolicy,
+        instructions: HARNESS_SHELL_GUIDANCE,
         ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
       };
     },
@@ -127,6 +130,7 @@ export async function openAiSdkSession(
     gatewayBaseUrl,
     gatewayToken,
     model,
+    contextWindow,
     reasoningEffort,
   } = configuration;
   if (reasoningEffort === "ultra") {
@@ -137,7 +141,12 @@ export async function openAiSdkSession(
     throw unsupported("An AI SDK planning turn cannot execute a goal");
   }
 
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId);
+  const reserveTokens = contextWindow === undefined ? 0 : contextWindow - modelAutoCompactTokenLimitFor(contextWindow);
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
+    inheritProcessEnvironment: false,
+    bashPath: input.host.bashPath,
+    processEnvironment: input.host.environment,
+  }), ...(input.host?.devServer ? { devServer: input.host.devServer } : {}) });
   return openHarnessV2Session({
     harnessId: "ai-sdk",
     configuration,
@@ -147,9 +156,17 @@ export async function openAiSdkSession(
       const builtinTools = createAiSdkBuiltinTools();
       const activeTools = planning
         ? ["readFile", ...Object.keys(mcpTools)]
-        : ["bash", "readFile", "writeFile", ...Object.keys(mcpTools)];
+        : ["bash", "readFile", "writeFile", ...Object.keys(mcpTools),
+          ...(input.host?.skills?.length ? ["loadSkill"] : [])];
       return new HarnessAgent<HarnessV2, ToolSet>({
         harness: createAiSdk({
+          ...(contextWindow && {
+            compaction: {
+              maxContextTokens: contextWindow,
+              reserveTokens,
+              keepRecentTokens: Math.min(20_000, reserveTokens),
+            },
+          }),
           tools: {
             bash: builtinTools.bash,
             readFile: builtinTools.readFile,
@@ -158,7 +175,8 @@ export async function openAiSdkSession(
         }),
         getSandboxSession: async () => sandbox,
         model,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         auth: {
           mode: "ai-gateway",
           env: {
@@ -169,7 +187,8 @@ export async function openAiSdkSession(
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        instructions: HARNESS_SHELL_GUIDANCE,
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

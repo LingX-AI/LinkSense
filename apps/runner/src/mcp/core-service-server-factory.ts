@@ -17,7 +17,10 @@ export function createCoreServiceServer(
   options: { includeDefaultCatalog?: boolean } = {},
 ): Server {
   const harnessProfile = environment.LINKSENSE_CORE_TOOL_PROFILE === "harness"
-  const unavailableToolNames = harnessProfile ? ["request_user_form"] : []
+  // Codex keeps the MCP form in default mode: custom models do not always get
+  // Codex's native request_user_input tool, while plan stays form-free.
+  const allowUserForm = environment.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM === "1"
+  const unavailableToolNames = harnessProfile && !allowUserForm ? ["request_user_form"] : []
   const registry = createCoreMcpRegistry({ environment, unavailableToolNames })
   // The Codex thread needs both modes' declarations, but only the active
   // registry handles calls. HTTP durable transports can opt into the same

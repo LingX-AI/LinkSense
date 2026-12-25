@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 
-import { apiRequest, ApiError } from "@/api/client"
+import { ApiError, apiRequest } from "@/api/client"
 import { bootstrapSchema } from "@/api/contracts"
 import { BootstrapContext, bootstrapQueryKey } from "@/app/bootstrap-state"
 import { applyProductMetadata } from "@/app/product-branding"
@@ -24,7 +24,7 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
       count < 1 &&
       !(
         error instanceof ApiError &&
-        ["CLIENT_UPDATE_REQUIRED", "DESKTOP_UPDATE_REQUIRED"].includes(error.errorCode)
+        error.errorCode === "CLIENT_UPDATE_REQUIRED"
       ),
   })
   const systemName = query.data?.system_name
@@ -40,7 +40,7 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
         isLoading: query.isLoading,
         error: query.error,
         refetch: () => {
-          void query.refetch()
+          void query.refetch({ cancelRefetch: true })
         },
       }}
     >

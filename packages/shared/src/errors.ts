@@ -76,6 +76,16 @@ export const errorCatalog = {
       "en-US": "Privacy masking settings are temporarily unavailable. To avoid sending unmasked content, try again later or contact an administrator.",
     },
   },
+  DESKTOP_PRIVACY_MASKING_UNAVAILABLE: {
+    message_key: "errors.desktopPrivacyMaskingUnavailable",
+    http_status: 403,
+    messages: {
+      "zh-CN":
+        "隐私脱敏已开启，无法在此电脑上使用远程模型运行本机任务。请联系管理员调整隐私脱敏策略。",
+      "en-US":
+        "Privacy masking is enabled, so local desktop tasks cannot use the remote model. Ask an administrator to adjust the privacy masking policy.",
+    },
+  },
   CONNECTION_CLIENT_SECRET_REQUIRED: {
     message_key: "adminConnections.secretRequired", http_status: 400,
     messages: {
@@ -164,6 +174,14 @@ export const errorCatalog = {
     messages: {
       "zh-CN": "系统已更新，请更新页面后继续。",
       "en-US": "The system has been updated. Update this page to continue.",
+    },
+  },
+  DESKTOP_UPDATE_REQUIRED: {
+    message_key: "errors.desktopUpdateRequired",
+    http_status: 409,
+    messages: {
+      "zh-CN": "当前 LinkSense Desktop 版本与服务器不兼容，请更新客户端后继续。",
+      "en-US": "This LinkSense Desktop version is incompatible with the server. Update the app to continue.",
     },
   },
   SERVICE_TEMPORARILY_UNAVAILABLE: {

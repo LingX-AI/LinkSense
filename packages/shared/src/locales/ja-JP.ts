@@ -27,6 +27,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   WEB_SEARCH_RESPONSE_INVALID: "検索結果を利用できません。管理者にお問い合わせください。",
   WEB_SEARCH_TIMEOUT: "検索がタイムアウトしました。しばらくしてから再試行してください。",
   PRIVACY_MASKING_SETTINGS_UNAVAILABLE: "プライバシーマスキング設定を一時的に読み取れません。マスクされていない内容を送信しないため、しばらくしてから再試行するか管理者に連絡してください。",
+  DESKTOP_PRIVACY_MASKING_UNAVAILABLE: "プライバシーマスキングが有効なため、デスクトップのローカルタスクではリモートモデルを使用できません。管理者にマスキングポリシーの調整を依頼してください。",
 
   CONNECTION_CLIENT_SECRET_REQUIRED: "アプリのシークレットを入力してください。アプリ ID を変更する場合は、新しいアプリのシークレットも必要です。",
   CONNECTION_CLIENT_CHANGE_REQUIRES_CONFIRMATION: "認可済みアカウント数：{{count}}。アプリ ID を変更すると、これらのユーザーは再接続が必要になります。保存前にこの影響を確認してください。",
@@ -60,6 +61,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   WEB_SITE_RESOURCES_MISSING: "ウェブページのリソースがありません（{{path}}）。公開前に、作成元のタスクでアシスタントにウェブページとリソースを一緒に保存するよう依頼してください",
   WEB_SITE_BUNDLE_INVALID: "ウェブページのパッケージが不完全か、未対応のファイルを含んでいます。作成元のタスクで更新して再試行してください",
   CLIENT_UPDATE_REQUIRED: "システムが更新されました。このページを更新して続行してください。",
+  DESKTOP_UPDATE_REQUIRED: "この LinkSense Desktop のバージョンはサーバーと互換性がありません。続行するにはアプリを更新してください。",
 
   SERVICE_TEMPORARILY_UNAVAILABLE: "システムを一時的に利用できません。少し待ってから再試行してください。",
   APPLICATION_VERSION_TOO_LOW: "既存の最新バージョン v{{version}} より高いバージョンを指定してください。",

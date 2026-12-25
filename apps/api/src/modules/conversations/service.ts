@@ -5,6 +5,7 @@ import {
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
   type AiHarnessKind,
+  type ConversationSessionStats,
   type RunnerStartResult,
 } from "@linksense/shared";
 import { settleCancelledAutomationPending, monitoringInstructionsForStart } from "../automations/monitoring.js";
@@ -1888,6 +1889,12 @@ export class ConversationService {
     const archiveStatus = input.archived ? "archived" : "active";
     const ascending = input.sort === "updated_asc";
     const visible = await ordinaryConversationFilter(this.prisma, ownerId);
+    const scope: Prisma.ConversationWhereInput = {
+      ownerId,
+      archiveStatus,
+      AND: visible,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+    };
     const [rows, totalCount] = await Promise.all([
       input.search
         ? this.searchConversations(ownerId, {
@@ -1900,10 +1907,7 @@ export class ConversationService {
           })
         : this.prisma.conversation.findMany({
             where: {
-              ownerId,
-              archiveStatus,
-              AND: visible,
-              ...(input.projectId ? { projectId: input.projectId } : {}),
+              ...scope,
               ...(cursor
                 ? {
                     OR: [
@@ -1928,14 +1932,7 @@ export class ConversationService {
           }),
       input.search || !input.archived
         ? Promise.resolve(undefined)
-        : this.prisma.conversation.count({
-            where: {
-              ownerId,
-              archiveStatus,
-              AND: visible,
-              ...(input.projectId ? { projectId: input.projectId } : {}),
-            },
-          }),
+        : this.prisma.conversation.count({ where: scope }),
     ]);
     const selected = rows.slice(0, input.limit);
     const ids = selected.map((row) => row.id);
@@ -2340,6 +2337,50 @@ export class ConversationService {
       afterSequence = lastMessage.sequenceNo;
     }
     return { items: [...sources.values()] };
+  }
+
+  async sessionStats(ownerId: string, conversationId: string): Promise<ConversationSessionStats> {
+    const conversation = await this.assertOwner(ownerId, conversationId);
+    const scope = { conversationId, ownerId };
+    const providerScope = { ...scope, workload: "assistant_response", measurementMethod: "provider" };
+    const totals = { inputTokens: true, outputTokens: true } as const;
+    const [project, providerUsage, nativeUsage, recentTurns] = await Promise.all([
+      conversation.projectId
+        ? this.prisma.project.findFirst({
+            where: { id: conversation.projectId, ownerId },
+            select: { name: true },
+          })
+        : null,
+      this.prisma.modelUsageRecord.aggregate({ where: providerScope, _sum: totals }),
+      conversation.codexThreadId
+        ? this.prisma.tokenUsageRecord.aggregate({ where: scope, _sum: totals })
+        : null,
+      this.prisma.conversationTurn.findMany({
+        where: { conversationId, ...visibleConversationTurnWhere(conversation) },
+        orderBy: { sequenceNo: "desc" },
+        take: CONVERSATION_HISTORY_PAGE_TURN_LIMIT,
+        select: { id: true },
+      }),
+    ]);
+    const turnId = { in: recentTurns.map(({ id }) => id) };
+    const [providerTurns, nativeTurns] = turnId.in.length ? await Promise.all([
+      this.prisma.modelUsageRecord.groupBy({
+        by: ["turnId"], where: { ...providerScope, turnId }, _sum: { outputTokens: true },
+      }),
+      conversation.codexThreadId ? this.prisma.tokenUsageRecord.groupBy({
+        by: ["turnId"], where: { ...scope, turnId }, _sum: { outputTokens: true },
+      }) : [],
+    ]) : [[], []];
+    const inputTokens = providerUsage._sum.inputTokens ?? nativeUsage?._sum.inputTokens ?? null;
+    return {
+      project_name: project?.name ?? null,
+      tokens: inputTokens === null ? null : {
+        input_tokens: ((providerUsage._sum.inputTokens ?? 0n) + (nativeUsage?._sum.inputTokens ?? 0n)).toString(),
+        output_tokens: ((providerUsage._sum.outputTokens ?? 0n) + (nativeUsage?._sum.outputTokens ?? 0n)).toString(),
+      },
+      turn_outputs: [...providerTurns, ...nativeTurns].flatMap(({ turnId, _sum }) =>
+        turnId && _sum.outputTokens !== null ? [{ turn_id: turnId, output_tokens: _sum.outputTokens.toString() }] : []),
+    };
   }
 
   async get(
@@ -4662,8 +4703,7 @@ export class ConversationService {
         // instruction to that finished turn.
         if (
           "harness" in target &&
-          (!piTurnIsRunning(turn) ||
-            (harness === "pi" && !await piSessionControlAllowed(this.prisma, owned)))
+          !await canSteerRunningTurn(this.prisma, owned, harness, turn)
         ) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
@@ -5009,8 +5049,7 @@ export class ConversationService {
         const conversation = await tx.conversation.findUnique({ where: { id: input.conversationId } });
         if (!conversation || conversation.ownerId !== input.ownerId ||
           pending.collaborationMode !== "default" || pending.idempotencyKey?.startsWith("automation:") ||
-          !piTurnIsRunning(running) ||
-          (input.harness === "pi" && !await piSessionControlAllowed(tx, conversation))) {
+          !await canSteerRunningTurn(tx, conversation, input.harness, running)) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
       }
@@ -5385,7 +5424,7 @@ export class ConversationService {
     input: { ownerId: string; conversationId: string; requestId: string; response?: ConversationUserInputResponse },
     context: AuditContext,
   ) {
-    const result = await respondToFormUserInput({ prisma: this.prisma, ...input });
+    const result = await respondToFormUserInput({ prisma: this.prisma, runner: this.runner, ...input });
     if (result.event) {
       await this.audit.write({
         ...context, actorId: input.response ? input.ownerId : null,
@@ -10041,13 +10080,15 @@ function buildRunnerStartInputFromIntent(
   const instructions = turnInstructionsForIntent(intent);
   const modelProvider = { ...modelRuntime.provider };
   delete modelProvider.memoryExtraction;
-  // Harness runtimes execute LinkSense's core tools and do not receive
-  // Codex-native plugins, personal MCP servers, or their credentials.
+  // Harness V2 runtimes keep LinkSense's core tools and share the turn
+  // contract for selected capabilities, personal MCP servers, and their
+  // short-lived credential environment.
   const harnessScoped = true;
   const prioritySkills = isCompact
     ? []
     : runnerPriorityCapabilities(intent.priorityCapabilityIdsJson, capabilities, "skill");
   const selectedSkillIds = new Set(prioritySkills.map(skill => skill.id));
+  const selectedPriorityIds = new Set(intent.priorityCapabilityIdsJson);
   if (harnessScoped && intent.planReviewAction === "implement" && !intent.approvedPlanText) {
     throw new AppError("PLAN_REVIEW_UNAVAILABLE");
   }
@@ -10065,7 +10106,7 @@ function buildRunnerStartInputFromIntent(
       ? EMPTY_MCP_GENERATION
       : intent.capabilityGeneration,
     mcpGeneration: isCompact ? EMPTY_MCP_GENERATION : intent.mcpGeneration,
-    mcpServers: isCompact || harnessScoped ? [] : intent.mcpServersJson,
+    mcpServers: isCompact ? [] : intent.mcpServersJson,
     codexThreadId: null,
     ...(intent.regenerationJson
       ? { forkFromCodexTurnId: intent.regenerationJson.codexTurnId }
@@ -10115,7 +10156,7 @@ function buildRunnerStartInputFromIntent(
                 ]
               : [],
           ),
-      priorityPlugins: isCompact || harnessScoped
+      priorityPlugins: isCompact
         ? []
         : runnerPriorityCapabilities(
             intent.priorityCapabilityIdsJson,
@@ -10125,11 +10166,15 @@ function buildRunnerStartInputFromIntent(
       prioritySkills,
     },
     // Runner validates custom Skill selections against this authorized catalog.
-    // Built-ins are resolved separately from their stable IDs.
-    capabilities: capabilities
-      .filter(({ id, type }) => type === "skill" && selectedSkillIds.has(id))
-      .map(({ id, name, type, revision }) => ({ id, name, type, revision })),
-    environment: isCompact || harnessScoped ? {} : environment,
+    // Built-ins are resolved separately from their stable IDs. Cloud Harness
+    // turns additionally need selected Plugins and the credential metadata that
+    // matches the preflight environment supplied to the Worker.
+    capabilities: isCompact ? [] : projectRunnerCapabilities(capabilities).filter((capability) =>
+      capability.type === "skill"
+        ? selectedSkillIds.has(capability.id)
+        : selectedPriorityIds.has(capability.id) ||
+          Object.values(capability.credentialEnvironment ?? {}).some((source) => source in environment)),
+    environment: isCompact ? {} : environment,
     model: modelRuntime.model,
     reasoningEffort: modelRuntime.reasoningEffort,
     modelProvider,
@@ -10419,12 +10464,17 @@ function conversationHarness(row: { aiHarness?: string }): AiHarnessKind {
   return aiHarnessKindSchema.default(DEFAULT_AI_HARNESS).parse(row.aiHarness);
 }
 
-async function piSessionControlAllowed(
+async function canSteerRunningTurn(
   db: Pick<Prisma.TransactionClient, "conversationGoal">,
   conversation: Conversation,
+  harness: AiHarnessKind,
+  turn: ConversationTurn,
 ): Promise<boolean> {
+  if (conversationHarness(conversation) !== harness || turn.status !== "running" ||
+    turn.interruptRequestedAt !== null || turn.interruptedAt !== null || turn.completedAt !== null) return false;
+  if (harness === "codex") return true;
   if (
-    conversation.aiHarness !== "pi" || conversation.codexThreadId !== null ||
+    conversation.codexThreadId !== null ||
     conversation.archiveStatus !== "active" || conversation.collaborationMode !== "default" ||
     conversation.applicationId !== null || conversation.sideChatParentId !== null
   ) return false;
@@ -10450,11 +10500,6 @@ function steerTarget(
     turn.codexThreadId !== null || turn.codexTurnId !== null ||
     turn.taskKind !== "turn" || turn.collaborationMode !== "default") return null;
   return { harness };
-}
-
-function piTurnIsRunning(turn: ConversationTurn): boolean {
-  return turn.status === "running" && turn.interruptRequestedAt === null &&
-    turn.interruptedAt === null && turn.completedAt === null;
 }
 
 /**

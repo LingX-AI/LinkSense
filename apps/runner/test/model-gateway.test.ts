@@ -988,6 +988,7 @@ describe("ModelGateway", () => {
     expect(JSON.stringify(logs)).not.toMatch(/private-image-diagnostic|data:image\//u);
   });
 
+  // Three large HTTP requests exercise real native codecs under shared CI CPU load.
   it("forwards a 77-image history on a batch timeout and reuses completed work on subsequent requests", { timeout: 30_000 }, async () => {
     const { logger, logs } = createCapturingLogger();
     const input = [];

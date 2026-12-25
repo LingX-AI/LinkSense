@@ -17,6 +17,7 @@ FROM toolchain AS dependencies
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.base.json ./
 COPY patches patches
 COPY apps/api/package.json apps/api/package.json
+COPY apps/desktop-next/package.json apps/desktop-next/package.json
 COPY apps/docs/package.json apps/docs/package.json
 COPY apps/runner/package.json apps/runner/package.json
 COPY apps/web/package.json apps/web/package.json
@@ -26,7 +27,7 @@ COPY packages/ai-adapter/package.json packages/ai-adapter/package.json
 ARG TARGETARCH
 ARG TARGETVARIANT
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
-  pnpm install --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
+  pnpm install --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy --filter link-sense --filter @linksense/api...
 
 FROM dependencies AS build-identity
 RUN --mount=type=bind,target=/source \
@@ -42,6 +43,7 @@ ENV PRISMA_ENGINES_MIRROR=${PRISMA_ENGINES_MIRROR}
 COPY apps/api apps/api
 COPY apps/web/public/brand/linksense-icon.png apps/web/public/brand/linksense-icon.png
 COPY apps/web/src/index.css apps/web/src/index.css
+COPY apps/web/src/styles/linksense-tokens.css apps/web/src/styles/linksense-tokens.css
 COPY apps/docs/docs apps/docs/docs
 COPY apps/docs/i18n/en-US/docusaurus-plugin-content-docs/current apps/docs/i18n/en-US/docusaurus-plugin-content-docs/current
 COPY packages/shared packages/shared

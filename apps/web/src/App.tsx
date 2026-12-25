@@ -20,6 +20,7 @@ import {
   PublicAuthRoute,
 } from "@/app/route-guards"
 import { ApplicationOpeningPage } from "@/features/applications/application-opening-page"
+import { desktopAuthorizePath } from "@/features/desktop-login/request"
 import { webSiteManagementPath } from "@/features/web-sites/site-navigation"
 import { AppShell } from "@/components/shell/app-shell"
 import { SettingsShell } from "@/components/shell/settings-shell"
@@ -48,6 +49,11 @@ const DefaultAgentSettingsPage = lazy(() =>
 )
 const LoginPage = lazy(() =>
   import("@/pages/auth-pages").then((module) => ({ default: module.LoginPage }))
+)
+const DesktopAuthorizePage = lazy(() =>
+  import("@/features/desktop-login/desktop-login-page").then((module) => ({
+    default: module.DesktopAuthorizePage,
+  }))
 )
 const ForgotPasswordPage = lazy(() =>
   import("@/pages/auth-pages").then((module) => ({
@@ -135,6 +141,11 @@ const AdminFeedbackPage = lazy(() =>
   }))
 )
 const ConversationPage = lazy(loadConversationWorkspace)
+const DesktopTasksPage = lazy(() =>
+  import("@/features/desktop-handoff/desktop-tasks-page").then((module) => ({
+    default: module.DesktopTasksPage,
+  }))
+)
 const SharedConversationPage = lazy(() =>
   import("@/pages/shared-conversation-page").then((module) => ({
     default: module.SharedConversationPage,
@@ -284,11 +295,12 @@ function AdminSystemSettingsRoute() {
 }
 
 export function App() {
-  return (
+  const routes = (
     <Suspense fallback={<LoadingState fullScreen />}>
       <Routes>
         <Route element={<BootstrapGate />}>
           <Route path="/initialize" element={<InitializePage />} />
+          <Route path={desktopAuthorizePath} element={<DesktopAuthorizePage />} />
           <Route element={<PublicAuthRoute />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegistrationPage />} />
@@ -360,7 +372,10 @@ export function App() {
               />
               <Route path="/settings/feedback" element={<MyFeedbackPage />} />
               <Route path="/settings/mcp" element={<McpManagementPage />} />
-              <Route path="/settings/weixin" element={<WeixinChannelPage />} />
+              <Route
+                path="/settings/weixin"
+                element={<WeixinChannelPage />}
+              />
               <Route
                 path="/archived"
                 element={<ArchivedConversationListPage />}
@@ -409,7 +424,10 @@ export function App() {
                   path="/admin/audit"
                   element={<AdminPages page="audit" />}
                 />
-                <Route path="/admin/feedback" element={<AdminFeedbackPage />} />
+                <Route
+                  path="/admin/feedback"
+                  element={<AdminFeedbackPage />}
+                />
                 <Route
                   path="/admin/default-agent"
                   element={<DefaultAgentSettingsPage />}
@@ -446,6 +464,14 @@ export function App() {
                 element={
                   <Suspense fallback={<LoadingState fill />}>
                     <ConversationPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/desktop-tasks/:taskId?"
+                element={
+                  <Suspense fallback={<LoadingState fill />}>
+                    <DesktopTasksPage />
                   </Suspense>
                 }
               />
@@ -525,6 +551,7 @@ export function App() {
       </Routes>
     </Suspense>
   )
+  return routes
 }
 
 export default App

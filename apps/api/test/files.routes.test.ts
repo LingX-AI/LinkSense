@@ -180,6 +180,34 @@ async function fileRouteApp(
   return app;
 }
 
+describe("ordinary artifact reads", () => {
+  it.each([
+    ["GET", "content", "readArtifactPreviewDocument"],
+    ["POST", "preview", "createArtifactPreviewLink"],
+    ["GET", "download", "readArtifactDownload"],
+    ["POST", "download", "createDownloadLink"],
+  ] as const)("keeps authenticated %s %s requests valid without an execution scope", async (method, route, handler) => {
+    const read = vi.fn(async () => ({
+      data: Readable.from([PNG]), filename: "artifact.png", mimeType: "image/png", sizeBytes: PNG.length,
+      url: "https://objects.example.test/artifact", expires_at: "2026-12-01T00:00:00.000Z",
+    }));
+    const app = await fileRouteApp({ [handler]: read });
+    const unauthenticated = await fileRouteApp({ [handler]: read }, false);
+    const url = `/conversations/${CONVERSATION_ID}/files/${FILE_ID}/${route}`;
+
+    expect((await unauthenticated.inject({ method, url })).statusCode).toBe(401);
+    expect((await app.inject({
+      method,
+      url: `${url}?execution_target=cloud`,
+    })).statusCode).toBe(400);
+    expect(read).not.toHaveBeenCalled();
+
+    expect((await app.inject({ method, url })).statusCode).toBe(200);
+    const args = route === "download" ? [expect.any(Object)] : [];
+    expect(read).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, FILE_ID, ...args);
+  });
+});
+
 describe("private image preview route", () => {
   it("serves a preview snapshot with private caching and no download link", async () => {
     const readImagePreviewContent = vi.fn(async () => ({ data: PNG, filename: "preview.png", mimeType: "image/png", sizeBytes: PNG.length }));

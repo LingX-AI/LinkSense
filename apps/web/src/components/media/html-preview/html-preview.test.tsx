@@ -371,12 +371,12 @@ describe("HTML preview", () => {
         "allow-presentation",
         "allow-scripts",
         "allow-storage-access-by-user-activation",
-        "allow-top-navigation-by-user-activation",
-        "allow-top-navigation-to-custom-protocols",
       ])
     )
     expect(interactionSandbox).not.toContain("allow-same-origin")
     expect(interactionSandbox).not.toContain("allow-top-navigation")
+    expect(interactionSandbox).not.toContain("allow-top-navigation-by-user-activation")
+    expect(interactionSandbox).not.toContain("allow-top-navigation-to-custom-protocols")
 
     const modeButton = screen.getByRole("button", {
       name: "进入 HTML 标注模式",

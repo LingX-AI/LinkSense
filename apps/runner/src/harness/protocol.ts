@@ -3,6 +3,7 @@ import type { Readable, Writable } from "node:stream";
 
 import {
   aiHarnessKindSchema,
+  harnessToolActivityKindSchema,
   modelContextWindowSchema,
   modelIdentifierSchema,
   reasoningEffortSchema,
@@ -16,39 +17,6 @@ export const maxHarnessDeltaCharacters = 16 * 1024;
 /** Bounds tool activity per turn so a looping agent cannot flood the event log. */
 export const maxHarnessToolEvents = 2_000;
 const maxFrameBytes = maxHarnessStateBytes + 1024;
-
-/** Sanitized activity category; never derived from tool arguments or results. */
-export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
-export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
-
-const toolActivityKinds = new Map<string, HarnessToolActivityKind>([
-  ["bash", "command"],
-  ["Bash", "command"],
-  ["read", "read"],
-  ["Read", "read"],
-  ["readFile", "read"],
-  ["write", "write"],
-  ["Write", "write"],
-  ["writeFile", "write"],
-  ["edit", "write"],
-  ["Edit", "write"],
-  ["editFile", "write"],
-  ["apply_patch", "write"],
-  ["patchFiles", "write"],
-  ["deleteFile", "write"],
-  ["grep", "search"],
-  ["Grep", "search"],
-  ["glob", "search"],
-  ["Glob", "search"],
-  ["find", "search"],
-  ["ls", "read"],
-  ["listDirectory", "read"],
-]);
-
-/** Only the category crosses the child pipe. Never forward tool arguments or paths. */
-export function toolActivityKind(toolName: string): HarnessToolActivityKind {
-  return toolActivityKinds.get(toolName) ?? "other";
-}
 
 export const harnessResumeStateSchema = z.strictObject({
   type: z.literal("resume-session"),
@@ -93,6 +61,21 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
       args: z.array(z.string()),
       env: z.record(z.string().min(1), z.string()),
     }).optional(),
+    /** Personal MCP servers resolved by the API for this turn. */
+    mcpServers: z.record(
+      z.string().min(1).max(160),
+      z.union([
+        z.strictObject({
+          command: z.string().min(1),
+          args: z.array(z.string()),
+          env: z.record(z.string().min(1), z.string()),
+        }),
+        z.strictObject({
+          url: z.string().url().max(2_048),
+          headers: z.record(z.string().min(1), z.string()).optional(),
+        }),
+      ]),
+    ).optional(),
     gatewayBaseUrl: z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u),
     gatewayToken: z.string().regex(/^[\w-]{43}$/u),
     model: modelIdentifierSchema,

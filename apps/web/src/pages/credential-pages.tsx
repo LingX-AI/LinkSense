@@ -35,6 +35,7 @@ import {
 import { StatusBanner } from "@/components/feedback/status-banner"
 import { FieldShell } from "@/components/forms/form-field"
 import { capabilityPresentation } from "@/features/capabilities/built-in-presentation"
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog"
 import { PageLayout } from "@/components/shell/page-layout"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -813,6 +814,17 @@ export function CredentialManagementPage() {
             </DialogTitle>
             <DialogDescription>{t("credential.secretHint")}</DialogDescription>
           </DialogHeader>
+          <SettingsLeaveDialog
+            dirty={
+              editorOpen &&
+              (name !== (editing?.name ?? "") ||
+                providerType !== (editing?.type ?? "") ||
+                (editing
+                  ? editingSecretFieldsChanged
+                  : hasSecretValue || secretEntries.some((entry) => entry.key !== "")))
+            }
+            pending={saveMutation.isPending}
+          />
           <form
             className="form-stack"
             noValidate

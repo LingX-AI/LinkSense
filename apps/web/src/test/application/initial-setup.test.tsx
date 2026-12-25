@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { selectAiHarnessSchema, type AiHarnessKind } from "@linksense/shared"
@@ -377,12 +377,21 @@ describe("first administrator setup", () => {
 
   it("shows only a wait message and sign-out to non-administrators", async () => {
     const { reads } = installSetupApi({ role: "user" })
+    const user = userEvent.setup()
     renderApp("/admin/default-agent")
     expect(await screen.findByText(i18n.t("initialize.waiting"))).toBeVisible()
     expect(screen.getByRole("button", { name: "退出登录" })).toBeEnabled()
     expect(
       reads.filter((path) => path.startsWith("/api/v1/admin/"))
     ).toHaveLength(0)
+    await user.click(screen.getByRole("button", { name: "退出登录" }))
+    const dialog = await screen.findByRole("dialog", { name: "退出登录？" })
+    expect(reads).not.toContain("/api/v1/auth/logout")
+    await user.click(within(dialog).getByRole("button", { name: "退出登录" }))
+    expect(
+      await screen.findByRole("heading", { name: "登录 LinkSense" })
+    ).toBeVisible()
+    expect(reads.filter((path) => path === "/api/v1/auth/logout")).toHaveLength(1)
   })
 
   it("skips setup on an upgrade without the new marker", async () => {

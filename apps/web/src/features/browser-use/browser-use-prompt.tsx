@@ -66,7 +66,8 @@ export function BrowserUsePrompt({
     !extension.isError &&
     extension.data?.pairing_mode !== "connected"
   const triggerKey =
-    !latestRequest || latestRequest?.delivery_status === "sending" ||
+    !latestRequest ||
+    latestRequest?.delivery_status === "sending" ||
     latestRequest?.id.startsWith("optimistic-")
       ? null
       : runtimeSetupRequired
@@ -78,9 +79,10 @@ export function BrowserUsePrompt({
   // trigger. No model inference and no per-message API request.
   const connectionCheck = useQuery({
     queryKey: ["browser-use-connection-check", userId, triggerKey],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const current = await browserExtensionRequest("detect", undefined, {
         owner_id: userId,
+        signal,
       })
       queryClient.setQueryData(browserExtensionConnectionKey(userId), current)
       return current

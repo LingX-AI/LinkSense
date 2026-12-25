@@ -5,6 +5,7 @@
 @import "@fontsource-variable/noto-sans-sc/wght.css";
 @import "react-calendar-heatmap/dist/styles.css";
 @import "katex/dist/katex.min.css";
+@import "./styles/linksense-tokens.css";
 
 @source "../node_modules/pptx-react-viewer/dist/*.mjs";
 @source "../node_modules/streamdown/dist/*.js";
@@ -181,22 +182,22 @@
   --app-safe-area-right: env(safe-area-inset-right, 0px);
   --app-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --app-safe-area-left: env(safe-area-inset-left, 0px);
-  --background: #ffffff;
-  --foreground: #1c2238;
-  --card: #ffffff;
+  --background: var(--ls-canvas);
+  --foreground: var(--ls-text);
+  --card: var(--ls-card);
   --card-soft: color-mix(in oklab, var(--muted) 40%, transparent);
   --card-subtle: var(--app-activity-surface);
   --card-foreground: #1c2238;
   --popover: #ffffff;
   --popover-foreground: #1c2238;
-  --primary: #0874ff;
+  --primary: var(--ls-primary);
   /* White 14px labels need 4.5:1; the unmodified brand blue is 4.24:1. */
-  --primary-action: #0070f5;
-  --primary-foreground: #ffffff;
+  --primary-action: var(--ls-primary-action);
+  --primary-foreground: var(--ls-primary-foreground);
   --secondary: #f5f7fa;
   --secondary-foreground: #1c2238;
   --muted: #f3f5f8;
-  --muted-foreground: #626e86;
+  --muted-foreground: var(--ls-muted);
   --placeholder-foreground: color-mix(
     in srgb,
     var(--muted-foreground) 78%,
@@ -214,21 +215,21 @@
   --destructive-foreground: #ffffff;
   --success: #07c160;
   --warning: #ca8a04;
-  --border: #e5e8f0;
-  --input: #e5e8f0;
+  --border: var(--ls-border);
+  --input: var(--ls-border);
   --field: #ffffff;
   --field-focus: #ffffff;
   --ring: #6288dd;
   --input-focus-border: var(--ring);
   --radius: 0.5rem;
   /* Shared radius for cards and grouped content surfaces. */
-  --app-card-radius: 12px;
+  --app-card-radius: var(--ls-card-radius);
   --sidebar: #f7f8fa;
   --sidebar-foreground: #1c2238;
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #e9f1ff;
-  --sidebar-selection-border: #c9dbf5;
+  --sidebar-selection-border: var(--ls-selection-border);
   --sidebar-accent-foreground: #1c2238;
   --sidebar-border: #e5e8f0;
   --sidebar-ring: var(--ring);
@@ -246,6 +247,7 @@
   --app-brand-foreground: var(--primary-foreground);
 
   --app-sidebar-width: 272px;
+  --app-workbench-sidebar-width: clamp(15rem, 22vw, 19rem);
   --app-sidebar-row-height: 34px;
   --app-settings-page-width: 1200px;
   --app-administration-page-width: 1440px;
@@ -295,8 +297,8 @@
   --app-ui-compact-line-height: calc(var(--app-ui-font-size) + 6px);
   --app-ui-copy-line-height: calc(var(--app-ui-font-size) + 8px);
   --app-ui-reading-line-height: var(--app-ui-copy-line-height);
-  --app-canvas: #ffffff;
-  --app-sidebar: #f7f8fa;
+  --app-canvas: var(--ls-canvas);
+  --app-sidebar: var(--ls-sidebar);
   --app-sidebar-muted: #64728b;
   --app-sidebar-icon: #8b95b4;
   --app-sidebar-action: #69758d;
@@ -341,6 +343,27 @@
   --app-artifact-surface: #f7f8fa;
   --app-popover: #ffffff;
   --app-composer: #ffffff;
+  --app-workbench-canvas: #fdfdff;
+  --app-workbench-sidebar: #f4f6f8;
+  --app-workbench-divider: #e5e8ee;
+  --app-workbench-hover: #edf1f5;
+  --app-workbench-selected: #e9eef5;
+  --app-workbench-selected-border: #d5dde7;
+  --app-workbench-selected-shadow: 0 1px 2px rgb(25 39 62 / 5%);
+  --app-workbench-icon-surface: #eef4ff;
+  --app-workbench-context-surface: #f2f4f7;
+  --app-workbench-composer-border: #dce2ea;
+  --app-workbench-composer-shadow:
+    0 14px 38px rgb(33 46 69 / 9%), 0 1px 2px rgb(33 46 69 / 5%);
+  --app-workbench-primary-shadow: 0 1px 2px rgb(33 46 69 / 5%);
+  --app-workbench-user-border: #dbe7fa;
+  --app-workbench-user-shadow: 0 2px 8px rgb(44 91 151 / 4%);
+  --app-workbench-starter-border: #e5e8ed;
+  --app-workbench-starter-blue: #eef6ff;
+  --app-workbench-starter-sand: #fbf4e9;
+  --app-workbench-starter-lilac: #f4f1fb;
+  --app-workbench-starter-icon: rgb(255 255 255 / 78%);
+  --app-workbench-starter-icon-shadow: 0 1px 2px rgb(28 40 61 / 7%);
   --app-context-chip-surface: color-mix(
     in srgb,
     var(--app-control-surface) 52%,
@@ -386,7 +409,7 @@
     0 0 0 1px var(--word-preview-page-edge),
     0 8px 18px -14px rgb(32 32 32 / 16%), 0 1px 2px rgb(32 32 32 / 4%);
   --app-border: #e5e8f0;
-  --app-divider: #e7eaf1;
+  --app-divider: var(--ls-divider);
   --app-avatar: #dedede;
   --app-avatar-foreground: #343434;
   --app-agent-mark: #292929;
@@ -410,16 +433,16 @@
   --stop-foreground: #ffffff;
   --primary-hover: #0065df;
   --input-hover: #c9d8f0;
-  --app-heading: #171b40;
+  --app-heading: var(--ls-heading);
   --app-dialog-overlay: rgb(23 27 64 / 40%);
   --app-dialog-shadow: 0 4px 12px rgb(27 39 69 / 8%);
 }
 
 .dark {
   color-scheme: dark;
-  --background: #141414;
-  --foreground: #d8d8d8;
-  --card: #202020;
+  --background: var(--ls-canvas);
+  --foreground: var(--ls-text);
+  --card: var(--ls-card);
   --card-soft: var(--card);
   --card-subtle: var(--card);
   --card-foreground: #d8d8d8;
@@ -427,13 +450,13 @@
   --app-task-overview-muted: var(--muted-foreground);
   --app-task-overview-icon: var(--foreground);
   --popover-foreground: #d8d8d8;
-  --primary: #8bb6ff;
-  --primary-action: var(--primary);
-  --primary-foreground: #142447;
+  --primary: var(--ls-primary);
+  --primary-action: var(--ls-primary-action);
+  --primary-foreground: var(--ls-primary-foreground);
   --secondary: #282828;
   --secondary-foreground: #d8d8d8;
   --muted: #282828;
-  --muted-foreground: #adb6c8;
+  --muted-foreground: var(--ls-muted);
   --accent: #293347;
   --accent-foreground: #d8d8d8;
   --home-icon-shadow: 0 2px 4px rgb(0 0 0 / 13%);
@@ -446,8 +469,8 @@
   --destructive-foreground: #201414;
   --success: #07c160;
   --warning: #facc15;
-  --border: #383e4b;
-  --input: #383e4b;
+  --border: var(--ls-border);
+  --input: var(--ls-border);
   --field: #202020;
   --field-focus: #202020;
   --ring: #8badf0;
@@ -457,13 +480,13 @@
   --sidebar-primary: #8bb6ff;
   --sidebar-primary-foreground: #142447;
   --sidebar-accent: #293347;
-  --sidebar-selection-border: #435a7e;
+  --sidebar-selection-border: var(--ls-selection-border);
   --sidebar-accent-foreground: #d8d8d8;
   --sidebar-border: #383e4b;
   --sidebar-ring: var(--ring);
 
-  --app-canvas: #141414;
-  --app-sidebar: #202020;
+  --app-canvas: var(--ls-canvas);
+  --app-sidebar: var(--ls-sidebar);
   --app-sidebar-muted: #adb6c8;
   --app-sidebar-icon: #adb6c8;
   --app-sidebar-action: var(--app-sidebar-icon);
@@ -493,6 +516,27 @@
   --app-artifact-surface: #2d2d2d;
   --app-popover: #202020;
   --app-composer: #202020;
+  --app-workbench-canvas: #17191b;
+  --app-workbench-sidebar: #1b1d20;
+  --app-workbench-divider: #2b2e33;
+  --app-workbench-hover: #262a2f;
+  --app-workbench-selected: #2a3037;
+  --app-workbench-selected-border: #3b434d;
+  --app-workbench-selected-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  --app-workbench-icon-surface: #252d39;
+  --app-workbench-context-surface: #24272b;
+  --app-workbench-composer-border: #34383f;
+  --app-workbench-composer-shadow:
+    0 16px 44px rgb(0 0 0 / 26%), 0 1px 2px rgb(0 0 0 / 22%);
+  --app-workbench-primary-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  --app-workbench-user-border: #394554;
+  --app-workbench-user-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  --app-workbench-starter-border: #33363b;
+  --app-workbench-starter-blue: #1f2934;
+  --app-workbench-starter-sand: #302a22;
+  --app-workbench-starter-lilac: #292533;
+  --app-workbench-starter-icon: #2b3037;
+  --app-workbench-starter-icon-shadow: 0 1px 2px rgb(0 0 0 / 20%);
   --app-context-chip-surface: color-mix(
     in srgb,
     var(--app-control-surface) 52%,
@@ -532,7 +576,7 @@
     0 0 0 1px var(--word-preview-page-edge), 0 10px 22px -18px rgb(0 0 0 / 30%),
     0 1px 2px rgb(0 0 0 / 14%);
   --app-border: #383e4b;
-  --app-divider: #383e4b;
+  --app-divider: var(--ls-divider);
   --app-avatar: #363636;
   --app-avatar-foreground: #e4e4e4;
   --app-agent-mark: #e8e8e8;
@@ -552,7 +596,7 @@
   --stop-foreground: #ffffff;
   --primary-hover: #a5c7ff;
   --input-hover: #69758d;
-  --app-heading: #eef1f8;
+  --app-heading: var(--ls-heading);
   --app-dialog-overlay: rgb(0 0 0 / 65%);
   --app-dialog-shadow: 0 4px 20px rgb(0 0 0 / 32%);
 }
@@ -1159,144 +1203,22 @@
 
 /* macOS hidden title bar only. MyGo processes --app-region: drag on every
    host, so the shared Web and Windows layouts stay out of this block. */
-html[data-desktop-platform="darwin"] {
-  /* One header height across the Mac window: the native title-bar lane the
-     sidebar actions center on, and the 40px action row once full screen hides
-     that lane. */
-  --mac-header-height: max(40px, var(--mygo-titlebar-height, 0px));
-}
-
-html[data-desktop-platform="darwin"] .sidebar-brand-bar,
-html[data-desktop-platform="darwin"] .conversation-top-bar,
-html[data-desktop-platform="darwin"] .app-top-bar,
-html[data-desktop-platform="darwin"] [data-slot="page-top-bar"],
-html[data-desktop-platform="darwin"] .settings-navigation-header,
-html[data-desktop-platform="darwin"] .settings-mobile-header {
-  --app-region: drag;
-}
-
-html[data-desktop-platform="darwin"] [data-slot="account-access-layout"],
-html[data-desktop-platform="darwin"] [data-slot="application-load-error"],
-html[data-desktop-platform="darwin"] [data-slot="public-failure-screen"],
-html[data-desktop-platform="darwin"] .page-state-loading-fullscreen {
-  --app-region: drag;
-}
-
-html[data-desktop-platform="darwin"] [data-slot="account-access-layout"] > *,
-html[data-desktop-platform="darwin"] [data-slot="application-load-error"] > *,
-html[data-desktop-platform="darwin"] [data-slot="public-failure-screen"] > * {
-  --app-region: no-drag;
-}
-
-html[data-desktop-platform="darwin"] .account-access-top-row {
-  --app-region: drag;
-}
 
 /* The mobile workspace drawer keeps the shared adaptive bar so its actions
    clear the native controls. */
-html[data-desktop-platform="darwin"]
-  .mobile-navigation-sheet
-  .sidebar-brand-bar {
-  --mac-brand-bar-height: max(
-    var(--conversation-top-bar-height),
-    calc(var(--mygo-titlebar-controls-bottom, 0px) + 33px)
-  );
-  --mac-brand-hit-height: 24px;
-  --mac-brand-top: max(
-    calc(
-      (var(--conversation-top-bar-height) - var(--mac-brand-hit-height)) / 2
-    ),
-    calc(var(--mygo-titlebar-controls-bottom, 0px) + 4px)
-  );
-  height: var(--mac-brand-bar-height);
-  min-height: var(--mac-brand-bar-height);
-}
 
 /* Settings carries no brand mark on the Mac; its header is the same height as
    the page top bar beside it. */
-html[data-desktop-platform="darwin"] .settings-brand-bar,
-html[data-desktop-platform="darwin"] [data-slot="page-top-bar"] {
-  height: var(--mac-header-height);
-  min-height: var(--mac-header-height);
-}
 
 /* The drawer has no brand link on the Mac either; keep its actions on the
    trailing edge instead of letting space-between drop them to the left. */
-html[data-desktop-platform="darwin"]
-  .mobile-navigation-sheet
-  .sidebar-brand-bar {
-  justify-content: flex-end;
-}
-
-html[data-desktop-platform="darwin"]
-  .mobile-navigation-sheet
-  .sidebar-brand-bar
-  .sidebar-brand-link {
-  display: grid;
-  align-items: center;
-  justify-items: center;
-  align-self: flex-start;
-  height: var(--mac-brand-hit-height);
-  min-width: var(--mac-brand-hit-height);
-  margin-top: var(--mac-brand-top);
-}
 
 /* The expanded Mac workspace reserves the native control lane with a spacer in
    front of the actions, so they clear the traffic lights, and keeps the header
    exactly as tall as the top bar beside it. */
-html[data-desktop-platform="darwin"]
-  .app-shell
-  > .app-sidebar
-  .sidebar-brand-bar {
-  --mac-brand-spacer-width: clamp(
-    0px,
-    calc(var(--mygo-titlebar-inset-left, 0px) + 5px - 1rem),
-    100%
-  );
-  display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  align-items: center;
-  gap: 0;
-  width: auto;
-  height: var(--mac-header-height);
-}
-
-html[data-desktop-platform="darwin"]
-  .app-shell
-  > .app-sidebar
-  .sidebar-brand-bar::before {
-  content: "";
-  flex: 0 0 auto;
-  width: var(--mac-brand-spacer-width);
-  max-width: 100%;
-  height: var(--mygo-titlebar-height, 0px);
-  pointer-events: none;
-}
-
-html[data-desktop-platform="darwin"]
-  .app-shell
-  > .app-sidebar
-  .sidebar-brand-row {
-  display: flex;
-  flex: 1 1 max-content;
-  min-width: min-content;
-  max-width: 100%;
-  min-height: 40px;
-  align-items: center;
-  justify-content: flex-end;
-}
 
 /* The Mac workspace gives the conversation top bar, its triggers, and the
    sidebar header one shared height. */
-html[data-desktop-platform="darwin"] .app-shell,
-html[data-desktop-platform="darwin"] .app-shell .conversation-workspace {
-  --conversation-top-bar-height: var(--mac-header-height);
-}
-
-html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
-  padding-inline: 18px;
-}
 
 .sidebar-resize-handle {
   position: absolute;
@@ -1366,18 +1288,6 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
 
   .app-shell[data-sidebar-collapsed="true"] .conversation-top-bar {
     padding-left: 52px;
-  }
-
-  html[data-desktop-platform="darwin"]
-    .app-shell[data-sidebar-collapsed="true"]
-    .app-top-bar,
-  html[data-desktop-platform="darwin"]
-    .app-shell[data-sidebar-collapsed="true"]
-    .conversation-top-bar,
-  html[data-desktop-platform="darwin"]
-    .app-shell[data-sidebar-collapsed="true"]
-    [data-slot="page-top-bar"] {
-    padding-left: calc(52px + var(--mygo-titlebar-inset-left, 0px));
   }
 
   .app-shell[data-sidebar-collapsed="true"]
@@ -1561,11 +1471,6 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
   left: 10px;
   z-index: 50;
   color: var(--app-muted);
-}
-
-html[data-desktop-platform="darwin"] .mobile-shell-trigger,
-html[data-desktop-platform="darwin"] .desktop-sidebar-trigger {
-  left: calc(10px + var(--mygo-titlebar-inset-left, 0px));
 }
 
 .app-main:has([data-slot="page-top-bar"]) > .desktop-sidebar-trigger,
@@ -6219,7 +6124,9 @@ button.annotation-hover-file:focus-visible {
 
 /* Rich output components control their own spacing inside Markdown replies. */
 .assistant-markdown
-  :is(p, ul, ol, pre, blockquote, table):where(:not([data-slot="rich-output"] *)) {
+  :is(p, ul, ol, pre, blockquote, table):where(
+    :not([data-slot="rich-output"] *)
+  ) {
   margin-block: 12px;
 }
 
@@ -6529,7 +6436,8 @@ button.annotation-hover-file:focus-visible {
   color: var(--app-text);
 }
 
-.assistant-markdown :is(h1, h2, h3, h4):where(:not([data-slot="rich-output"] *)) {
+.assistant-markdown
+  :is(h1, h2, h3, h4):where(:not([data-slot="rich-output"] *)) {
   margin: 20px 0 8px;
   color: var(--app-text);
   font-weight: 600;
@@ -9150,6 +9058,10 @@ button.annotation-hover-file:focus-visible {
   background: var(--app-canvas);
 }
 
+.settings-shell-desktop-editor {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .settings-sidebar {
   min-width: 0;
   overflow: hidden;
@@ -10744,12 +10656,6 @@ button.annotation-hover-file:focus-visible {
   .conversation-workspace:has(.conversation-welcome) > .conversation-top-bar {
     padding-left: 52px;
   }
-
-  html[data-desktop-platform="darwin"]
-    .conversation-workspace:has(.conversation-welcome)
-    > .conversation-top-bar {
-    padding-left: calc(52px + var(--mygo-titlebar-inset-left, 0px));
-  }
 }
 
 .public-shell {
@@ -12067,10 +11973,6 @@ button.annotation-hover-file:focus-visible {
     padding: 8px 10px;
   }
 
-  html[data-desktop-platform="darwin"] .settings-mobile-header {
-    padding-left: calc(10px + var(--mygo-titlebar-inset-left, 0px));
-  }
-
   .settings-navigation-header {
     padding-top: 8px;
   }
@@ -12195,10 +12097,6 @@ button.annotation-hover-file:focus-visible {
     padding-inline: 10px;
   }
 
-  html[data-desktop-platform="darwin"] .app-top-bar {
-    padding-left: calc(10px + var(--mygo-titlebar-inset-left, 0px));
-  }
-
   .conversation-column {
     --conversation-bottom-stack-clearance: 26px;
     --conversation-bottom-stack-fallback: 206px;
@@ -12254,14 +12152,6 @@ button.annotation-hover-file:focus-visible {
   .conversation-top-bar {
     padding-right: 10px;
     padding-left: 48px;
-  }
-
-  html[data-desktop-platform="darwin"] .conversation-top-bar {
-    padding-left: calc(48px + var(--mygo-titlebar-inset-left, 0px));
-  }
-
-  html[data-desktop-platform="darwin"] [data-slot="page-top-bar"] {
-    padding-left: calc(56px + var(--mygo-titlebar-inset-left, 0px));
   }
 
   .conversation-top-overlay-stack {
