@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseComputerStatus } from '../src/main/computer-status.ts'
-import { computerPermissionReady } from '../src/shared/computer-permissions.ts'
+import { computerPermissionReady, requiredComputerPermission } from '../src/shared/computer-permissions.ts'
 import { questionForm } from '../src/main/runtime/protocol.ts'
 
 test('computer status maps macOS permission names to the product contract', () => {
@@ -60,6 +60,16 @@ test('only Windows capture may proceed to a user decision without an OS grant', 
   assert.equal(computerPermissionReady({ ...status, platform: 'darwin' }, 'screenRecording'), false)
   assert.equal(computerPermissionReady({ ...status, available: false }, 'screenRecording'), false)
   assert.equal(computerPermissionReady(null, 'screenRecording'), false)
+})
+
+test('Computer Use tools require the matching OS permission before Full access can grant them', () => {
+  assert.equal(requiredComputerPermission('desktop_screenshot'), 'screenRecording')
+  assert.equal(requiredComputerPermission('desktop_snapshot'), 'accessibility')
+  assert.equal(requiredComputerPermission('desktop_click'), 'accessibility')
+  assert.equal(requiredComputerPermission('desktop_wait', { element: 'ref' }), 'accessibility')
+  assert.equal(requiredComputerPermission('desktop_wait', { ms: 250 }), null)
+  assert.equal(requiredComputerPermission('desktop_list_windows'), null)
+  assert.equal(requiredComputerPermission('desktop_status'), null)
 })
 
 test('computer status fails closed on an unavailable runtime envelope', () => {

@@ -77,6 +77,7 @@ import { resolveLocale } from './locale'
 import { ComputerHost } from './computer-host'
 import { ComputerPermissionGuide } from './computer-guide'
 import { computerPermission } from './computer-mcp'
+import { computerPermissionReady, requiredComputerPermission } from '../shared/computer-permissions'
 import { createDesktopShell } from './desktop-shell'
 import { SideChatToolHost } from './side-chat-tool-host'
 import {
@@ -762,79 +763,90 @@ function startCore(bash: string | null): CoreClient {
   })
 
   client.on('request', (id: number | string, method: string, params: unknown) => {
-    if (generation === coreGeneration && method === 'shared-model-provider.resolve') {
-      void resolveSharedRuntimeModelRequest(dataDir, id, params, localProviderGateway, currentServerProvider())
-        .then(result => { if (generation === coreGeneration) client.respond(id, result) })
-        .catch(error => {
-          if (generation !== coreGeneration) return
-          const failure = runtimeModelFailureSchema.safeParse(error instanceof Error ? error.message : '')
-          client.respond(id, { error: failure.success ? failure.data : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
-        })
-      return
-    }
-    if (generation !== coreGeneration || (method !== 'permission.request' && method !== 'elicitation.request')) {
-      client.respondError(id, -32601, 'Unsupported local runtime request')
-      return
-    }
-    const request = params as { mode?: unknown; task_id?: unknown; full_access?: unknown }
-    const kind = method === 'permission.request' ? 'permission' : 'elicitation'
-    if (kind === 'elicitation' && request.mode !== 'form' && request.mode !== 'url') {
-      client.respond(id, { action: 'cancel' })
-      return
-    }
-    const key = String(id)
-    const taskId = typeof request.task_id === 'string' ? request.task_id : ''
-    const computer = kind === 'permission' ? computerPermission(params) : null
-    if (computer && request.full_access === true) {
-      const grant = browserHost.device.available ? browserHost.computer(taskId)?.allowOnce(computer) : false
-      client.respond(id, { option_id: grant ? 'allow' : 'deny' })
-      return
-    }
-    if (computer && !browserHost.device.available) {
-      client.respond(id, { option_id: 'deny' })
-      return
-    }
-    let unsubscribe: (() => void) | undefined
-    let unregister = () => {}
-    const cleanup = () => {
-      if (!pendingRequests.delete(key)) return
-      unsubscribe?.()
-      unregister()
-      pendingLocalApprovals.delete(key)
-      if (kind === 'permission') notifications?.resolve(key)
-      if (taskId) desktopHandoff?.changed(taskId)
-    }
-    unregister = localApprovals.register(kind, key, async result => {
-      if (generation !== coreGeneration) {
-        cleanup()
-        return { ok: false, reason: 'closed' }
+    void (async () => {
+      if (generation === coreGeneration && method === 'shared-model-provider.resolve') {
+        void resolveSharedRuntimeModelRequest(dataDir, id, params, localProviderGateway, currentServerProvider())
+          .then(result => { if (generation === coreGeneration) client.respond(id, result) })
+          .catch(error => {
+            if (generation !== coreGeneration) return
+            const failure = runtimeModelFailureSchema.safeParse(error instanceof Error ? error.message : '')
+            client.respond(id, { error: failure.success ? failure.data : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+          })
+        return
       }
-      const grant = computer && result && typeof result === 'object' &&
-        'option_id' in result && result.option_id === 'allow'
-        ? browserHost.computer(taskId)?.allowOnce(computer)
-        : false
-      const delivery = await client.respondApproval(kind, key, computer ? { option_id: grant ? 'allow' : 'deny' } : result)
-      if (!delivery.ok && grant) grant()
-      if (delivery.ok || delivery.reason === 'closed') cleanup()
-      return delivery
-    })
-    if (computer) {
-      unsubscribe = browserHost.device.onBlock(() => {
-        cleanup()
+      if (generation !== coreGeneration || (method !== 'permission.request' && method !== 'elicitation.request')) {
+        client.respondError(id, -32601, 'Unsupported local runtime request')
+        return
+      }
+      const request = params as { mode?: unknown; task_id?: unknown; full_access?: unknown }
+      const kind = method === 'permission.request' ? 'permission' : 'elicitation'
+      if (kind === 'elicitation' && request.mode !== 'form' && request.mode !== 'url') {
+        client.respond(id, { action: 'cancel' })
+        return
+      }
+      const key = String(id)
+      const taskId = typeof request.task_id === 'string' ? request.task_id : ''
+      const computer = kind === 'permission' ? computerPermission(params) : null
+      if (computer && request.full_access === true) {
+        const required = requiredComputerPermission(computer.name, computer.arguments)
+        // Full access waives LinkSense's per-action approval, not the OS permission.
+        // If macOS still needs Accessibility or Screen Recording, show the normal card
+        // so the existing guided setup can explain and open the right settings page.
+        if (!required || computerPermissionReady(await computerHost.status(), required)) {
+          const grant = browserHost.device.available ? browserHost.computer(taskId)?.allowOnce(computer) : false
+          client.respond(id, { option_id: grant ? 'allow' : 'deny' })
+          return
+        }
+      }
+      if (computer && !browserHost.device.available) {
         client.respond(id, { option_id: 'deny' })
-        win?.webContents.send('core:notification', {
-          method: 'runtime.request.closed', params: { request_id: key, task_id: taskId },
-        })
+        return
+      }
+      let unsubscribe: (() => void) | undefined
+      let unregister = () => {}
+      const cleanup = () => {
+        if (!pendingRequests.delete(key)) return
+        unsubscribe?.()
+        unregister()
+        pendingLocalApprovals.delete(key)
+        if (kind === 'permission') notifications?.resolve(key)
+        if (taskId) desktopHandoff?.changed(taskId)
+      }
+      unregister = localApprovals.register(kind, key, async result => {
+        if (generation !== coreGeneration) {
+          cleanup()
+          return { ok: false, reason: 'closed' }
+        }
+        const grant = computer && result && typeof result === 'object' &&
+          'option_id' in result && result.option_id === 'allow'
+          ? browserHost.computer(taskId)?.allowOnce(computer)
+          : false
+        const delivery = await client.respondApproval(kind, key, computer ? { option_id: grant ? 'allow' : 'deny' } : result)
+        if (!delivery.ok && grant) grant()
+        if (delivery.ok || delivery.reason === 'closed') cleanup()
+        return delivery
       })
-    }
-    const deliver = () => {
-      if (approvalSubscribers.has(kind)) win?.webContents.send('core:' + kind + '-request', { key, params })
-    }
-    pendingRequests.set(key, cleanup)
-    pendingLocalApprovals.set(key, { kind, taskId, deliver })
-    deliver()
-    if (kind === 'permission') notifications?.approval(key, taskId)
-    if (taskId) desktopHandoff?.changed(taskId)
+      if (computer) {
+        unsubscribe = browserHost.device.onBlock(() => {
+          cleanup()
+          client.respond(id, { option_id: 'deny' })
+          win?.webContents.send('core:notification', {
+            method: 'runtime.request.closed', params: { request_id: key, task_id: taskId },
+          })
+        })
+      }
+      const deliver = () => {
+        if (approvalSubscribers.has(kind)) win?.webContents.send('core:' + kind + '-request', { key, params })
+      }
+      pendingRequests.set(key, cleanup)
+      pendingLocalApprovals.set(key, { kind, taskId, deliver })
+      deliver()
+      if (kind === 'permission') notifications?.approval(key, taskId)
+      if (taskId) desktopHandoff?.changed(taskId)
+    })().catch(error => {
+      console.error('[main] core request failed:', error)
+      if (generation === coreGeneration) client.respond(id, { option_id: 'deny' })
+    })
   })
 
   client.on('exit', (code: number | null, signal: string | null) => {

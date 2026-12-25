@@ -48,6 +48,94 @@ export function computerPermission(params: unknown): ToolCall | null {
 
 const denied = { isError: true, content: [{ type: 'text' as const, text: 'COMPUTER_ACCESS_DENIED' }] }
 
+const maxScreenshotDimension = 1600
+const screenshotResizeThreshold = 1_200_000
+
+export type ScreenshotResizeResult = {
+  data: Buffer
+  mimeType: string
+  width: number
+  height: number
+}
+export type ScreenshotResizer = (
+  image: Buffer,
+  maxDimension: number,
+) => Promise<ScreenshotResizeResult | null>
+
+type ToolResultShape = {
+  content?: Array<{ type: string; [key: string]: unknown }>
+  structuredContent?: unknown
+  isError?: boolean
+}
+
+async function resizeScreenshot(image: Buffer, maxDimension: number): Promise<ScreenshotResizeResult | null> {
+  if (!process.versions.electron) return null
+  const { nativeImage } = await import('electron')
+  const source = nativeImage.createFromBuffer(image)
+  if (source.isEmpty()) return null
+  const size = source.getSize()
+  const scale = Math.min(1, maxDimension / Math.max(size.width, size.height))
+  const resized = scale < 1
+    ? source.resize({
+        width: Math.max(1, Math.round(size.width * scale)),
+        height: Math.max(1, Math.round(size.height * scale)),
+        quality: 'good',
+      })
+    : source
+  const data = resized.toJPEG(80)
+  const next = resized.getSize()
+  return { data, mimeType: 'image/jpeg', width: next.width, height: next.height }
+}
+
+/**
+ * Full-screen captures can exceed the image/request limits of model providers
+ * once encoded as base64. Keep Computer Use screenshots bounded and consistent
+ * across harnesses so a capture cannot terminate the following model request.
+ */
+export async function shrinkScreenshotResult<T extends object>(
+  input: T,
+  resize: ScreenshotResizer = resizeScreenshot,
+): Promise<T> {
+  const result = input as T & ToolResultShape
+  const image = result.content?.find(item => item.type === 'image' && typeof item.data === 'string')
+  if (result.isError || !image || typeof image.data !== 'string') return input
+  const raw = Buffer.from(image.data, 'base64')
+  const structured = result.structuredContent && typeof result.structuredContent === 'object'
+    ? result.structuredContent as Record<string, unknown>
+    : undefined
+  const meta = structured?.data && typeof structured.data === 'object'
+    ? structured.data as Record<string, unknown>
+    : undefined
+  const width = typeof meta?.width === 'number' ? meta.width : 0
+  const height = typeof meta?.height === 'number' ? meta.height : 0
+  if (raw.length <= screenshotResizeThreshold && width <= maxScreenshotDimension && height <= maxScreenshotDimension)
+    return input
+  let resized: ScreenshotResizeResult | null
+  try { resized = await resize(raw, maxScreenshotDimension) } catch { return input }
+  if (!resized) return input
+
+  const format = resized.mimeType === 'image/jpeg' ? 'jpeg' : 'png'
+  const nextMeta = meta
+    ? { ...meta, format, width: resized.width, height: resized.height }
+    : undefined
+  const nextContent = result.content!.map(item => {
+    if (item !== image) {
+      if (item.type !== 'text' || typeof item.text !== 'string' || !meta) return item
+      try {
+        const text = JSON.parse(item.text) as Record<string, unknown>
+        if (!text.data || typeof text.data !== 'object') return item
+        return { ...item, text: JSON.stringify({ ...text, data: { ...(text.data as Record<string, unknown>), format, width: resized.width, height: resized.height } }) }
+      } catch { return item }
+    }
+    return { ...item, data: resized.data.toString('base64'), mimeType: resized.mimeType }
+  })
+  return {
+    ...result,
+    content: nextContent,
+    ...(structured && nextMeta ? { structuredContent: { ...structured, data: nextMeta } } : {}),
+  } as T
+}
+
 /** Own only this task's stdio child. Its native session is a namespace, not a revocation API. */
 export class ComputerSession {
   readonly token = randomUUID()
@@ -58,10 +146,16 @@ export class ComputerSession {
   private closing: Promise<void> = Promise.resolve()
   private permits: Array<{ call: ToolCall; expires: number }> = []
   private connection?: { client: Client; transport: StdioClientTransport; ready: Promise<void> }
+  private resizeScreenshotResult: ScreenshotResizer
 
-  constructor(device: DeviceAvailability, launch: StdioServerParameters) {
+  constructor(
+    device: DeviceAvailability,
+    launch: StdioServerParameters,
+    resizeScreenshotResult: ScreenshotResizer = resizeScreenshot,
+  ) {
     this.device = device
     this.launch = launch
+    this.resizeScreenshotResult = resizeScreenshotResult
     this.unsubscribe = device.onBlock(() => { void this.revoke() })
   }
 
@@ -111,7 +205,10 @@ export class ComputerSession {
       await connection.ready
       if (connection !== this.connection || signal?.aborted) return denied
       const result = await connection.client.callTool(call, undefined, { timeout: 175_000, signal })
-      return connection === this.connection ? result : denied
+      const normalized = call.name === 'desktop_screenshot'
+        ? await shrinkScreenshotResult(result, this.resizeScreenshotResult)
+        : result
+      return connection === this.connection ? normalized : denied
     } catch {
       // A timeout or lock never justifies replaying an action.
       if (connection === this.connection) await this.revoke()

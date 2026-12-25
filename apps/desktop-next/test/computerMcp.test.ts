@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { computerPermission, ComputerSession, DeviceAvailability } from '../src/main/computer-mcp.ts'
+import { computerPermission, ComputerSession, DeviceAvailability, shrinkScreenshotResult } from '../src/main/computer-mcp.ts'
 import { BrowserHost } from '../src/main/browser-host.ts'
 import type { InAppBrowserAutomationHost } from '../src/main/in-app-browser-automation.ts'
 import type { WebContents } from 'electron'
@@ -23,6 +23,49 @@ test('only explicit Codex and Claude desktop requests map to an exact method and
   assert.equal(computerPermission(permission('linksense_browser', 'desktop_click')), null)
   assert.equal(computerPermission(permission('other', 'mcp__linksense_computer__desktop_click')), null)
   assert.equal(computerPermission({ details: null }), null)
+})
+
+test('oversized Computer Use screenshots are bounded before they can terminate a model request', async () => {
+  const large = Buffer.alloc(2_000_000, 7)
+  const meta = { command: 'screenshot', data: { format: 'png', width: 3600, height: 2338 }, ok: true }
+  const result = {
+    content: [
+      { type: 'text' as const, text: JSON.stringify(meta) },
+      { type: 'image' as const, data: large.toString('base64'), mimeType: 'image/png' },
+    ],
+    structuredContent: meta,
+  }
+  let seen: { bytes: number; max: number } | undefined
+  const shrunk = await shrinkScreenshotResult(result, async (image, max) => {
+    seen = { bytes: image.length, max }
+    return { data: Buffer.from('small-jpeg'), mimeType: 'image/jpeg', width: 1600, height: 1039 }
+  })
+  assert.deepEqual(seen, { bytes: 2_000_000, max: 1600 })
+  assert.equal(shrunk.content[1].type, 'image')
+  assert.equal((shrunk.content[1] as { data?: string }).data, Buffer.from('small-jpeg').toString('base64'))
+  assert.equal((shrunk.content[1] as { mimeType?: string }).mimeType, 'image/jpeg')
+  assert.deepEqual(JSON.parse(shrunk.content[0].text), {
+    command: 'screenshot', data: { format: 'jpeg', width: 1600, height: 1039 }, ok: true,
+  })
+  assert.deepEqual(shrunk.structuredContent, {
+    command: 'screenshot', data: { format: 'jpeg', width: 1600, height: 1039 }, ok: true,
+  })
+})
+
+test('normal Computer Use screenshots and errors are left untouched', async () => {
+  let calls = 0
+  const resize = async () => { calls++; return null }
+  const small = {
+    content: [
+      { type: 'text' as const, text: JSON.stringify({ command: 'screenshot', data: { format: 'png', width: 800, height: 600 } }) },
+      { type: 'image' as const, data: Buffer.from('png').toString('base64'), mimeType: 'image/png' },
+    ],
+    structuredContent: { command: 'screenshot', data: { format: 'png', width: 800, height: 600 } },
+  }
+  assert.equal(await shrinkScreenshotResult(small, resize), small)
+  const failed = { ...small, isError: true }
+  assert.equal(await shrinkScreenshotResult(failed, resize), failed)
+  assert.equal(calls, 0)
 })
 
 test('a Harness approval supplies the exact grant for the active task transport', async t => {

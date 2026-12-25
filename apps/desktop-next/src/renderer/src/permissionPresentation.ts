@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { computerToolName, type ComputerPermissionTarget } from '../../shared/computer-permissions.ts'
+import { computerCategory, computerToolName, requiredComputerPermission as requiredOSComputerPermission, type ComputerPermissionTarget } from '../../shared/computer-permissions.ts'
 
 import type {
   PermissionDetails,
@@ -12,42 +12,9 @@ const object = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {}
 
-const computerRead = new Set([
-  'desktop_snapshot',
-  'desktop_find',
-  'desktop_get',
-  'desktop_is',
-])
-const computerInteract = new Set([
-  'desktop_click',
-  'desktop_type',
-  'desktop_press',
-  'desktop_focus_window',
-  'desktop_select',
-  'desktop_set_value',
-  'desktop_scroll',
-])
-
-function computerCategory(tool: string) {
-  if (tool === 'desktop_screenshot') return 'capture'
-  if (computerRead.has(tool)) return 'read'
-  if (computerInteract.has(tool)) return 'interact'
-  return 'other'
-}
-
 function requiredComputerPermission(details: PermissionDetails): ComputerPermissionTarget | null {
   const name = details.kind === 'tool' && computerToolName(details.tool)
-  if (!name) return null
-  const category = computerCategory(name)
-  if (category === 'capture') return 'screenRecording'
-  if (category === 'read' || category === 'interact') return 'accessibility'
-  if (name === 'desktop_wait') {
-    // Waiting for a duration or an application to launch needs no UI tree.
-    const input = object(details.input)
-    if (input.element || input.menu || input.menu_closed || input.surface || input.text || input.notification)
-      return 'accessibility'
-  }
-  return null
+  return name ? requiredOSComputerPermission(name, object(details.input)) : null
 }
 
 function browserCategory(tool: string) {
