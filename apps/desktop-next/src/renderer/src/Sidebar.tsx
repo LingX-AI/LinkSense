@@ -108,7 +108,7 @@ function SidebarSection({ label, className, expanded, onToggle, actions, childre
   const contentId = useId()
   return (
     <section aria-label={label} className={className}>
-      <div className="section-head flex items-center justify-between mt-[13px] mb-1 pe-[9px] text-[11.5px] font-semibold text-muted">
+      <div className="section-head flex items-center justify-between mt-[13px] mb-1 text-[11.5px] font-semibold text-muted">
         <IconButton bare type="button" className="sidebar-section-toggle flex flex-1 items-center gap-1 min-w-0 min-h-[26px] px-1.5 rounded-[var(--r-sm)] text-start hover:bg-hover hover:text-ink focus-visible:outline-offset-[-2px] [&>svg]:flex-none [&[aria-expanded='true']>svg]:rotate-90 [&>span]:truncate pointer-coarse:min-h-[var(--nav-row)]" aria-controls={contentId}
           aria-expanded={expanded} onClick={onToggle}>
           <span>{label}</span>
