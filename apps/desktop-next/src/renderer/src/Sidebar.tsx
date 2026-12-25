@@ -1146,7 +1146,7 @@ export function Sidebar({
               >
                 <IconButton bare
                   type="button"
-                  className={`${SIDEBAR_ITEM_CLASS} pr-[68px] group-hover/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] group-focus-within/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
+                  className={`${SIDEBAR_ITEM_CLASS} pr-[60px] group-hover/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] group-focus-within/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   aria-expanded={!collapsed}
                   aria-controls={`project-tasks-${project.id}`}
@@ -1159,7 +1159,7 @@ export function Sidebar({
                   <ChevronRight size={13} aria-hidden="true"
                     className={`flex-none text-muted transition-transform duration-[120ms] ease-[ease] ${collapsed ? '' : 'rotate-90'}`} />
                 </IconButton>
-                <div className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100 flex items-center gap-0.5">
+                <div className="nav-actions absolute z-[3] top-1/2 right-[calc((var(--compact-nav-row)_-_24px)_/_2)] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100 flex items-center gap-0.5">
                   <Menu
                     plain
                     side="bottom"
