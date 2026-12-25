@@ -36,7 +36,7 @@ import { ContextMenu, Menu, type MenuEntry } from './Menu'
 import { SidebarTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
-import { Button, IconButton } from '@/components/ui/button'
+import { Button, IconButton, iconButtonVariants } from '@/components/ui/button'
 
 type SortField = 'updated' | 'created' | 'name'
 type SortDirection = 'desc' | 'asc'
@@ -1305,7 +1305,7 @@ export function Sidebar({
                 <SidebarSection label={t('nav.recents')} className="recent-tasks"
                   expanded={recentsExpanded} onToggle={() => toggleSection('recents')}
                   actions={<Menu plain compact side="bottom" align="end" className="recent-filter"
-                    triggerClassName={`nav-more${taskFilter !== 'all' || agentFilter ? ' recent-filter-active' : ''}`}
+                    triggerClassName={`${iconButtonVariants({ size: 'small' })} nav-more${taskFilter !== 'all' || agentFilter ? ' recent-filter-active' : ''}`}
                     trigger={<ListFilter size={14} aria-hidden="true" />}
                     ariaLabel={t('runningMessages.filter')}
                     entries={filterEntries}
