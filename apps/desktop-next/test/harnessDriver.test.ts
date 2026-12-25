@@ -506,6 +506,36 @@ test('stops a detached development server without cancelling the completed turn'
   }
 })
 
+test('closing the driver marks active development servers as stopped', async () => {
+  const f = await fixture()
+  let latest: unknown
+  f.sink.part = (_key, part) => {
+    if (part.type === 'event' && part.kind === 'dev_server') latest = part.data
+  }
+  const driver = f.make(async (_agent, options) => {
+    const observer = options.host?.devServer
+    if (!observer) throw new Error('missing dev server observer')
+    observer.started({
+      id: 'detached-close', command: 'npm run dev', title: 'dev server',
+      async stop() { observer.exited('detached-close', 137) },
+    })
+    return {
+      async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+      async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+      async close() {},
+    }
+  })
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    driver.close()
+    assert.equal((latest as { status: string }).status, 'stopped')
+  } finally {
+    driver.close()
+    await f.cleanup()
+  }
+})
+
 test('merges detached output when the tool result arrives before the server callback', async () => {
   const f = await fixture()
   const parts: unknown[] = []

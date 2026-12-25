@@ -452,6 +452,7 @@ export class HarnessDriver implements NativeDriver {
   }
   close() {
     this.controller.abort()
+    for (const id of this.devServerStops.keys()) this.devServerStopping.add(id)
     for (const stop of this.devServerStops.values()) void stop().catch(() => undefined)
     this.devServerStops.clear()
     this.devServerPendingOutput.clear()

@@ -499,7 +499,9 @@ export function createWorkspaceSandbox(
       let closed = false;
       let stopping: Promise<void> | undefined;
       const kill = async (): Promise<void> => {
-        if (closed || child.pid === undefined) return;
+        // The shell leader can exit while a detached foreground server it
+        // started remains in the same process group.
+        if (child.pid === undefined) return;
         if (windows) {
           stopping ??= (async () => {
             try {

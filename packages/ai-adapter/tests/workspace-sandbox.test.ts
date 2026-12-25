@@ -223,6 +223,51 @@ describe("createWorkspaceSandbox", () => {
     await expect(exited).resolves.toBeGreaterThan(0);
   });
 
+  it("stops a detached development server after its shell leader exits", async () => {
+    if (process.platform === "win32") return;
+    const { root, sandbox } = await fixture();
+    await writeFile(join(root, "package.json"), JSON.stringify({
+      scripts: { dev: "node -e \"require('fs').writeFileSync('dev.pid', String(process.pid)); setInterval(() => {}, 1000)\"" },
+    }));
+    let started: { id: string; stop(): Promise<void> } | undefined;
+    const detached = createWorkspaceSandbox(root, "Task workspace", "dev-server-leader-exit", {
+      devServer: {
+        started(server) { started = server; },
+        output() {},
+        exited() {},
+      },
+    });
+
+    await expect(detached.run({ command: "npm run dev >/dev/null 2>&1 & disown" })).resolves.toMatchObject({ exitCode: 0 });
+    let pid = 0;
+    for (let attempt = 0; attempt < 100 && !pid; attempt++) {
+      try {
+        pid = Number((await readFile(join(root, "dev.pid"), "utf8")).trim());
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
+    expect(pid).toBeGreaterThan(0);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      await started?.stop();
+      let alive = true;
+      for (let attempt = 0; attempt < 100 && alive; attempt++) {
+        try {
+          process.kill(pid, 0);
+          await new Promise(resolve => setTimeout(resolve, 20));
+        } catch (error) {
+          alive = !(error instanceof Error && "code" in error && error.code === "ESRCH");
+        }
+      }
+      expect(alive).toBe(false);
+    } finally {
+      try { process.kill(pid, "SIGKILL"); } catch {}
+      await detached.stop();
+      await sandbox.stop();
+    }
+  });
+
   it("kills a running command when its abort signal fires", async () => {
     const { sandbox } = await fixture();
     const abort = new AbortController();

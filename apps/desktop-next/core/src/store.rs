@@ -1136,6 +1136,7 @@ impl Store {
                 Self::prune_message_versions(c, task_id)?;
                 c.execute("DELETE FROM agent_cursors WHERE task_id = ?1", [task_id])?;
                 c.execute("DELETE FROM agent_sessions WHERE task_id = ?1", [task_id])?;
+                Self::delete_dev_server_events(c, task_id)?;
                 c.execute(
                     "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
                     params![changed_at, task_id],
@@ -1196,6 +1197,7 @@ impl Store {
                 Self::prune_message_versions(c, task_id)?;
                 c.execute("DELETE FROM agent_cursors WHERE task_id = ?1", [task_id])?;
                 c.execute("DELETE FROM agent_sessions WHERE task_id = ?1", [task_id])?;
+                Self::delete_dev_server_events(c, task_id)?;
                 c.execute(
                     "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
                     params![&changed_at, task_id],
@@ -1213,6 +1215,19 @@ impl Store {
                 }
             }
         })
+    }
+
+    /// Detached development servers belong to a runtime connection. Rewinding
+    /// or regenerating a reply drops that connection and stops its servers, so
+    /// out-of-reply server notices retained in `agent_events` must not survive
+    /// as stale background cards.
+    fn delete_dev_server_events(connection: &Connection, task_id: &str) -> rusqlite::Result<()> {
+        connection.execute(
+            "DELETE FROM agent_events WHERE task_id = ?1 AND kind = 'runtime.part' \
+             AND json_valid(data) AND json_extract(data, '$.part.kind') = 'dev_server'",
+            [task_id],
+        )?;
+        Ok(())
     }
 
     fn prune_message_versions(connection: &Connection, task_id: &str) -> rusqlite::Result<()> {
@@ -2193,6 +2208,50 @@ mod tests {
         assert!(!s
             .archive_reply_and_truncate_from(&t.id, &user.id, &first.id)
             .unwrap());
+    }
+
+    #[test]
+    fn regenerate_and_rewind_drop_stale_dev_server_runtime_parts() {
+        let s = Store::in_memory().unwrap();
+        let t = s.create_task(None, "servers").unwrap();
+        let user = s
+            .insert_message(&t.id, "user", Some("codex"), &text("prompt"), "done")
+            .unwrap();
+        let reply = s
+            .insert_message(&t.id, "assistant", Some("codex"), &text("reply"), "done")
+            .unwrap();
+        let server = || {
+            serde_json::json!({
+                "key": "dev-server:tool-1",
+                "part": {
+                    "type": "event",
+                    "kind": "dev_server",
+                    "data": { "schema_version": 1, "id": "tool-1", "status": "running" }
+                }
+            })
+        };
+        s.insert_event(&t.id, "codex", "runtime.part", server())
+            .unwrap();
+        let change = s
+            .insert_event(
+                &t.id,
+                "codex",
+                "runtime.part",
+                serde_json::json!({
+                    "key": "file-change:tool-1",
+                    "part": { "type": "event", "kind": "file.change", "data": {} }
+                }),
+            )
+            .unwrap();
+        assert!(s
+            .archive_reply_and_truncate_from(&t.id, &user.id, &reply.id)
+            .unwrap());
+        assert_eq!(s.list_events(&t.id).unwrap(), vec![change.clone()]);
+
+        s.insert_event(&t.id, "codex", "runtime.part", server())
+            .unwrap();
+        assert!(s.truncate_messages_from(&t.id, &user.id).unwrap());
+        assert_eq!(s.list_events(&t.id).unwrap(), vec![change]);
     }
 
     #[test]

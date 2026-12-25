@@ -1,6 +1,7 @@
 //! A native worker owns one provider session. Core remains the sole Chat store.
 use super::*;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -156,6 +157,8 @@ impl Connection {
             closed: closed.clone(),
         };
         let updates = self.clone();
+        let accepting_events = Arc::new(AtomicBool::new(true));
+        let accepting_reader_events = accepting_events.clone();
         let requests: Arc<Mutex<HashMap<String, String>>> = Arc::default();
         let pending_requests = requests.clone();
         let reader = tokio::spawn(async move {
@@ -271,7 +274,9 @@ impl Connection {
                             }
                             continue;
                         }
-                        updates.on_native(method, p);
+                        if accepting_reader_events.load(Ordering::Relaxed) {
+                            updates.on_native(method, p);
+                        }
                     }
                 } else if let Some(id) = id {
                     if let Some(reply) = pending.lock().unwrap().remove(id) {
@@ -295,6 +300,10 @@ impl Connection {
             result = self.serve_native(&client, commands, cancels, queued, refreshing) => result,
             _ = closed.changed() => Err("native runtime exited".to_string()),
         };
+        // Once this connection is closing, late runtime.part notices from its
+        // worker (for example a detached server stopped during Retry) belong to
+        // the discarded reply and must not be appended to the task event log.
+        accepting_events.store(false, Ordering::Relaxed);
         for (_, key) in requests.lock().unwrap().drain() {
             self.ctx.forget_reply(&key);
             self.ctx.out.notify(
