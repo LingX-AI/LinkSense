@@ -7160,7 +7160,11 @@ export class ConversationService {
         ? []
         : attachedCapabilitiesForStartIntent(intent);
       const attachedEvents: TurnStartProjectionResult["attachedEvents"] = [];
-      const publishRunning = managedGoal || (isCompact && intent.aiHarness === "pi");
+      // A queued pending request has no client POST awaiting its receipt, so its
+      // automatic start must broadcast a running event just like Goal/Pi starts.
+      const publishRunning = managedGoal ||
+        (isCompact && intent.aiHarness === "pi") ||
+        intent.pendingRequestId !== null;
       let eventSequence =
         attachedCapabilities.length > 0 || intent.messageDisplayJson || publishRunning
           ? await nextConversationEventSequence(tx, intent.conversationId)

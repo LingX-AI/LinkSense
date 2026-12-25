@@ -992,7 +992,6 @@ export function CloudWorkspace({
     if (queuing ? !canQueue || !transcriptRef.current.busy : transcriptRef.current.busy) return false
     if (resources?.some(item => item.unavailable || item.checking)) return false
     const selection = cloudTurnSelection(resources ?? [])
-    if (harness !== 'codex' && selection.priorityCapabilityIds.length) return false
     const retained = resources?.filter(item => item.kind === 'knowledge')
     const now = new Date().toISOString()
     const userMessageId = `cloud-local-user-${crypto.randomUUID()}`
@@ -1057,6 +1056,11 @@ export function CloudWorkspace({
       activeTurnId: null,
       error: null,
     })
+    if (sameComposer()) {
+      setDraft(current => current === draft ? '' : current)
+      setQuotes(current => current === quotes ? [] : current)
+      setMentions(current => current === mentions ? undefined : current)
+    }
     let uploadingId: string | null = null
     let attemptedDelivery: 'send' | 'queue' | undefined
     const removeOptimisticTurn = () => {
@@ -1193,6 +1197,11 @@ export function CloudWorkspace({
       return true
     } catch (error) {
       if (!sameAccount()) return false
+      if (sameComposer()) {
+        setDraft(current => current === '' ? draft : current)
+        setQuotes(current => current.length === 0 ? quotes : current)
+        setMentions(current => current === undefined ? mentions : current)
+      }
       if (uploadingId) {
         const failed = (item: CloudAttachmentDraft): CloudAttachmentDraft =>
           item.id === uploadingId ? { ...item, state: 'error' } : item
@@ -1763,7 +1772,6 @@ export function CloudWorkspace({
                     promptHistory={promptHistory}
                     resources={resources ?? []}
                     resourcePickerAvailable={visible && !managedApplication && !detailLoading}
-                    skillsAvailable={harness === 'codex'}
                     onResourcesChange={setResources}
                     canSteer={steerTarget !== null}
                     canQueue={canQueue}

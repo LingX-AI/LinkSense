@@ -174,6 +174,12 @@ async function prepareCloudSubmissionFiles(
   return { fileIds, inspection }
 }
 
+function cloudDetailBusy(detail: LinkSenseCloudDetail | null): boolean {
+  if (!detail) return false
+  const status = detail.conversation.execution_status
+  return status === 'running' || status === 'pending' || detail.startingTurn !== null
+}
+
 export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOptions): Promise<{
   submission: CloudSubmission; confirmed: LinkSenseCloudDetail | null; receipt: LinkSenseCloudSendReceipt | null
 }> {
@@ -208,6 +214,16 @@ export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOp
   } catch (error) {
     const detail = hasCurrentAccount() ? await snapshot().catch(() => null) : null
     if (detail?.acceptedSubmissionKeys?.includes(submission.id)) return { submission, confirmed: detail, receipt: null }
+    if (submission.delivery === 'send' && cloudDetailBusy(detail) &&
+        /^CONFLICT:/u.test(readableCloudError(error))) {
+      // The local busy flag can lag behind a queued turn that just auto-started.
+      // Queue the message against the active turn instead of surfacing a stale-send conflict.
+      const queuedSubmission: CloudSubmission = { ...submission, delivery: 'queue' }
+      saveSubmission(queuedSubmission)
+      assertAccount()
+      await api.linksenseCloudQueue({ ...input, idempotencyKey: queuedSubmission.id })
+      return { submission: queuedSubmission, confirmed: null, receipt: null }
+    }
     if (submission.delivery === 'queue' && (!retry || retry.queueRejected) &&
         /^(PENDING_REQUEST_LIMIT_REACHED|PLAN_REVIEW_PENDING):/u.test(readableCloudError(error))) {
       saveSubmission({ ...submission, queueRejected: true })

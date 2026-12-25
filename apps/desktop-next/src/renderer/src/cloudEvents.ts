@@ -435,6 +435,10 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   }
 }
 
+function hasWaitingQueuedMessages(transcript: CloudTranscript): boolean {
+  return (transcript.queuedMessages ?? []).some(item => item.status === 'waiting_previous_turn')
+}
+
 function payloadRecord(event: EventRecord): Record<string, unknown> {
   return event.payload && typeof event.payload === 'object'
     ? event.payload as Record<string, unknown>
@@ -827,15 +831,18 @@ export function applyCloudEvent(
 
   if (event.event_type === 'conversation.status.changed') {
     const { conversation_execution_status: status, turn_id: turnId, turn_status: turnStatus } = event.payload
-    const busy = status === 'running' || status === 'pending'
     const terminal = isTerminalTurnStatus(turnStatus)
     if (terminal && transcript.activeTurnId && turnId !== transcript.activeTurnId) return transcript
+    const queued = terminal && hasWaitingQueuedMessages(transcript)
+    const busy = terminal ? queued : status === 'running' || status === 'pending'
     const current = terminal ? finishStreaming(transcript,
       turnStatus === 'interrupted' ? 'cancelled' : turnStatus === 'failed' ? 'error' : 'done') : transcript
     const activeTurnId = busy && !terminal ? turnId ?? transcript.activeTurnId : null
     return {
       ...current,
-      status,
+      // A queued message auto-starts right after this terminal event; stay busy
+      // until its running event arrives so rapid sends go to the queue, not /turns.
+      status: queued ? 'pending' : status,
       busy,
       activeTurnId,
       contextCompactingTurnId: activeTurnId === transcript.contextCompactingTurnId ? activeTurnId : null,
@@ -851,12 +858,14 @@ export function applyCloudEvent(
   if (eventType === 'conversation.completed' ||
       eventType === 'conversation.interrupted' ||
       eventType === 'conversation.error') {
+    const queued = hasWaitingQueuedMessages(transcript)
     return {
       ...finishStreaming(transcript, terminalStatus(eventType)),
-      busy: false,
+      busy: queued,
       activeTurnId: null,
-      status:
-        eventType === 'conversation.interrupted'
+      status: queued
+        ? 'pending'
+        : eventType === 'conversation.interrupted'
           ? 'interrupted'
           : eventType === 'conversation.error'
             ? 'failed'
@@ -956,6 +965,7 @@ export function applyCloudEvent(
         ? native.params.turn as Record<string, unknown>
         : {}
     const status = stringValue(turn.status)
+    const queued = hasWaitingQueuedMessages(transcript)
     return {
       ...finishStreaming(
         transcript,
@@ -965,11 +975,12 @@ export function applyCloudEvent(
             ? 'error'
             : 'done',
       ),
-      busy: false,
+      busy: queued,
       activeTurnId: null,
       contextCompactingTurnId: null,
-      status:
-        status === 'interrupted'
+      status: queued
+        ? 'pending'
+        : status === 'interrupted'
           ? 'interrupted'
           : status === 'failed'
             ? 'failed'

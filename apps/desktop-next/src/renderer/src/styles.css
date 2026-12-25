@@ -568,9 +568,6 @@ body.sidebar-resize-active * {
   color: var(--text-secondary);
   font-size: 12px;
 }
-.recent-task .nav-item[data-location='cloud'] svg {
-  color: var(--brand);
-}
 .nav-attention, .nav-unread {
   position: absolute;
   right: 10px;

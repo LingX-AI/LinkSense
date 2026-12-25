@@ -634,6 +634,29 @@ test('a terminal status change refreshes turn metrics and releases changes while
   assert.equal(next.messages.at(-1)?.status, 'error')
 })
 
+test('a finished turn stays busy while a queued message is about to auto-start', () => {
+  const detail = runningDetail()
+  const queued = {
+    ...transcriptFromCloud(detail),
+    queuedMessages: [{ id: 'queued-1', text: 'next', status: 'waiting_previous_turn' as const, attachmentCount: 0, canRecall: true }],
+  }
+  const terminal: ConversationEvent = {
+    ...eventBase, event_type: 'conversation.status.changed',
+    payload: { schema_version: 1, turn_id: turnId, turn_status: 'completed', conversation_execution_status: 'completed' },
+  }
+  const next = applyCloudEvent(queued, terminal)
+  assert.equal(next.busy, true)
+  assert.equal(next.status, 'pending')
+  assert.equal(next.activeTurnId, null)
+
+  const started = applyCloudEvent(next, {
+    ...eventBase, event_type: 'conversation.status.changed',
+    payload: { schema_version: 1, turn_id: 'turn-queued-2', turn_status: 'running', conversation_execution_status: 'running' },
+  })
+  assert.equal(started.busy, true)
+  assert.equal(started.activeTurnId, 'turn-queued-2')
+})
+
 function fileChange(
   itemId = 'patch-1',
   status: 'completed' | 'failed' | 'declined' = 'completed',

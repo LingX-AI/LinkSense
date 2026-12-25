@@ -91,6 +91,18 @@ function quickCommands(
   return quick.slice(0, limit)
 }
 
+export interface ComposerCommandPickerLabels {
+  skillsHeading?: string
+  commandsHeading?: string
+  allSkills?: string
+  allMatchingSkills?: string
+  allCommands?: string
+  allMatchingCommands?: string
+  empty?: string
+  loading?: string
+  aria?: string
+}
+
 interface Options {
   text: string
   onTextChange: (text: string) => void
@@ -100,11 +112,12 @@ interface Options {
   agent: AgentId | null
   enabled: boolean
   loading: boolean
+  labels?: ComposerCommandPickerLabels
   onCommand?: (command: DesktopCommand, argument: string) => boolean
 }
 
 export function useComposerCommands({
-  text, onTextChange, input, anchor, commands, agent, enabled, loading, onCommand,
+  text, onTextChange, input, anchor, commands, agent, enabled, loading, labels, onCommand,
 }: Options) {
   const { t } = useTranslation()
   const listId = useId()
@@ -258,9 +271,17 @@ export function useComposerCommands({
   }
 
   const descriptionId = listId + '-details'
-  const browseLabel = (group: CommandGroup) => group === 'skills'
-    ? t(hasQuery ? 'chat.composer.allMatchingSkills' : 'chat.composer.allSkills')
-    : t(hasQuery ? 'chat.composer.allMatchingCommands' : 'chat.composer.allCommands')
+  const browseLabel = (group: CommandGroup) => {
+    const matching = group === 'skills' ? labels?.allMatchingSkills : labels?.allMatchingCommands
+    const all = group === 'skills' ? labels?.allSkills : labels?.allCommands
+    return hasQuery && matching
+      ? matching
+      : all ?? t(group === 'skills'
+        ? hasQuery ? 'chat.composer.allMatchingSkills' : 'chat.composer.allSkills'
+        : hasQuery ? 'chat.composer.allMatchingCommands' : 'chat.composer.allCommands')
+  }
+  const skillsHeading = labels?.skillsHeading ?? t('chat.composer.skillsHeading')
+  const commandsHeading = labels?.commandsHeading ?? t('chat.composer.commandsHeading')
 
   const renderCommand = (command: DesktopCommand) => {
     const key = commandName(command)
@@ -272,7 +293,7 @@ export function useComposerCommands({
         aria-selected={selected} aria-describedby={selected && preview ? descriptionId : undefined}
         onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(key)}
         onClick={() => choose(command)}>
-        <span>{displayCommandName(command)}</span>
+        <span>{command.label ?? displayCommandName(command)}</span>
         {command.aliases?.[0] && <small>{commandName({ ...command, name: command.aliases[0] })}</small>}
       </Button>
     )
@@ -312,10 +333,10 @@ export function useComposerCommands({
                 </div>
               )}
               <div id={listId} className={COMMAND_LIST_CLASS} role="listbox"
-                aria-label={t('chat.composer.commandsAria')} aria-busy={loading && !commands.length}>
+                aria-label={labels?.aria ?? t('chat.composer.commandsAria')} aria-busy={loading && !commands.length}>
                 {!browse && skillItems.length > 0 && (
                   <>
-                    <div className={COMPOSER_HEADING_CLASS} role="presentation">{t('chat.composer.skillsHeading')}</div>
+                    <div className={COMPOSER_HEADING_CLASS} role="presentation">{skillsHeading}</div>
                     {skillItems.map(renderCommand)}
                     {skillHasMore && renderBrowse('skills')}
                   </>
@@ -326,7 +347,7 @@ export function useComposerCommands({
                 )}
                 {!browse && commandItems.length > 0 && (
                   <>
-                    <div className={COMPOSER_HEADING_CLASS} role="presentation">{t('chat.composer.commandsHeading')}</div>
+                    <div className={COMPOSER_HEADING_CLASS} role="presentation">{commandsHeading}</div>
                     {commandItems.map(renderCommand)}
                     {commandHasMore && renderBrowse('commands')}
                   </>
@@ -334,7 +355,9 @@ export function useComposerCommands({
                 {browse === 'commands' && commandItems.map(renderCommand)}
               </div>
               {!rows.length && <div className={COMMAND_EMPTY_CLASS} role="status">
-                {t(loading && !commands.length ? 'chat.composer.loadingCommands' : 'chat.composer.noCommands')}
+                {loading && !commands.length
+                  ? labels?.loading ?? t('chat.composer.loadingCommands')
+                  : labels?.empty ?? t('chat.composer.noCommands')}
               </div>}
             </div>
             <div className="relative min-w-0 min-h-0">
@@ -345,7 +368,7 @@ export function useComposerCommands({
                   exit={{ opacity: 0, x: -3 }}
                   transition={motionTransition.fast}>
                   <div className={COMMAND_PREVIEW_CLASS} id={descriptionId}>
-                    <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
+                    <strong>{preview.label ?? commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
                     {preview.description && <p>{preview.description}</p>}
                     {preview.input?.hint && <code>{preview.input.hint}</code>}
                   </div>

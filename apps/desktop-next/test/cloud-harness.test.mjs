@@ -259,8 +259,11 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   })
   await page.locator('.composer-add-trigger').click()
   await page.locator('[data-cloud-add="resources"]').click()
+  await page.waitForFunction(() => window.calls.includes('skills'))
+  assert.equal(await page.locator('.cloud-resource-types').count(), 1)
+  assert.equal(await page.locator('.cloud-resource-types button').count(), 2)
+  await page.locator('.cloud-resource-types button').filter({ hasText: 'Resource library' }).click()
   await page.waitForFunction(() => window.calls.includes('knowledge'))
-  assert.equal(await page.locator('.cloud-resource-types').count(), 0)
   await page.keyboard.press('Escape')
   await input.fill('Review this')
   await page.locator('.cloud-file-input').setInputFiles({
@@ -275,15 +278,25 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   assert.equal(await page.locator('.cloud-draft-agent, .session-agent').count(), 0)
   await page.getByRole('alert').filter({ hasText: 'DeepSeek Harness' }).waitFor()
   assert.equal(await draftText(), 'Review this')
-  assert.deepEqual(await page.evaluate(() => window.calls), ['knowledge'])
+  assert.deepEqual(await page.evaluate(() => window.calls), ['skills', 'knowledge'])
   await send.click()
   await page.waitForFunction(() => window.calls.includes('send'))
-  assert.deepEqual(await page.evaluate(() => window.calls), ['knowledge', 'upload', 'send'])
+  assert.deepEqual(await page.evaluate(() => window.calls), ['skills', 'knowledge', 'upload', 'send'])
   await open('server=codex&assigned=pi')
   await page.evaluate(() => {
-    window.linksense.linksenseCapabilities = async () => ({ items: [{
-      id: crypto.randomUUID(), type: 'skill', name: 'Draft helper', status: 'active', preference_status: 'enabled',
-    }] })
+    const id = crypto.randomUUID()
+    window.skillId = id
+    window.sentInputs = []
+    Object.assign(window.linksense, {
+      linksenseCapabilities: async () => ({ items: [{
+        id, type: 'skill', name: 'Draft helper', slug: 'draft-helper', display_name: 'Draft helper',
+        description: 'Helps with drafts', status: 'active', preference_status: 'enabled',
+      }] }),
+      linksenseCloudSend: async input => {
+        window.sentInputs.push(input)
+        return { status: 'running', turnId: 'test-skill' }
+      },
+    })
   })
   await page.locator('.composer-add-trigger').click()
   await page.locator('[data-cloud-add="resources"]').click()
@@ -291,13 +304,85 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await page.keyboard.press('Escape')
   await input.fill('Review this selection')
   await send.click()
+  await page.getByRole('alert').filter({ hasText: 'Pi' }).waitFor()
   assert.equal(await page.locator('.cloud-draft-agent, .session-agent').count(), 0)
-  const unsupported = page.locator('.cloud-resource-chips button.is-unavailable')
-  await unsupported.waitFor()
-  assert.ok(await send.isDisabled())
-  await unsupported.click()
+  await page.locator('.cloud-resource-chips button').filter({ hasText: 'Draft helper' }).waitFor()
+  assert.equal(await page.locator('.cloud-resource-chips button.is-unavailable').count(), 0)
   assert.equal(await draftText(), 'Review this selection')
   assert.ok(await send.isEnabled())
+  await send.click()
+  await page.waitForFunction(() => window.sentInputs.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.sentInputs[0].priorityCapabilityIds), [window.skillId])
+  assert.deepEqual(errors, [])
+})
+
+test('cloud slash commands list cloud resources and attach skills and knowledge on any harness', async t => {
+  const { page, open, errors } = await startPreview(t)
+  await open('server=pi')
+  await page.evaluate(() => {
+    const skillId = '00000000-0000-4000-8000-000000000701'
+    const knowledgeId = '00000000-0000-4000-8000-000000000702'
+    window.slashCalls = { sent: [] }
+    Object.assign(window.linksense, {
+      linksenseCapabilities: async () => ({ items: [{
+        id: skillId, type: 'skill', name: 'report-helper', slug: 'report-helper',
+        display_name: 'Report helper', description: 'Build and review reports',
+        status: 'active', preference_status: 'enabled', logo_url: null,
+        is_builtin: false, can_delete: false, created_at: null, updated_at: null,
+      }] }),
+      linksenseKnowledgeSearchAvailable: async () => true,
+      linksenseKnowledge: async () => ({
+        items: [{
+          id: knowledgeId, name: 'Policies', description: null, source_type: 'local',
+          lifecycle_status: 'active', availability_status: 'enabled',
+          owner: { id: skillId, name: 'Fixture' }, is_owner: true, access_sources: [],
+          document_count: 1, ready_document_count: 1, storage_used_bytes: 10,
+          storage_quota_bytes: 1000, archived_at: null, updated_at: '2026-12-10T11:58:00.000Z',
+          permissions: { view_content: true, archive: false, restore: false, delete: false },
+        }],
+        nextCursor: null,
+      }),
+      linksenseCloudSend: async input => {
+        window.slashCalls.sent.push(input)
+        return { status: 'running', turnId: '00000000-0000-4000-8000-000000000703' }
+      },
+    })
+    window.skillId = skillId
+    window.knowledgeId = knowledgeId
+  })
+  const input = page.getByRole('textbox', { name: 'Message the cloud agent', exact: true })
+  const list = page.getByRole('listbox', { name: 'Cloud skills, knowledge bases and commands', exact: true })
+  await page.locator('.composer-add-trigger').click()
+  await page.locator('[data-cloud-add="resources"]').click()
+  await page.locator('.cloud-resource-types button').filter({ hasText: 'Resource library' }).waitFor()
+  await page.locator('.cloud-resource-choices button').filter({ hasText: 'Report helper' }).waitFor()
+  await page.keyboard.press('Escape')
+  await input.fill('/')
+  await list.waitFor()
+  await list.getByText('Report helper', { exact: true }).waitFor()
+  await list.getByText('Policies', { exact: true }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.locator('.cloud-resource-chips button').filter({ hasText: 'Report helper' }).waitFor()
+  assert.equal(await page.locator('.cloud-resource-chips button').count(), 1)
+  await input.fill('/')
+  await list.getByText('Policies', { exact: true }).click()
+  await page.locator('.cloud-resource-chips button').filter({ hasText: 'Policies' }).waitFor()
+  assert.equal(await page.locator('.cloud-resource-chips button').count(), 2)
+  await input.fill('Summarize the policies')
+  await page.locator('.cloud-send').click()
+  await page.waitForFunction(() => window.slashCalls.sent.length === 1)
+  assert.deepEqual(await page.evaluate(() => {
+    const sent = window.slashCalls.sent[0]
+    return {
+      text: sent.text,
+      priorityCapabilityIds: sent.priorityCapabilityIds,
+      knowledgeBaseIds: sent.knowledgeBaseIds,
+    }
+  }), {
+    text: 'Summarize the policies',
+    priorityCapabilityIds: ['00000000-0000-4000-8000-000000000701'],
+    knowledgeBaseIds: ['00000000-0000-4000-8000-000000000702'],
+  })
   assert.deepEqual(errors, [])
 })
 

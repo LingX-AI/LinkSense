@@ -20,9 +20,12 @@ export type DesktopCommandAction =
   | 'export'
   | 'rewind'
   | 'fork'
+  | 'cloud-resource'
 
 export interface DesktopCommand extends AvailableCommand {
   action?: DesktopCommandAction
+  /** Human-facing name shown in the picker when the invocation name is synthetic. */
+  label?: string
 }
 
 export interface DesktopCommandContext {
@@ -290,19 +293,20 @@ const searchName = (name: string) => name.replace(/^[$/]/u, '').toLowerCase()
 const joinName = (name: string) => name.replace(/[-_:]/gu, '')
 
 export function filterCommands(
-  commands: readonly AvailableCommand[],
+  commands: readonly DesktopCommand[],
   prefix: '/' | '$',
   query: string,
-): { commands: readonly AvailableCommand[]; highlightFirst: boolean } {
+): { commands: readonly DesktopCommand[]; highlightFirst: boolean } {
   const available = prefix === '$' ? commands.filter(command => command.name.startsWith('$')) : commands
   if (!query) return { commands: available, highlightFirst: true }
   const term = query.toLowerCase()
   const joined = joinName(term) || term
   const matches = available.flatMap(command => {
     const name = searchName(command.name)
+    const labels = command.label ? [searchName(command.label)] : []
     const aliases = command.aliases?.map(searchName) ?? []
-    const names = [name, ...aliases]
-    if (name === term) return [{ command, rank: 0 }]
+    const names = [name, ...labels, ...aliases]
+    if (name === term || labels.includes(term)) return [{ command, rank: 0 }]
     if (aliases.includes(term)) return [{ command, rank: 1 }]
     if (names.some(candidate => joinName(candidate).startsWith(joined))) return [{ command, rank: 2 }]
     if (names.some(candidate => candidate.split(/[-_:]/u).some(word => word.startsWith(term)))) {
