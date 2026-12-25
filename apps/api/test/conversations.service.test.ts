@@ -3490,6 +3490,87 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(result.conversation.execution_status).toBe("running");
   });
 
+  it("restores harness tool starts outside the recent event window without expanding the SSE snapshot", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({ lastTurnStatus: "completed" }));
+    fixture.prisma.conversationTurn.findMany.mockResolvedValueOnce([turnRow({ id: TURN_ID, status: "completed" })]);
+    const action = { schema_version: 1, action: "working_in_workspace", safe_summary: "working_in_workspace" };
+    const tool = (sequence: number) => eventRow({
+      id: "50000000-0000-4000-8000-" + String(sequence).padStart(12, "0"),
+      sequenceNo: BigInt(sequence), turnId: TURN_ID, sseEventId: `${CONVERSATION_ID}:${sequence}`,
+      eventType: sequence % 2 ? "conversation.tool.started" : "conversation.tool.completed",
+      payloadJson: { ...action, item_id: "harness-tool:" + Math.ceil(sequence / 2) },
+    });
+    fixture.prisma.conversationEvent.findMany
+      .mockResolvedValueOnce(Array.from({ length: 200 }, (_, i) => tool(201 - i)))
+      .mockImplementation(async (query?: { where?: { sequenceNo?: { lt?: bigint } } }) =>
+        query?.where?.sequenceNo?.lt === 2n ? [tool(1)] : []);
+    const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
+    expect(result.events).toHaveLength(200);
+    expect(result.activities).toHaveLength(201);
+    expect(result.activities[0]).toMatchObject({ type: "conversation.tool.started", sequence_no: 1 });
+    expect(fixture.prisma.conversationEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        conversationId: CONVERSATION_ID, turnId: { in: [TURN_ID] }, sequenceNo: { lt: 2n },
+        eventType: { in: ["conversation.tool.started", "conversation.tool.completed"] },
+        visibility: { in: ["user_visible", "user_collapsed"] },
+      },
+      take: 1800,
+    }));
+  });
+
+  it("resumes a running harness before its first delta even after later tool events", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({ lastTurnStatus: "running" }));
+    fixture.prisma.conversationTurn.findMany.mockResolvedValueOnce([turnRow({ id: TURN_ID, status: "running" })]);
+    const activity = eventRow({
+      turnId: TURN_ID, sequenceNo: 804n, sseEventId: `${CONVERSATION_ID}:804`,
+      eventType: "conversation.tool.completed",
+      payloadJson: {
+        schema_version: 1, item_id: "harness-tool:call-1", action: "working_in_workspace",
+        safe_summary: "working_in_workspace", tool_activity: "search", tool_outcome: "failed",
+      },
+    });
+    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([activity]);
+    fixture.prisma.conversationEvent.findFirst.mockImplementation(async (query?: { where?: { eventType?: string } }) =>
+      query?.where?.eventType === "conversation.message.delta"
+        ? eventRow({ turnId: TURN_ID, sequenceNo: 800n })
+        : null);
+    const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
+    expect(result.last_event_id).toBe(`${CONVERSATION_ID}:799`);
+    expect(result.activities).toMatchObject([{
+      turn_id: TURN_ID, sequence_no: 804, tool_activity: "search", tool_outcome: "failed",
+    }]);
+    expect(fixture.prisma.conversationEvent.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ conversationId: CONVERSATION_ID, turnId: TURN_ID, eventType: "conversation.message.delta" }),
+      orderBy: { sequenceNo: "asc" },
+    }));
+  });
+
+  it("reconciles a harness terminal committed during the detail read and replays the missed answer", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({ lastTurnStatus: "running" }));
+    fixture.prisma.conversationTurn.findMany.mockResolvedValueOnce([turnRow({ id: TURN_ID, status: "running" })]);
+    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([
+      eventRow({
+        id: "50000000-0000-4000-8000-000000000090",
+        turnId: TURN_ID, sequenceNo: 900n, sseEventId: `${CONVERSATION_ID}:900`,
+        eventType: "conversation.message.completed",
+        payloadJson: { schema_version: 1, role: "assistant", message_id: "50000000-0000-4000-8000-000000000091", item_id: TURN_ID },
+      }),
+      eventRow({
+        turnId: TURN_ID, sequenceNo: 901n, sseEventId: `${CONVERSATION_ID}:901`,
+        eventType: "conversation.status.changed",
+        payloadJson: { schema_version: 1, turn_id: TURN_ID, turn_status: "failed", conversation_execution_status: "failed", error_code: "model_provider_timeout" },
+      }),
+    ]);
+    const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
+    expect(result.conversation.execution_status).toBe("failed");
+    expect(result).not.toHaveProperty("running_turn");
+    expect(result.turns).toMatchObject([{ id: TURN_ID, status: "failed", error_code: "model_provider_timeout" }]);
+    expect(result.last_event_id).toBe(`${CONVERSATION_ID}:899`);
+  });
+
   it("uses a native terminal event to correct a stale running detail row", async () => {
     const fixture = await conversationFixture();
     const activeTurn = turnRow({

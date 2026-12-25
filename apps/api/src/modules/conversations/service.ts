@@ -1,6 +1,9 @@
 import {
   aiHarnessCapabilities,
   aiHarnessKindSchema,
+  harnessToolFieldsSchema,
+  harnessFailureCodeSchema,
+  maxHarnessToolEvents,
   DEFAULT_AI_HARNESS,
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
@@ -2602,19 +2605,16 @@ export class ConversationService {
       ),
       [...latestPlanEvents, ...reasoningEvents],
     );
-    // Event ingestion commits the native terminal notification and the local
-    // turn transition atomically. Detail reads span several independent
-    // projections, so a request crossing that commit can otherwise combine a
-    // stale `running` turn row with a newer `turn/completed` cursor. Ground the
-    // lifecycle in the native event whenever it is present; this also prevents
-    // returning a cursor that permanently skips the completion on re-entry.
-    const terminalStatusByTurnId = indexNativeTerminalTurnStatuses(detailEvents);
+    // The turn and terminal event are committed together but read in separate queries.
+    // Never advance the resume cursor beyond a transition the detail hasn't applied.
+    const terminalStatusByTurnId = indexTerminalTurnStatuses(detailEvents);
     const projectedTurns = turns.map((turn) => {
       const terminal = terminalStatusByTurnId.get(turn.id);
       return terminal
         ? {
             ...turn,
             status: terminal.status,
+            ...(terminal.errorCode ? { errorCode: terminal.errorCode } : {}),
             completedAt:
               terminal.status === "interrupted"
                 ? turn.completedAt
@@ -2673,9 +2673,27 @@ export class ConversationService {
                 latestTurn.status === "interrupted")
             ? latestTurn.status
             : (conversation.lastTurnStatus ?? "idle");
-    const runningResumeAnchor = runningTurn
-      ? selectRunningResumeAnchor(detailEvents, runningTurn.id)
-      : undefined;
+    let runningResumeCursor: string | undefined;
+    if (runningTurn) {
+      const anchor = selectRunningResumeAnchor(detailEvents, runningTurn.id);
+      runningResumeCursor = anchor?.sseEventId;
+      if (anchor && !runningTurn.codexTurnId && !runningTurn.codexThreadId) {
+        // Harness drafts have no item/started marker. A later tool event must
+        // not move the cursor past the omitted beginning of a streamed reply.
+        const firstDelta = await this.prisma.conversationEvent.findFirst({
+          where: {
+            conversationId,
+            turnId: runningTurn.id,
+            eventType: "conversation.message.delta",
+            sequenceNo: { lt: anchor.sequenceNo },
+            visibility: { in: ["user_visible", "user_collapsed"] },
+          },
+          orderBy: { sequenceNo: "asc" },
+          select: { sequenceNo: true },
+        });
+        if (firstDelta) runningResumeCursor = cursorBefore(conversationId, firstDelta.sequenceNo);
+      }
+    }
     const terminalResumeCursor = runningTurn
       ? undefined
       : selectTerminalResumeCursor(
@@ -2684,6 +2702,25 @@ export class ConversationService {
           new Set(messages.map((message) => message.id)),
         );
     const projectedEvents = detailEvents.map(projectStoredEvent);
+    // Keep the main event window bounded. Only fetch older, scoped tool
+    // activities when a long history can have split a start/result pair.
+    const oldestRecent = events.at(-1);
+    const harnessTurnIds = messageTurns
+      .filter((turn) => turn.codexTurnId === null && turn.codexThreadId === null)
+      .map((turn) => turn.id);
+    const activityEvents = events.length === CONVERSATION_DETAIL_EVENT_LIMIT && oldestRecent && harnessTurnIds.length
+      ? mergeConversationDetailEvents(detailEvents, await this.prisma.conversationEvent.findMany({
+          where: {
+            conversationId,
+            turnId: { in: harnessTurnIds },
+            visibility: visibleEventScope.visibility,
+            sequenceNo: { lt: oldestRecent.sequenceNo },
+            eventType: { in: ["conversation.tool.started", "conversation.tool.completed"] },
+          },
+          orderBy: { sequenceNo: "desc" },
+          take: maxHarnessToolEvents - events.length,
+        }))
+      : detailEvents;
     return {
       conversation: {
         ...projectConversation(
@@ -2738,13 +2775,13 @@ export class ConversationService {
             // agentMessage start when present so the active item is rebuilt
             // from its first text delta instead of from a later durable event.
             last_event_id:
-              runningResumeAnchor?.sseEventId ?? `${conversationId}:0`,
+              runningResumeCursor ?? `${conversationId}:0`,
           }
         : terminalResumeCursor
           ? { last_event_id: terminalResumeCursor }
           : {}),
       turn_file_change_counts: turnFileChangeCounts,
-      activities: detailEvents
+      activities: activityEvents
         .map(projectActivity)
         .filter((value) => value !== null),
     };
@@ -8686,18 +8723,29 @@ function isSupersededPlanOutputMissingEvent(
   );
 }
 
-type NativeTerminalTurnStatus = {
+type TerminalTurnStatus = {
+  errorCode?: string;
   status: (typeof TERMINAL_TURN_STATUSES)[number];
   completedAt: Date;
 };
 
-function indexNativeTerminalTurnStatuses(
+function indexTerminalTurnStatuses(
   detailEvents: readonly ConversationDetailEventRow[],
-): ReadonlyMap<string, NativeTerminalTurnStatus> {
-  const statuses = new Map<string, NativeTerminalTurnStatus>();
+): ReadonlyMap<string, TerminalTurnStatus> {
+  const statuses = new Map<string, TerminalTurnStatus>();
   for (const event of detailEvents) {
-    if (event.eventType !== "turn/completed" || !event.turnId) continue;
+    if (!event.turnId) continue;
     const payload = asRecord(event.payloadJson);
+    if (event.eventType === "conversation.status.changed") {
+      const status = payload.turn_status;
+      if (payload.turn_id === event.turnId &&
+          (status === "completed" || status === "failed" || status === "interrupted")) {
+        const code = status === "failed" && harnessFailureCodeSchema.safeParse(payload.error_code).data;
+        statuses.set(event.turnId, { status, completedAt: event.createdAt, ...(code ? { errorCode: code } : {}) });
+      }
+      continue;
+    }
+    if (event.eventType !== "turn/completed") continue;
     if (
       payload.source !== "codex_app_server" ||
       payload.method !== "turn/completed"
@@ -8717,15 +8765,23 @@ function indexNativeTerminalTurnStatuses(
   return statuses;
 }
 
+function cursorBefore(conversationId: string, sequenceNo: bigint): string {
+  return `${conversationId}:${sequenceNo > 0n ? sequenceNo - 1n : 0n}`;
+}
+
 function selectTerminalResumeCursor(
   conversationId: string,
   detailEvents: readonly ConversationDetailEventRow[],
   projectedMessageIds: ReadonlySet<string>,
 ): string | undefined {
   for (const event of detailEvents) {
-    if (event.eventType !== "item/completed") continue;
     const payload = asRecord(event.payloadJson);
+    if (event.eventType === "conversation.message.completed" && payload.role === "assistant" &&
+        typeof payload.message_id === "string" && !projectedMessageIds.has(payload.message_id)) {
+      return cursorBefore(conversationId, event.sequenceNo);
+    }
     if (
+      event.eventType !== "item/completed" ||
       payload.source !== "codex_app_server" ||
       payload.method !== "item/completed"
     ) {
@@ -8740,9 +8796,7 @@ function selectTerminalResumeCursor(
     ) {
       continue;
     }
-    const beforeMissingProjection =
-      event.sequenceNo > 0n ? event.sequenceNo - 1n : 0n;
-    return `${conversationId}:${beforeMissingProjection}`;
+    return cursorBefore(conversationId, event.sequenceNo);
   }
   return detailEvents.at(-1)?.sseEventId;
 }
@@ -9907,6 +9961,7 @@ function projectStoredEvent(row: StoredConversationEvent) {
 }
 
 function projectActivity(row: {
+  sequenceNo: bigint;
   id: string;
   turnId: string | null;
   eventType: string;
@@ -9927,9 +9982,11 @@ function projectActivity(row: {
     return null;
   }
   const payload = asRecord(row.payloadJson);
+  const isTool = row.eventType === "conversation.tool.started" || row.eventType === "conversation.tool.completed";
   return {
     id: row.id,
     turn_id: row.turnId,
+    ...(isTool ? { sequence_no: Number(row.sequenceNo), ...harnessToolFieldsSchema.parse(payload) } : {}),
     item_id: typeof payload.item_id === "string" ? payload.item_id : undefined,
     type: row.eventType,
     action: typeof payload.action === "string" ? payload.action : undefined,
