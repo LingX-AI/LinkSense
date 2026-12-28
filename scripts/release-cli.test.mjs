@@ -1590,7 +1590,8 @@ describe("release management CLI", { concurrency: 4 }, () => {
         ["convert", "--to", "--check", "--to", "core"],
         ["convert", "--to", "full", "--to", "core", "--check"],
       ]) {
-        const invalid = await runCli(fixture, arguments_, { input: "convert\n" })
+        // Keep a write pending when argument validation closes stdin.
+        const invalid = await runCli(fixture, arguments_, { input: "convert\n".padEnd(1024 * 1024) })
         assert.equal(invalid.status, 64, `${JSON.stringify(arguments_)}: ${invalid.stderr}`)
         assert.equal(invalid.stdout, "")
         assert.match(invalid.stderr, /Invalid command arguments/u)
@@ -3120,6 +3121,9 @@ function runCli(fixture, arguments_, options = {}) {
     })
     child.stderr.on("data", (chunk) => {
       stderr += chunk
+    })
+    child.stdin.on("error", (error) => {
+      if (error.code !== "EPIPE") reject(error)
     })
     child.once("error", reject)
     child.once("close", (status, signal) => {
