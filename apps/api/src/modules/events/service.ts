@@ -35,6 +35,7 @@ import {
   type PrismaClient,
 } from "../../generated/prisma/client.js";
 import {
+  RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE,
   isRunningTurnCapacityReady,
   type LinkSenseRedis,
   type RunningTurnRecoveryAttempt,
@@ -3856,7 +3857,7 @@ function runningTurnRecoveryFailureReason(error: unknown): string {
     return "RUNNING_TURN_RECOVERY_START_INTENT_FAILED";
   }
   if (error instanceof AppError && error.code === "RUNNER_UNAVAILABLE") {
-    return "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE";
+    return RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE;
   }
   if (error instanceof Error && error.name === "RedisUnavailableError") {
     return "RUNNING_TURN_RECOVERY_REDIS_UNAVAILABLE";

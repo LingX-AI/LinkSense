@@ -1308,7 +1308,8 @@ export class KnowledgeProcessingScheduler {
           KnowledgeProcessingJob,
           void,
           KnowledgeProcessingStage
-        >(name(stage), (job) => this.processQueueJob(stage, job, lane), {
+        >(name(stage), (job, _token, queueSignal) =>
+          this.processQueueJob(stage, job, lane, queueSignal), {
           connection: this.connection,
           concurrency: this.concurrency[stage],
           // `attempts` does not count stalled executions. Cap every actual
@@ -1318,6 +1319,9 @@ export class KnowledgeProcessingScheduler {
           // failed event that can converge the PostgreSQL lifecycle.
           maxStartedAttempts: KNOWLEDGE_PROCESSING_MAX_ATTEMPTS,
           maxStalledCount: KNOWLEDGE_PROCESSING_MAX_ATTEMPTS,
+        });
+        worker.on("lockRenewalFailed", (jobIds) => {
+          for (const jobId of jobIds) worker.cancelJob(jobId);
         });
         worker.on("failed", (failedJob, error) => {
           if (!failedJob || !isBullMqOuterAttemptLimitFailure(error.message)) {
@@ -1453,6 +1457,7 @@ export class KnowledgeProcessingScheduler {
     stage: KnowledgeProcessingStage,
     queueJob: Job<KnowledgeProcessingJob, void, KnowledgeProcessingStage>,
     lane: KnowledgeProcessingQueueLane,
+    queueSignal?: AbortSignal,
   ): Promise<void> {
     const parsedJob = persistedProcessingJobSchema.safeParse(queueJob.data);
     if (!parsedJob.success) {
@@ -1466,29 +1471,34 @@ export class KnowledgeProcessingScheduler {
     const job = parsedJob.data;
     const key = documentGenerationKey(job);
     const controller = new AbortController();
+    const signal = queueSignal
+      ? AbortSignal.any([controller.signal, queueSignal])
+      : controller.signal;
     const keyControllers = this.activeControllers.get(key) ?? new Set<AbortController>();
     keyControllers.add(controller);
     this.activeControllers.set(key, keyControllers);
     try {
+      signal.throwIfAborted();
       if (stage === "indexing") {
         await this.documentLock.runExclusive(
           job.documentId,
           (lockSignal) => this.processor.process(job, stage, lockSignal),
-          controller.signal,
+          signal,
         );
       } else {
-        await this.processor.process(job, stage, controller.signal);
+        await this.processor.process(job, stage, signal);
       }
-      if (controller.signal.aborted) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
-      }
+      signal.throwIfAborted();
       const next = nextStage(stage);
       if (next && (await this.state.isCurrentGeneration(job))) {
+        signal.throwIfAborted();
         await this.requiredQueue(next, this.queuesForLane(lane)).add(next, job, {
           jobId: queueJobId(job, next),
         });
       }
     } catch (error) {
+      // The stalled-job checker owns recovery once this attempt has lost its queue lock.
+      queueSignal?.throwIfAborted();
       const stable = normalizeQueueProcessingFailure(error, controller.signal);
       // A checkpoint mismatch can also report cancellation while the document
       // is still processing. Only skip failure settlement for an inactive job.
@@ -1499,6 +1509,7 @@ export class KnowledgeProcessingScheduler {
       ) {
         throw new UnrecoverableError(stable.code);
       }
+      queueSignal?.throwIfAborted();
       const exhausted = isKnowledgeProcessingAttemptExhausted({
         attemptsMade: queueJob.attemptsMade,
         attemptsStarted: queueJob.attemptsStarted,

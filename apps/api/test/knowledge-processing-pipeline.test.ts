@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises"
 import { Readable } from "node:stream"
+import { setTimeout as delay } from "node:timers/promises"
 
+import { Queue, type Processor, type QueueOptions, type WorkerOptions } from "bullmq"
 import { describe, expect, it, vi } from "vitest"
 
 import { DoclingServeClient } from "../src/modules/knowledge-processing/docling.js"
@@ -16,6 +18,7 @@ import type { KnowledgeOfficeDocumentConverter } from "../src/modules/knowledge-
 import {
   convergeOuterWorkerFailure,
   KnowledgePipelineProcessor,
+  KnowledgeProcessingScheduler,
   knowledgeProcessingStageSchema,
   nextStage,
   quarantineInvalidPersistedJob,
@@ -39,6 +42,32 @@ import {
   type ModelUsageCapture,
   type ModelUsageRecorder,
 } from "../src/modules/usage/model-usage.js"
+import { createRedisFixture } from "./fixtures/redis.js"
+
+const redisFixture = vi.hoisted(() => ({ socket: "" }))
+
+vi.mock("bullmq", async (importOriginal) => {
+  const bullmq = await importOriginal<typeof import("bullmq")>()
+  return {
+    ...bullmq,
+    Queue: class extends bullmq.Queue {
+      constructor(name: string, options: QueueOptions) {
+        super(name, { ...options, connection: { path: redisFixture.socket } })
+      }
+    },
+    Worker: class extends bullmq.Worker {
+      constructor(name: string, process: Processor, options: WorkerOptions) {
+        super(name, process, {
+          ...options,
+          connection: { path: redisFixture.socket, maxRetriesPerRequest: null },
+          lockDuration: 1_000,
+          lockRenewTime: 100,
+          stalledInterval: 150,
+        })
+      }
+    },
+  }
+})
 
 const ids = {
   knowledgeBase: "00000000-0000-4000-8000-000000000001",
@@ -99,6 +128,67 @@ describe("knowledge processing pipeline", () => {
       null,
     ])
   })
+
+  it.each(["parsing", "chunking"] as const)(
+    "drains the %s queue after lock loss without settling the abandoned attempt",
+    async (stage) => {
+      const redis = await createRedisFixture()
+      const socket = redis.client.options.path
+      if (!socket) throw new Error("Redis fixture did not provide a Unix socket")
+      redisFixture.socket = socket
+
+      const state = stateStore()
+      const first = job({ startStage: stage })
+      const next = job({ startStage: stage, documentId: "00000000-0000-4000-8000-000000000006" })
+      const unblock = new AbortController()
+      const pipeline = processor({ state, workspace: memoryWorkspace() })
+      let firstStarted = false
+      let abandonedSignal: AbortSignal | undefined
+      vi.spyOn(pipeline, "process").mockImplementation(async (input, currentStage, signal) => {
+        if (currentStage === stage && input.documentId === first.documentId && !firstStarted) {
+          firstStarted = true
+          abandonedSignal = signal
+          await delay(60_000, undefined, {
+            signal: signal ? AbortSignal.any([signal, unblock.signal]) : unblock.signal,
+          })
+        }
+      })
+      const queue = new Queue(`linksense-knowledge-${stage}`, { connection: { path: socket } })
+      const scheduler = new KnowledgeProcessingScheduler(
+        "redis://fixture.invalid",
+        pipeline,
+        state,
+        { parsing: 1, chunking: 1, image_understanding: 1, parenting: 1, embedding: 1, indexing: 1, activating: 1 },
+        { create: async () => first },
+        immediateDocumentLock(),
+      )
+
+      try {
+        await scheduler.start()
+        await scheduler.enqueueJob(first)
+        await scheduler.enqueueJob(next)
+        await vi.waitFor(() => expect(firstStarted).toBe(true))
+        const [active] = await queue.getActive(0, 0)
+        expect(active?.data).toMatchObject({ documentId: first.documentId })
+        expect(await redis.client.del(queue.toKey(`${active?.id}:lock`))).toBe(1)
+
+        await vi.waitFor(async () => {
+          expect(abandonedSignal?.aborted).toBe(true)
+          expect(await queue.getCompletedCount()).toBe(2)
+        }, { timeout: 2_500 })
+        expect(state.recordRetry).not.toHaveBeenCalled()
+        expect(state.markFailed).not.toHaveBeenCalled()
+      } finally {
+        unblock.abort()
+        try {
+          await Promise.all([scheduler.close(), queue.close()])
+        } finally {
+          await redis.close()
+          redisFixture.socket = ""
+        }
+      }
+    }, 10_000
+  )
 
   it("validates the child, parent, and embedding token budgets", () => {
     expect(validateKnowledgeProcessingJob(job())).toEqual(job())

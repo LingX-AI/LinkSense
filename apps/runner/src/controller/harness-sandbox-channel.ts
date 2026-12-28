@@ -1654,6 +1654,8 @@ export class HarnessWorkerSandbox {
       resolveExit = resolvePromise;
       rejectExit = rejectPromise;
     });
+    // The channel can close before the caller starts waiting for this process.
+    void exit.catch(() => undefined);
     const stdout = new ReadableStream<Uint8Array>({
       start(controller) {
         stdoutController = controller;

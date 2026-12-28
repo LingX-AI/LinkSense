@@ -141,7 +141,7 @@ describe("API startup lifecycle", () => {
           failureStage === "feishu" ||
           failureStage === "weixin" ||
           failureStage === "runner" ||
-          failureStage === "recover" || failureStage === "public-knowledge"
+          failureStage === "public-knowledge"
           ? 0
           : 1,
       );
@@ -170,15 +170,34 @@ describe("API startup lifecycle", () => {
     expect(fixture.recoverRunningTurns).toHaveBeenCalledOnce();
     expect(fixture.startPublicKnowledge).toHaveBeenCalledOnce();
     expect(fixture.startKnowledgeRuntime.mock.invocationCallOrder[0]).toBeLessThan(fixture.startPublicKnowledge.mock.invocationCallOrder[0]!);
-    expect(fixture.recoverRunningTurns.mock.invocationCallOrder[0]).toBeLessThan(fixture.startPublicKnowledge.mock.invocationCallOrder[0]!);
+    expect(fixture.startPublicKnowledge.mock.invocationCallOrder[0]).toBeLessThan(fixture.listen.mock.invocationCallOrder[0]!);
     expect(fixture.listen).toHaveBeenCalledOnce();
     expect(fixture.startRecoveryMonitor).toHaveBeenCalledOnce();
+  });
+
+  it("keeps listening and starts the recovery monitor when Runner recovery is temporarily unavailable", async () => {
+    const fixture = apiLifecycleFixture();
+    fixture.recoverRunningTurns.mockImplementationOnce(async () => {
+      expect(fixture.listen).toHaveBeenCalledOnce();
+      throw Object.assign(new Error("private connection details"), {
+        reasonCode: "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE",
+      });
+    });
+
+    await expect(fixture.lifecycle.start()).resolves.toBeUndefined();
+
+    expect(fixture.startRecoveryMonitor).toHaveBeenCalledOnce();
+    expect(fixture.startupWarningLog).toHaveBeenCalledExactlyOnceWith(
+      { reason_code: "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE" },
+      "Task recovery deferred until Runner is available",
+    );
+    expect(fixture.closeApp).not.toHaveBeenCalled();
   });
 
   it("reports a sanitized startup failure before waiting for resource cleanup", async () => {
     const fixture = apiLifecycleFixture();
     const failure = Object.assign(new Error("private connection details"), {
-      reasonCode: "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE",
+      reasonCode: "RUNNING_TURN_RECOVERY_DATABASE_UNAVAILABLE",
     });
     fixture.recoverRunningTurns.mockRejectedValueOnce(failure);
     let closed = () => {};
@@ -191,7 +210,7 @@ describe("API startup lifecycle", () => {
       expect(fixture.startupLog).not.toHaveBeenCalledWith(expect.objectContaining({ stage: "http" }), "API shutdown stage finished");
       expect(fixture.startupErrorLog).toHaveBeenCalledExactlyOnceWith({
         error_class: "Error",
-        reason_code: "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE",
+        reason_code: "RUNNING_TURN_RECOVERY_DATABASE_UNAVAILABLE",
       }, "API startup failed");
       expect(JSON.stringify(fixture.startupErrorLog.mock.calls)).not.toContain("private connection details");
     } finally {
@@ -200,7 +219,7 @@ describe("API startup lifecycle", () => {
     }
   });
 
-  it("starts recovery before listening and closes successfully only once", async () => {
+  it("listens before resolving persisted task recovery and closes successfully only once", async () => {
     const fixture = apiLifecycleFixture();
 
     await fixture.lifecycle.start();
@@ -250,6 +269,8 @@ describe("API startup lifecycle", () => {
       host: "127.0.0.1",
       port: 4000,
     });
+    expect(fixture.listen.mock.invocationCallOrder[0]).toBeLessThan(fixture.recoverRunningTurns.mock.invocationCallOrder[0]!);
+    expect(fixture.recoverRunningTurns.mock.invocationCallOrder[0]).toBeLessThan(fixture.startRecoveryMonitor.mock.invocationCallOrder[0]!);
     expect(fixture.startRecoveryMonitor).toHaveBeenCalledOnce();
     expect(fixture.closeApp).not.toHaveBeenCalled();
 
@@ -362,6 +383,7 @@ function apiLifecycleFixture() {
   const listen = vi.fn().mockResolvedValue("http://127.0.0.1:4000");
   const closeApp = vi.fn().mockResolvedValue(undefined);
   const startupLog = vi.fn();
+  const startupWarningLog = vi.fn();
   const startupErrorLog = vi.fn();
   const closeJobs = vi.fn().mockResolvedValue(undefined);
   const closePasswordResetMail = vi.fn().mockResolvedValue(undefined);
@@ -369,7 +391,7 @@ function apiLifecycleFixture() {
   const disconnectPrisma = vi.fn().mockResolvedValue(undefined);
   return {
     lifecycle: createApiLifecycle({
-      app: { listen, close: closeApp, log: { info: startupLog, error: startupErrorLog } },
+      app: { listen, close: closeApp, log: { info: startupLog, warn: startupWarningLog, error: startupErrorLog } },
       runner: { waitUntilReady: waitForRunner },
       services: {
         publicKnowledge: { start: startPublicKnowledge, close: closePublicKnowledge },
@@ -425,6 +447,7 @@ function apiLifecycleFixture() {
     recoverRunningTurns,
     waitForRunner,
     startupLog,
+    startupWarningLog,
     startupErrorLog,
     startKnowledgeGovernance,
     closeKnowledgeGovernance,
