@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { streamAiSdkGateway } from '@linksense/ai-adapter/ai-sdk-gateway'
@@ -31,6 +31,7 @@ const maxRequestBody = 64 * 1024 * 1024
 const requestTimeoutMs = 15 * 60_000
 const maxSseEventCharacters = 16 * 1024 * 1024
 const defaultAnthropicMaxTokens = 8_192
+const responsesThinkingSignaturePrefix = 'linksense-responses:'
 const gatewayRequestSchema = z.looseObject({ model: z.string().min(1), stream: z.boolean().nullish() })
 
 type InboundProtocol = 'responses' | 'anthropic-messages'
@@ -462,14 +463,28 @@ function isTranslatableTool(tool: unknown): boolean {
   return tool.type === 'tool_search' || isCallableTool(tool)
 }
 
+function omitResponsesThinking(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body
+  const messages = body.messages.flatMap((message: unknown) => {
+    if (!isRecord(message) || message.role !== 'assistant' || !Array.isArray(message.content)) return [message]
+    const content = message.content.filter((block: unknown) =>
+      !isRecord(block) || block.type !== 'thinking' ||
+      !stringValue(block.signature)?.startsWith(responsesThinkingSignaturePrefix))
+    if (content.length === message.content.length) return [message]
+    return content.length ? [{ ...message, content }] : []
+  })
+  return { ...body, messages }
+}
+
 function translateRequest(
   body: Record<string, unknown>,
   inbound: InboundProtocol,
   provider: ModelProviderConfig,
   model: ModelProviderModel,
+  thinkingSignature: string | undefined,
 ): { body: Record<string, unknown>; context?: ToolCompatibilityContext } {
   const protocol = provider.protocol ?? 'responses'
-  if (inbound === protocol) return { body }
+  if (inbound === protocol) return { body: inbound === 'anthropic-messages' ? omitResponsesThinking(body) : body }
   // Namespace children lose their original type when the shared adapter flattens them.
   if (body.tools !== undefined &&
       (!Array.isArray(body.tools) || (inbound === 'responses' && !body.tools.every(isTranslatableTool)))) {
@@ -478,6 +493,7 @@ function translateRequest(
   const translated = inbound === 'responses' ? translateResponsesRequest(body) : {
     body: anthropicMessagesRequestToResponses(body, {
       includeReasoning: Boolean(model.reasoning) || provider.source === 'magpie',
+      thinkingSignature,
     }),
   }
   const payload = translated.body
@@ -510,12 +526,13 @@ function translateStream(
   protocol: ProviderProtocol,
   inbound: InboundProtocol,
   model: string,
+  thinkingSignature: string | undefined,
 ): AsyncIterable<ResponsesStreamEvent> {
   if (protocol === inbound) return nativeEvents(events, inbound)
   const responses = protocol === 'chat-completions' ? chatCompletionStreamToResponses(events, model, true)
     : protocol === 'anthropic-messages' ? anthropicMessagesStreamToResponses(events, model)
       : nativeEvents(events, 'responses')
-  return inbound === 'responses' ? responses : responsesStreamToAnthropicMessages(responses, model)
+  return inbound === 'responses' ? responses : responsesStreamToAnthropicMessages(responses, model, { thinkingSignature })
 }
 
 function translateResult(
@@ -523,13 +540,14 @@ function translateResult(
   protocol: ProviderProtocol,
   inbound: InboundProtocol,
   model: string,
+  thinkingSignature: string | undefined,
   context?: ToolCompatibilityContext,
 ): Record<string, unknown> {
   if (protocol === inbound) return value
   const result = protocol === 'chat-completions' ? chatCompletionToResponse(value, model)
     : protocol === 'anthropic-messages' ? anthropicMessagesResponseToResponses(value, model)
       : value
-  if (inbound === 'anthropic-messages') return responsesResponseToAnthropicMessages(result, model)
+  if (inbound === 'anthropic-messages') return responsesResponseToAnthropicMessages(result, model, { thinkingSignature })
   const rewritten = context ? rewriteResponsesPayload(result, context) : result
   if (!isRecord(rewritten)) throw new ModelProtocolError('invalid_response')
   return rewritten
@@ -654,6 +672,7 @@ async function writeCompletedResponsesAsSse(
 async function writeAnthropicMessageAsSse(
   response: ServerResponse,
   message: Record<string, unknown>,
+  thinkingSignature: string | undefined,
 ): Promise<void> {
   if (!Array.isArray(message.content) || !message.content.every(isRecord)) throw new ModelProtocolError('invalid_response')
   const content = message.content.filter(block => {
@@ -679,18 +698,26 @@ async function writeAnthropicMessageAsSse(
   })
   let index = 0
   for (const block of content) {
-    if (block.type === 'text') {
-      const text = typeof block.text === 'string' ? block.text : ''
+    if (block.type === 'text' || (thinkingSignature && block.type === 'thinking')) {
+      const kind = block.type
+      const text = stringValue(block[kind]) ?? ''
       await writeSse(response, 'content_block_start', {
         type: 'content_block_start',
         index,
-        content_block: { type: 'text', text: '' },
+        content_block: kind === 'thinking' ? { type: kind, thinking: '', signature: '' } : { type: kind, text: '' },
       })
       if (text !== '') {
         await writeSse(response, 'content_block_delta', {
           type: 'content_block_delta',
           index,
-          delta: { type: 'text_delta', text },
+          delta: { type: `${kind}_delta`, [kind]: text },
+        })
+      }
+      if (kind === 'thinking') {
+        await writeSse(response, 'content_block_delta', {
+          type: 'content_block_delta',
+          index,
+          delta: { type: 'signature_delta', signature: thinkingSignature },
         })
       }
       await writeSse(response, 'content_block_stop', {
@@ -977,7 +1004,12 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
         return
       }
       const streaming = !countOnly && parsed.stream === true
-      const { body: upstreamBody, context } = translateRequest(parsed, inbound, provider, model)
+      // Carry the route marker in the signature field so replay can distinguish upstreams.
+      const thinkingSignature = inbound === 'anthropic-messages' && protocol === 'responses' && provider.source === undefined
+        ? responsesThinkingSignaturePrefix + createHash('sha256')
+          .update(JSON.stringify([provider.id, upstreamUrl(provider, protocol), model.id])).digest('base64url')
+        : undefined
+      const { body: upstreamBody, context } = translateRequest(parsed, inbound, provider, model, thinkingSignature)
       const upstream = await this.fetchUpstream(
         provider, countOnly ? 'count-tokens' : protocol, upstreamBody, signal, request.headers, inbound,
       )
@@ -986,7 +1018,7 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
       if (streaming && isEventStream(contentType)) {
         beginSse(response)
         const events = parseSse(upstream.body, signal)
-        for await (const event of translateStream(events, protocol, inbound, model.id)) {
+        for await (const event of translateStream(events, protocol, inbound, model.id, thinkingSignature)) {
           signal.throwIfAborted()
           const data = context ? rewriteResponsesPayload(event.data, context) : event.data
           if (isRecord(data)) await writeSse(response, event.event, data)
@@ -1009,10 +1041,10 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
         sendJson(response, 200, { input_tokens: count })
         return
       }
-      const result = translateResult(value, protocol, inbound, model.id, context)
+      const result = translateResult(value, protocol, inbound, model.id, thinkingSignature, context)
       if (!streaming) sendJson(response, 200, result)
       else if (inbound === 'responses') await writeCompletedResponsesAsSse(response, result)
-      else await writeAnthropicMessageAsSse(response, result)
+      else await writeAnthropicMessageAsSse(response, result, thinkingSignature)
     } catch (error) {
       if (response.destroyed || response.writableEnded) return
       const failure = grant.revoked.signal.aborted ? new GatewayHttpError(401, 'invalid_gateway_token')

@@ -699,6 +699,150 @@ test('Claude Code can use a Responses provider and receives Anthropic tool event
   )
 })
 
+for (const [delivery, source] of [
+  ['stream', undefined],
+  ['json', undefined],
+  ['stream-fallback', undefined],
+  ['stream', 'linksense'],
+] as const) {
+  const preservesThinking = source === undefined
+  const name = preservesThinking
+    ? `Claude Code preserves Responses thinking and tool results across ${delivery} requests`
+    : 'Claude Code keeps plaintext thinking out of requests to the LinkSense relay'
+  test(name, async t => {
+    const requests: Array<Record<string, unknown>> = []
+    const expectedThinking = 'fixture step 1\nfixture step 2'
+    const reasoning = {
+      id: 'rs_fixture',
+      type: 'reasoning',
+      summary: [],
+      content: [{ type: 'reasoning_text', text: expectedThinking }],
+    }
+    const call = {
+      id: 'fc_fixture', type: 'function_call', call_id: 'call_fixture', name: 'Read',
+      arguments: '{"path":"guide.txt"}', status: 'completed',
+    }
+    const completion = {
+      id: 'resp_fixture', model: 'team-model', status: 'completed', output: [reasoning, call],
+      usage: { input_tokens: 10, output_tokens: 15, total_tokens: 25 },
+    }
+    const config = provider({ source, models: [{
+      id: 'team-model', name: 'Team model', reasoning: { levels: ['high', 'max'], defaultLevel: 'max' },
+    }] })
+    const { messagesUrl, token } = await startGateway(t, config, async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      if (requests.length > 1) {
+        return Response.json({ ...completion, output: [{
+          type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Checklist ready' }],
+        }] })
+      }
+      if (delivery !== 'stream') return Response.json(completion)
+      return eventStream([
+        { type: 'response.created', response: { id: completion.id, model: completion.model, output: [] } },
+        { type: 'response.output_item.added', output_index: 0, item: { ...reasoning, content: [] } },
+        { type: 'response.reasoning_text.delta', output_index: 0, content_index: 0, delta: 'fixture step 1\n' },
+        { type: 'response.reasoning_text.delta', output_index: 0, content_index: 0, delta: 'fixture step 2' },
+        { type: 'response.reasoning_text.done', output_index: 0, content_index: 0, text: expectedThinking },
+        { type: 'response.output_item.done', output_index: 0, item: reasoning },
+        { type: 'response.output_item.added', output_index: 1, item: { ...call, status: 'in_progress', arguments: '' } },
+        { type: 'response.output_item.done', output_index: 1, item: call },
+        { type: 'response.completed', response: completion },
+      ])
+    })
+    const history = [{ role: 'user', content: 'Please read the guide and list test cases.' }]
+    const tools = [{ name: 'Read', input_schema: { type: 'object', properties: {} } }]
+    const first = await post(messagesUrl, token, {
+      messages: history, tools, stream: delivery !== 'json',
+      thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: 'max' },
+    })
+    assert.equal(first.status, 200)
+    const toolBlock = { type: 'tool_use', id: call.call_id, name: 'Read', input: { path: 'guide.txt' } }
+    let thinkingBlock: Record<string, unknown> | undefined
+    if (delivery === 'json') {
+      const content: Array<Record<string, unknown>> = (await first.json()).content
+      assert.deepEqual(content.slice(1), [toolBlock])
+      thinkingBlock = content[0]
+    } else {
+      const events = await readSse(first)
+      const starts = events.flatMap(({ event, data }) => event === 'content_block_start' ? [data.content_block] : [])
+      const thinkingStarts = preservesThinking ? [{ type: 'thinking', thinking: '', signature: '' }] : []
+      assert.deepEqual(starts, [...thinkingStarts, { ...toolBlock, input: {} }])
+      const deltas = events.flatMap(({ event, data }) =>
+        event === 'content_block_delta' && data.index === 0
+          ? [data.delta as { type: string; thinking?: string; signature?: string }]
+          : [])
+      const thinking = deltas.filter(delta => delta.type === 'thinking_delta').map(delta => delta.thinking).join('')
+      const signature = deltas.find(delta => delta.type === 'signature_delta')?.signature
+      assert.equal(thinking, preservesThinking ? expectedThinking : '')
+      if (preservesThinking) thinkingBlock = { type: 'thinking', thinking, signature }
+      else assert.equal(signature, undefined)
+    }
+    if (preservesThinking) {
+      assert.ok(thinkingBlock)
+      assert.equal(thinkingBlock.type, 'thinking')
+      assert.equal(thinkingBlock.thinking, expectedThinking)
+      assert.ok(typeof thinkingBlock.signature === 'string' && thinkingBlock.signature.length > 0)
+    }
+
+    const continued = await post(messagesUrl, token, { tools, messages: [
+      ...history,
+      { role: 'assistant', content: [
+        { type: 'thinking', thinking: 'unrelated sealed history', signature: 'fixture-native-signature' },
+        { type: 'thinking', thinking: 'unrelated unsigned history' },
+        { type: 'redacted_thinking', data: 'fixture-redacted-history' },
+        ...(thinkingBlock ? [thinkingBlock] : []), toolBlock,
+      ] },
+      { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: call.call_id, content: 'Guide contents' },
+        { type: 'text', text: 'Continue from where you left off.' },
+      ] },
+    ] })
+    assert.equal(continued.status, 200)
+    assert.deepEqual(requests[1]?.input, [
+      ...history,
+      ...(preservesThinking ? [{ type: 'reasoning', summary: [], content: reasoning.content }] : []),
+      { type: 'function_call', name: 'Read', call_id: call.call_id, arguments: call.arguments },
+      { type: 'function_call_output', call_id: call.call_id, output: 'Guide contents' },
+      { role: 'user', content: [{ type: 'input_text', text: 'Continue from where you left off.' }] },
+    ])
+    assert.deepEqual((await continued.json()).content, [{ type: 'text', text: 'Checklist ready' }])
+  })
+}
+
+test('Claude Code replays thinking only to the Responses endpoint and model that produced it', async t => {
+  const config = provider({ models: [{ id: 'team-model', name: 'Team' }, { id: 'other-model', name: 'Other' }] })
+  const requests: Array<Record<string, unknown>> = []
+  const { messagesUrl, token } = await startGateway(t, config, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    return config.protocol === 'anthropic-messages'
+      ? Response.json({ type: 'message', content: [{ type: 'text', text: 'Native reply' }] })
+      : Response.json({ status: 'completed', output: [
+        { type: 'reasoning', content: [{ type: 'reasoning_text', text: 'Fixture reasoning' }] },
+        { type: 'message', content: [{ type: 'output_text', text: 'Fixture reply' }] },
+      ] })
+  })
+  const messages = [{ role: 'user', content: 'hello' }]
+  const first = await post(messagesUrl, token, { messages })
+  assert.equal(first.status, 200)
+  const { content } = await first.json()
+  const history = [...messages, { role: 'assistant', content }, { role: 'user', content: 'continue' }]
+
+  assert.equal((await post(messagesUrl, token, { messages: history })).status, 200)
+  assert.match(JSON.stringify(requests[1]?.input), /Fixture reasoning/)
+  assert.equal((await post(messagesUrl, token, { model: 'other-model', messages: history })).status, 200)
+  assert.doesNotMatch(JSON.stringify(requests[2]?.input), /Fixture reasoning/)
+  config.baseUrl = 'https://replacement.example/v1'
+  assert.equal((await post(messagesUrl, token, { messages: history })).status, 200)
+  assert.doesNotMatch(JSON.stringify(requests[3]?.input), /Fixture reasoning/)
+
+  config.protocol = 'anthropic-messages'
+  assert.equal((await post(messagesUrl, token, { messages: history })).status, 200)
+  assert.deepEqual(requests[4]?.messages, [
+    ...messages, { role: 'assistant', content: [{ type: 'text', text: 'Fixture reply' }] },
+    { role: 'user', content: 'continue' },
+  ])
+})
+
 test('Claude Code can use a Chat Completions provider and Anthropic-native providers are proxied', async t => {
   const chatConfig = provider({ protocol: 'chat-completions' })
   const chat = await startGateway(t, chatConfig, async () => chatStream([
@@ -884,7 +1028,11 @@ test('JSON Anthropic responses are converted to Anthropic SSE when streaming was
     type: 'message',
     role: 'assistant',
     model: 'team-model',
-    content: [{ type: 'text', text: 'Native JSON.' }],
+    content: [
+      { type: 'thinking', thinking: 'Native thinking.', signature: 'fixture-native-signature' },
+      { type: 'redacted_thinking', data: 'fixture-redacted-history' },
+      { type: 'text', text: 'Native JSON.' },
+    ],
     stop_reason: 'end_turn',
     stop_sequence: null,
     usage: { input_tokens: 3, output_tokens: 2 },

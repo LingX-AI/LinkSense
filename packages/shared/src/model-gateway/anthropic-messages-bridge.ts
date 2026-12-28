@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { ResponsesStreamEvent } from "./chat-completions-bridge.js";
 
 type JsonObject = Record<string, unknown>;
+type ThinkingOptions = { thinkingSignature?: string };
 
 export type AnthropicStreamEvent = {
   event: string;
@@ -282,17 +283,17 @@ function responsesStopSequences(value: unknown): string[] {
 
 // Compaction can remove either half of a tool exchange. Anthropic requires
 // every surviving call to be answered in the immediately following message.
-function pairedToolHistory(items: JsonObject[]): JsonObject[] {
+function pairedToolHistory(items: JsonObject[], keepToolGroupsTogether = false): JsonObject[] {
   const history: (JsonObject | JsonObject[])[] = [];
   const pending = new Map<string, JsonObject>();
-  const paired = new Set<JsonObject>();
+  const paired = new Map<JsonObject, JsonObject>();
   let results: JsonObject[] | undefined;
   for (const item of items) {
     if (item.type === "function_call_output") {
       const id = requiredString(item.call_id ?? item.id, "invalid_request");
       const call = pending.get(id);
       if (!call) continue;
-      paired.add(call);
+      paired.set(call, item);
       pending.delete(id);
       if (!results) {
         results = [];
@@ -315,7 +316,23 @@ function pairedToolHistory(items: JsonObject[]): JsonObject[] {
     }
     history.push(item);
   }
-  return history.flat().filter((item) => item.type !== "function_call" || paired.has(item));
+  if (!keepToolGroupsTogether) {
+    return history.flat().filter((item) => item.type !== "function_call" || paired.has(item));
+  }
+  // DeepSeek requires each contiguous call group to be followed by its outputs.
+  let groupResults: JsonObject[] = [];
+  return history.flatMap((item) => {
+    if (!Array.isArray(item) && item.type === "function_call") {
+      const output = paired.get(item);
+      if (!output) return [];
+      groupResults.push(output);
+      return [item];
+    }
+    const buffered = groupResults;
+    groupResults = [];
+    if (!Array.isArray(item)) buffered.push(item);
+    return buffered;
+  });
 }
 
 export function responsesRequestToAnthropicMessages(
@@ -622,7 +639,7 @@ function anthropicOutputFormat(source: JsonObject): JsonObject | undefined {
 
 export function anthropicMessagesRequestToResponses(
   source: JsonObject,
-  options: { includeReasoning?: boolean } = {},
+  options: ThinkingOptions & { includeReasoning?: boolean } = {},
 ): JsonObject {
   const model = requiredString(source.model, "invalid_request");
   const rawMessages = source.messages;
@@ -712,13 +729,21 @@ export function anthropicMessagesRequestToResponses(
         continue;
       }
       if (block.type === "thinking" || block.type === "redacted_thinking") {
+        if (options.thinkingSignature && block.type === "thinking" &&
+            block.signature === options.thinkingSignature) {
+          const text = stringValue(block.thinking);
+          if (text) {
+            flush();
+            input.push({ type: "reasoning", summary: [], content: [{ type: "reasoning_text", text }] });
+          }
+        }
         continue;
       }
       fail("unsupported_content");
     }
     flush();
   }
-  const history = pairedToolHistory(input);
+  const history = pairedToolHistory(input, input.some(item => item.type === "reasoning"));
   if (history.length === 0) fail("invalid_request");
 
   const body: JsonObject = {
@@ -815,6 +840,7 @@ function uniqueCallId(value: unknown, seen: Set<string>): string {
 export function responsesResponseToAnthropicMessages(
   source: JsonObject,
   fallbackModel: string,
+  options: ThinkingOptions = {},
 ): JsonObject {
   assertTerminalStatus(source);
   if (!Array.isArray(source.output)) fail("invalid_response");
@@ -828,7 +854,12 @@ export function responsesResponseToAnthropicMessages(
   const content: JsonObject[] = [];
   for (const item of source.output) {
     if (!isRecord(item)) fail("invalid_response");
-    if (item.type === "reasoning") continue;
+    if (item.type === "reasoning") {
+      const signature = options.thinkingSignature;
+      const thinking = signature ? responseThinkingText(item) : "";
+      if (thinking) content.push({ type: "thinking", thinking, signature });
+      continue;
+    }
     if (item.type === "message") {
       const parts = Array.isArray(item.content)
         ? item.content.map((part) => {
@@ -1347,15 +1378,31 @@ export async function* anthropicMessagesStreamToResponses(
   fail("invalid_response");
 }
 
+function responseThinkingText(item: JsonObject): string {
+  return Array.isArray(item.content)
+    ? item.content.map(part => isRecord(part) && part.type === "reasoning_text" ? stringValue(part.text) ?? "" : "").join("")
+    : "";
+}
+
+type ResponsesTextState = {
+  kind: "text" | "thinking";
+  value: string;
+  done: boolean;
+  part: number;
+  offset: number;
+};
+
 type ResponsesContentState =
-  | { kind: "text"; value: string; done: boolean; part: number; offset: number }
+  | ResponsesTextState
   | { kind: "tool"; value: string; done: boolean; callId: string; name: string }
   | { kind: "ignored" };
 
 export async function* responsesStreamToAnthropicMessages(
   events: AsyncIterable<ResponsesStreamEvent>,
   fallbackModel: string,
+  options: ThinkingOptions = {},
 ): AsyncGenerator<AnthropicStreamEvent> {
+  const { thinkingSignature } = options;
   let started = false;
   let usage: JsonObject | undefined;
   const states = new Map<number, ResponsesContentState>();
@@ -1368,11 +1415,11 @@ export async function* responsesStreamToAnthropicMessages(
   const event = (type: string, data: JsonObject): AnthropicStreamEvent =>
     ({ event: type, data: { type, ...data } });
 
-  const ensureText = (index: number): Extract<ResponsesContentState, { kind: "text" }> => {
+  const ensureText = (index: number, kind: ResponsesTextState["kind"] = "text"): ResponsesTextState => {
     const existing = states.get(index);
-    if (existing?.kind === "text") return existing;
+    if (existing?.kind === kind) return existing;
     if (existing) fail("invalid_response");
-    const state: ResponsesContentState = { kind: "text", value: "", done: false, part: 0, offset: 0 };
+    const state: ResponsesTextState = { kind, value: "", done: false, part: 0, offset: 0 };
     states.set(index, state);
     return state;
   };
@@ -1390,8 +1437,14 @@ export async function* responsesStreamToAnthropicMessages(
     if (!isRecord(item)) fail("invalid_response");
     const existing = states.get(index);
     if (item.type === "reasoning") {
-      if (existing && existing.kind !== "ignored") fail("invalid_response");
-      states.set(index, { kind: "ignored" });
+      if (thinkingSignature) {
+        const state = ensureText(index, "thinking");
+        merge(state, responseThinkingText(item));
+        state.done ||= done;
+      } else {
+        if (existing && existing.kind !== "ignored") fail("invalid_response");
+        states.set(index, { kind: "ignored" });
+      }
     } else if (item.type === "message") {
       const state = ensureText(index);
       if (Array.isArray(item.content)) {
@@ -1433,13 +1486,20 @@ export async function* responsesStreamToAnthropicMessages(
         nextOutput++;
         continue;
       }
+      if (state.kind === "thinking" && !state.value) {
+        if (!final && !state.done) return;
+        nextOutput++;
+        continue;
+      }
       const index = nextBlock;
       if (emitted === undefined) {
         yield event("content_block_start", {
           index,
-          content_block: state.kind === "text"
-            ? { type: "text", text: "" }
-            : { type: "tool_use", id: state.callId, name: state.name, input: {} },
+          content_block: state.kind === "tool"
+            ? { type: "tool_use", id: state.callId, name: state.name, input: {} }
+            : state.kind === "thinking"
+              ? { type: "thinking", thinking: "", signature: "" }
+              : { type: "text", text: "" },
         });
         emitted = 0;
       }
@@ -1448,13 +1508,16 @@ export async function* responsesStreamToAnthropicMessages(
         emitted = state.value.length;
         yield event("content_block_delta", {
           index,
-          delta: state.kind === "text"
-            ? { type: "text_delta", text: delta }
-            : { type: "input_json_delta", partial_json: delta },
+          delta: state.kind === "tool"
+            ? { type: "input_json_delta", partial_json: delta }
+            : { type: `${state.kind}_delta`, [state.kind]: delta },
         });
       }
       // The stream can still fail or be truncated after output_item.done.
       if (!final && (state.kind === "tool" || !state.done)) return;
+      if (state.kind === "thinking") {
+        yield event("content_block_delta", { index, delta: { type: "signature_delta", signature: thinkingSignature } });
+      }
       yield event("content_block_stop", { index });
       emitted = undefined;
       nextOutput++;
@@ -1530,9 +1593,10 @@ export async function* responsesStreamToAnthropicMessages(
       if (index === undefined) fail("invalid_response");
       mergeItem(index, data.item, type === "response.output_item.done");
     } else if (type === "response.output_text.delta" || type === "response.output_text.done" ||
-               type === "response.refusal.delta" || type === "response.refusal.done") {
+               type === "response.refusal.delta" || type === "response.refusal.done" ||
+               (thinkingSignature && (type === "response.reasoning_text.delta" || type === "response.reasoning_text.done"))) {
       if (index === undefined) fail("invalid_response");
-      const state = ensureText(index);
+      const state = ensureText(index, type.startsWith("response.reasoning_text.") ? "thinking" : "text");
       const part = numberValue(data.content_index) ?? 0;
       if (state.done || part < state.part) fail("invalid_response");
       if (part !== state.part) {

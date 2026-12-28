@@ -230,6 +230,56 @@ describe("Responses to Anthropic request conversion", () => {
 });
 
 describe("Anthropic to Responses request conversion", () => {
+  it("keeps each tool group together when assistant thinking separates calls", () => {
+    const thinkingSignature = "fixture-route";
+    const thinking = (text: string) => ({ type: "thinking", thinking: text, signature: thinkingSignature });
+    const call = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
+    const result = (id: string) => ({ type: "tool_result", tool_use_id: id, content: id });
+    const converted = anthropicMessagesRequestToResponses({
+      model: "fixture-model",
+      messages: [
+        { role: "user", content: "read" },
+        { role: "assistant", content: [thinking("first"), call("a"), call("b"), thinking("then"), call("c")] },
+        { role: "user", content: [result("c"), result("b"), result("a")] },
+        { role: "assistant", content: [call("d")] },
+        { role: "user", content: [result("d"), { type: "text", text: "continue" }] },
+      ],
+    }, { thinkingSignature });
+    const responseCall = (id: string) => ({ type: "function_call", call_id: id, name: "Read", arguments: "{}" });
+    const responseResult = (id: string) => ({ type: "function_call_output", call_id: id, output: id });
+    const reasoning = (text: string) => ({ type: "reasoning", summary: [], content: [{ type: "reasoning_text", text }] });
+    expect(converted.input).toEqual([
+      { role: "user", content: "read" },
+      reasoning("first"),
+      responseCall("a"), responseCall("b"), responseResult("a"), responseResult("b"),
+      reasoning("then"),
+      responseCall("c"), responseResult("c"),
+      responseCall("d"), responseResult("d"),
+      { role: "user", content: [{ type: "input_text", text: "continue" }] },
+    ]);
+  });
+
+  it("keeps the original order for tool history without replayed thinking", () => {
+    const call = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
+    const result = (id: string) => ({ type: "tool_result", tool_use_id: id, content: id });
+    const converted = anthropicMessagesRequestToResponses({
+      model: "fixture-model",
+      messages: [
+        { role: "user", content: "read" },
+        { role: "assistant", content: [call("a"), { type: "text", text: "checking" }, call("b")] },
+        { role: "user", content: [result("a"), result("b")] },
+      ],
+    }, { thinkingSignature: "fixture-route" });
+    expect(converted.input).toMatchObject([
+      { role: "user" },
+      { type: "function_call", call_id: "a" },
+      { role: "assistant", content: [{ type: "output_text", text: "checking" }] },
+      { type: "function_call", call_id: "b" },
+      { type: "function_call_output", call_id: "a" },
+      { type: "function_call_output", call_id: "b" },
+    ]);
+  });
+
   it("drops unpaired Claude history without crossing user or tool batch boundaries", () => {
     const call = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
     const result = (id: string) => ({ type: "tool_result", tool_use_id: id, content: id });
