@@ -60,6 +60,21 @@ describe("@linksense/ai-adapter", () => {
     ).toBe(AI_HARNESS_VERSIONS.runtimes.dsh);
   });
 
+  it("packages DSH with relay shutdown after MCP close and before awaiting the last HTTP connection", async () => {
+    const bootstrap = await createHarness("dsh").getBootstrap?.();
+    const bridge = bootstrap?.files.find(({ path }) => path.endsWith("/bridge.mjs"));
+    if (!bridge) throw new Error("DSH bridge is missing");
+    // This runs in the packaged process. The session journal has to flush
+    // before releasing the private relay's reconnecting HTTP client.
+    const close = bridge.content.indexOf("await mcpEndpoint?.close()");
+    const stopListening = bridge.content.indexOf("closeServer({ server })", close);
+    const disconnect = bridge.content.indexOf("server.closeAllConnections()", stopListening);
+    expect(close).toBeGreaterThan(0);
+    expect(stopListening).toBeGreaterThan(close);
+    expect(disconnect).toBeGreaterThan(stopListening);
+    expect(bridge.content.indexOf("await relayClosed", disconnect)).toBeGreaterThan(disconnect);
+  });
+
   it("pins the latest verified upstream adapters and runtimes", () => {
     expect(harnessPackage.version).toBe(AI_HARNESS_VERSIONS.specification);
     expect(acpPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.dsh);
