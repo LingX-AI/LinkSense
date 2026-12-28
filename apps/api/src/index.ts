@@ -9,7 +9,7 @@ import { aiHarnessKindSchema } from "@linksense/shared";
 
 import { isFullAppConfig, parseConfig } from "./config.js";
 import { createPrismaClient } from "./db.js";
-import { LinkSenseRedis } from "./adapters/redis.js";
+import { LinkSenseRedis, RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE } from "./adapters/redis.js";
 import { RunnerClient } from "./adapters/runner.js";
 import { AppError } from "./lib/errors.js";
 import { runtimePlacementForWorkspace } from "./lib/user-runtime-paths.js";
@@ -87,12 +87,22 @@ export function createApiLifecycle(
         await startStage("feishu", () => resources.services.feishuRuntime.start());
         await startStage("weixin", () => resources.services.weixinRuntime.start());
         await startStage("runner-readiness", () => resources.runner.waitUntilReady());
-        await startStage("task-recovery", () => resources.services.events.recoverRunningTurns());
         await startStage("public-knowledge", () => resources.services.publicKnowledge.start());
+        // The durable Runner needs the internal API before it can answer recovery queries.
         await resources.app.listen({
           host: resources.host,
           port: resources.port,
         });
+        try {
+          await startStage("task-recovery", () => resources.services.events.recoverRunningTurns());
+        } catch (error) {
+          const reasonCode = stableReasonCode(error);
+          if (reasonCode !== RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE) throw error;
+          resources.app.log.warn(
+            { reason_code: reasonCode },
+            "Task recovery deferred until Runner is available",
+          );
+        }
         await resources.services.events.startRecoveryMonitor();
       } catch (error) {
         resources.app.log.error({

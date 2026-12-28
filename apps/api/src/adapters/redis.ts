@@ -342,6 +342,8 @@ export type RunningTurnReconcileLease = {
   fence: number
 }
 
+export const RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE = "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE"
+
 export type RunningTurnRecoveryStatus = {
   outcome: "not_started" | "running" | "succeeded" | "failed"
   last_attempt_at: string | null
