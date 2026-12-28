@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process"
+import { syncBuiltinESMExports } from "node:module"
 import path from "node:path"
+import timers from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
 
@@ -605,43 +607,60 @@ describe("Docling Serve waitForSuccess polling resilience", () => {
   })
 
   it("bounds transient poll retries by the overall deadline and stops promptly on abort during backoff", async () => {
-    const timeoutFetcher = vi.fn<typeof fetch>().mockRejectedValue(
-      new DOMException("The operation timed out.", "TimeoutError"),
-    )
-    const client = new DoclingServeClient(
-      { ...baseConfig, pollIntervalMs: 30 },
-      timeoutFetcher,
-    )
-    const startedAt = Date.now()
-    await expect(
-      client.waitForSuccess({
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const nativeDelay = timers.setTimeout
+    const delay = vi.spyOn(timers, "setTimeout")
+    // Docling imports the named export from the same Node module.
+    syncBuiltinESMExports()
+    try {
+      delay.mockImplementation(async (milliseconds = 1) => {
+        vi.setSystemTime(Date.now() + milliseconds)
+      })
+      const timeoutFetcher = vi.fn<typeof fetch>().mockRejectedValue(
+        new DOMException("The operation timed out.", "TimeoutError"),
+      )
+      const client = new DoclingServeClient(
+        { ...baseConfig, pollIntervalMs: 30 },
+        timeoutFetcher,
+      )
+      const startedAt = Date.now()
+      await expect(client.waitForSuccess({
         taskId: "task-1",
         deadlineEpochMs: startedAt + 200,
-      }),
-    ).rejects.toMatchObject({
-      code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
-      retryable: true,
-    })
-    expect(Date.now() - startedAt).toBeLessThan(1_500)
-    expect(timeoutFetcher.mock.calls.length).toBeGreaterThanOrEqual(2)
+      })).rejects.toMatchObject({
+        code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
+        retryable: true,
+      })
+      expect(Date.now()).toBe(startedAt + 200)
+      expect(timeoutFetcher.mock.calls.length).toBeGreaterThanOrEqual(2)
 
-    const abortController = new AbortController()
-    const alwaysTimeout = vi.fn<typeof fetch>().mockRejectedValue(
-      new DOMException("The operation timed out.", "TimeoutError"),
-    )
-    const backoffClient = new DoclingServeClient(
-      { ...baseConfig, pollIntervalMs: 2_000 },
-      alwaysTimeout,
-    )
-    const pending = backoffClient.waitForSuccess({
-      taskId: "task-1",
-      deadlineEpochMs: Date.now() + 30_000,
-      signal: abortController.signal,
-    })
-    setTimeout(() => abortController.abort(), 50)
-    await expect(pending).rejects.toMatchObject({
-      code: "KNOWLEDGE_PROCESSING_CANCELLED",
-    })
-    expect(alwaysTimeout).toHaveBeenCalledTimes(1)
+      timeoutFetcher.mockClear()
+      const backoffStarted = Promise.withResolvers<void>()
+      delay.mockImplementationOnce((...args) => {
+        const waiting = nativeDelay(...args)
+        backoffStarted.resolve()
+        return waiting
+      })
+      const abortController = new AbortController()
+      const backoffClient = new DoclingServeClient(
+        { ...baseConfig, pollIntervalMs: 2_000 },
+        timeoutFetcher,
+      )
+      const rejected = expect(backoffClient.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: Date.now() + 30_000,
+        signal: abortController.signal,
+      })).rejects.toMatchObject({ code: "KNOWLEDGE_PROCESSING_CANCELLED" })
+
+      await backoffStarted.promise
+      expect(delay).toHaveBeenLastCalledWith(expect.any(Number), undefined, { signal: abortController.signal })
+      abortController.abort()
+      await rejected
+      expect(timeoutFetcher).toHaveBeenCalledTimes(1)
+    } finally {
+      delay.mockRestore()
+      syncBuiltinESMExports()
+      vi.useRealTimers()
+    }
   })
 })
