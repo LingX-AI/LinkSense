@@ -8,9 +8,10 @@ import {
 } from "@linksense/shared";
 
 import { bullMqConnection } from "../../adapters/jobs.js";
-import type {
-  LinkSenseRedis,
-  RecoveryDispatchCursor,
+import {
+  RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE,
+  type LinkSenseRedis,
+  type RecoveryDispatchCursor,
 } from "../../adapters/redis.js";
 import type { PrismaClient } from "../../generated/prisma/client.js";
 import type { ConversationService } from "../conversations/service.js";
@@ -263,8 +264,10 @@ export class TaskRecoveryScheduler {
 
   private async maintain(): Promise<void> {
     const status = await this.redis.runningTurnRecoveryStatus();
-    if (!status.last_success_at) {
-      // Only startup or Redis baseline loss needs full runner reconciliation.
+    if (
+      !status.last_success_at ||
+      (status.outcome === "failed" && status.reason_code === RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE)
+    ) {
       await this.events.recoverRunningTurns({ requireObserved: false });
     }
     for (const entry of await this.redis.expiredRunnerOwners()) {

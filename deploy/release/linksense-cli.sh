@@ -1,6 +1,163 @@
 #!/bin/sh
 set -eu
+
+# BEGIN LinkSense CLI arguments
+# The Linux launcher embeds this section so it can parse arguments before sudo.
+cli_load_labels() {
+  cli_colon=': '
+  cli_separator=', '
+  case "${LINKSENSE_CLI_LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-zh-CN}}}}" in
+    en*|EN*) cli_labels='Usage|Commands|Invalid command arguments|Unsupported command|command|port|service|version' ;;
+    es*|ES*) cli_labels='Uso|Comandos|Argumentos de comando no válidos|Comando no compatible|comando|puerto|servicio|versión' ;;
+    pt*|PT*) cli_labels='Uso|Comandos|Argumentos de comando inválidos|Comando não compatível|comando|porta|serviço|versão' ;;
+    fr*|FR*)
+      cli_labels='Utilisation|Commandes|Arguments de commande invalides|Commande non prise en charge|commande|port|service|version'
+      cli_colon=' : ' ;;
+    ja*|JA*)
+      cli_labels='使用法|コマンド|コマンドの引数が無効です|サポートされていないコマンド|コマンド|ポート|サービス|バージョン'
+      cli_colon='：'
+      cli_separator='、' ;;
+    *)
+      cli_labels='用法|命令|无效的命令参数|不支持的命令|命令|端口|服务|版本'
+      cli_colon='：'
+      cli_separator='、' ;;
+  esac
+  IFS='|' read -r cli_usage_label cli_commands_label cli_invalid_label cli_unsupported_label \
+    cli_command_label cli_port_label cli_service_label cli_version_label <<EOF
+$cli_labels
+EOF
+}
+
+cli_command_syntax() {
+  case "$1" in
+    menu|start|stop|restart|address|open|credential|version|repair) printf '%s' "$1" ;;
+    status) printf 'status [--json]' ;;
+    port) printf 'port <%s>' "$cli_port_label" ;;
+    logs) printf 'logs [%s]' "$cli_service_label" ;;
+    backup) printf 'backup list [--verify]' ;;
+    doctor) printf 'doctor [--network]' ;;
+    diagnose) printf 'diagnose [--logs] [--json]' ;;
+    upgrade) printf 'upgrade [%s|--check]' "$cli_version_label" ;;
+    uninstall) printf 'uninstall [--keep-data|--purge]' ;;
+    convert) printf 'convert --to full|core [--check]' ;;
+    *) return 1 ;;
+  esac
+}
+
+cli_show_usage() {
+  cli_load_labels
+  if [ "$#" -eq 1 ]; then
+    cli_syntax=$(cli_command_syntax "$1") || return 1
+    printf '%s%slinksense %s\n' "$cli_usage_label" "$cli_colon" "$cli_syntax"
+    return
+  fi
+  printf '%s%slinksense [%s]\n%s%s' "$cli_usage_label" "$cli_colon" "$cli_command_label" "$cli_commands_label" "$cli_colon"
+  cli_delimiter=
+  for cli_help_command in status start stop restart address open port credential logs backup doctor diagnose version repair upgrade uninstall convert; do
+    printf '%s' "$cli_delimiter"
+    cli_command_syntax "$cli_help_command"
+    cli_delimiter=$cli_separator
+  done
+  printf '\n'
+}
+
+validate_version() {
+  case "$1" in ''|*[!v0-9.]*) return 1 ;; esac
+  printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
+cli_parse_convert() {
+  cli_convert_target=
+  cli_convert_check=false
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --to)
+        [ "$#" -ge 2 ] && [ -z "$cli_convert_target" ] || return 1
+        case "$2" in full|core) cli_convert_target=$2 ;; *) return 1 ;; esac
+        shift 2 ;;
+      --check) cli_convert_check=true; shift ;;
+      *) return 1 ;;
+    esac
+  done
+  [ -n "$cli_convert_target" ]
+}
+
+cli_validate_arguments() {
+  case "$cli_command" in
+    menu|start|stop|restart|address|open|credential|version|repair) [ "$#" -eq 0 ] ;;
+    status)
+      case "$#:${1:-}" in
+        0:|1:--json) ;;
+        1:--overview|1:--docker-ready|1:--latest) [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] ;;
+        *) return 1 ;;
+      esac ;;
+    port|logs)
+      if [ "$cli_command" = logs ] && [ "$#" -eq 0 ]; then return 0; fi
+      [ "$#" -eq 1 ] || return 1
+      case "$1" in ''|-*) return 1 ;; esac ;;
+    backup)
+      case "$#:${1:-}:${2:-}" in 1:list:|2:list:--verify) ;; *) return 1 ;; esac ;;
+    doctor)
+      case "$#:${1:-}" in 0:|1:--network) ;; *) return 1 ;; esac ;;
+    diagnose)
+      for cli_option do
+        case "$cli_option" in --logs|--json) ;; *) return 1 ;; esac
+      done ;;
+    upgrade)
+      case "$#:${1:-}" in 0:|1:--check) ;; 1:*) validate_version "$1" ;; *) return 1 ;; esac ;;
+    uninstall)
+      case "$#:${1:-}" in 0:|1:--keep-data|1:--purge) ;; *) return 1 ;; esac ;;
+    convert) cli_parse_convert "$@" ;;
+    *) return 2 ;;
+  esac
+}
+
+cli_invalid_arguments() {
+  cli_load_labels
+  printf '%s%s%s\n' "$cli_invalid_label" "$cli_colon" "$1" >&2
+  return 64
+}
+
+cli_unsupported_command() {
+  cli_load_labels
+  printf '%s%s%s\n' "$cli_unsupported_label" "$cli_colon" "$1" >&2
+  return 1
+}
+
+linksense_parse_arguments() {
+  cli_command=${1-menu}
+  if [ "$#" -gt 0 ]; then shift; fi
+  case "$cli_command" in
+    help|-h|--help) cli_show_usage; exit 0 ;;
+  esac
+  for cli_option do
+    case "$cli_option" in
+      -h|--help)
+        if cli_show_usage "$cli_command"; then exit 0; fi
+        cli_unsupported_command "$cli_command"
+        return ;;
+    esac
+  done
+  if cli_validate_arguments "$@"; then return 0; else cli_status=$?; fi
+  case "$cli_status" in
+    1) cli_invalid_arguments "$cli_command" ;;
+    2) cli_unsupported_command "$cli_command" ;;
+  esac
+}
+# END LinkSense CLI arguments
+
+argument_status=0
+linksense_parse_arguments "$@" || argument_status=$?
+if [ "$argument_status" -ne 0 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" != 1 ]; then
+  exit "$argument_status"
+fi
 . "$(dirname "$0")/linksense-host.sh"
+if [ "$argument_status" -ne 0 ]; then
+  host_event reason invalid_args
+  host_event failure invalid_config
+  exit "$argument_status"
+fi
+command=$cli_command
 
 HOST_OS=$(uname -s)
 HOST_ARCHITECTURE=$(uname -m)
@@ -24,7 +181,6 @@ text() {
     zh-CN:docker_missing) printf '没有找到 Docker CLI。' ;;
     zh-CN:docker_stopped) printf 'Docker Engine 不可用；macOS 请启动 Docker Desktop，Linux 请启动 Docker 服务。' ;;
     zh-CN:compose_missing) printf '没有找到 Docker Compose V2。' ;;
-    zh-CN:invalid_command) printf '不支持的命令：%s' "$1" ;;
     zh-CN:invalid_selection) printf '无效的菜单选项。' ;;
     zh-CN:label_version) printf '版本' ;;
     zh-CN:label_edition) printf '版本类型' ;;
@@ -91,9 +247,6 @@ text() {
     zh-CN:menu_open) printf '在浏览器中打开' ;;
     zh-CN:menu_exit) printf '退出' ;;
     zh-CN:menu_prompt) printf '请输入命令编号：' ;;
-    zh-CN:usage) printf '%s\n' \
-      '用法：linksense [命令]' \
-      '命令：status [--json]、start、stop、restart、address、open、port <端口>、credential、logs [服务]、backup list [--verify]、doctor [--network]、diagnose [--logs] [--json]、version、repair、upgrade [版本|--check]、uninstall [--keep-data|--purge]、convert --to full|core [--check]' ;;
     en-US:unsupported_host) printf 'Unsupported host operating system: %s.' "$1" ;;
     en-US:run_without_sudo) printf 'Run linksense from the current macOS account without sudo.' ;;
     en-US:sudo_missing) printf 'Managing LinkSense requires root privileges, but sudo is not installed.' ;;
@@ -102,7 +255,6 @@ text() {
     en-US:docker_missing) printf 'Docker CLI was not found.' ;;
     en-US:docker_stopped) printf 'Docker Engine is unavailable; start Docker Desktop on macOS or the Docker service on Linux.' ;;
     en-US:compose_missing) printf 'Docker Compose V2 was not found.' ;;
-    en-US:invalid_command) printf 'Unsupported command: %s' "$1" ;;
     en-US:invalid_selection) printf 'Invalid menu selection.' ;;
     en-US:label_version) printf 'Version' ;;
     en-US:label_edition) printf 'Edition' ;;
@@ -169,9 +321,6 @@ text() {
     en-US:menu_open) printf 'Open in browser' ;;
     en-US:menu_exit) printf 'Exit' ;;
     en-US:menu_prompt) printf 'Select a command: ' ;;
-    en-US:usage) printf '%s\n' \
-      'Usage: linksense [command]' \
-      'Commands: status [--json], start, stop, restart, address, open, port <port>, credential, logs [service], backup list [--verify], doctor [--network], diagnose [--logs] [--json], version, repair, upgrade [version|--check], uninstall [--keep-data|--purge], convert --to full|core [--check]' ;;
     *) printf 'Unknown message: %s' "$key" ;;
   esac
 }
@@ -190,7 +339,7 @@ die() {
     install_missing) host_report_missing_state ;;
     invalid_install) host_event reason "${3:-saved_state}"; host_event failure invalid_config ;;
     unsupported_host) host_event reason platform; host_event failure invalid_config ;;
-    invalid_command|service_invalid) host_event reason invalid_args; host_event failure invalid_config ;;
+    service_invalid) host_event reason invalid_args; host_event failure invalid_config ;;
     volume_invalid|volume_missing) host_event reason volume; host_event failure invalid_config ;;
     uninstall_failed) host_event reason uninstall; host_event failure invalid_config ;;
     convert_same) host_event reason edition; host_event failure invalid_config ;;
@@ -210,7 +359,6 @@ if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
 fi
 
 if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "${1:-}" = uninstall ] && [ "${2:-}" = --purge ]; then
-  [ "$#" = 2 ] || die invalid_command uninstall
   # The manager elevates first. The CLI's sudo path would drop the preview guard.
   if [ "$HOST_OS" = Linux ] && [ "$CURRENT_UID" -ne 0 ]; then
     host_event failure permissions
@@ -281,10 +429,6 @@ validate_installation_file() {
 validate_port() {
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
   [ "$1" -ge 1 ] 2>/dev/null && [ "$1" -le 65535 ] 2>/dev/null
-}
-
-validate_version() {
-  printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
 }
 
 validate_install_dir() {
@@ -943,11 +1087,8 @@ check_volume_ownership() {
 }
 
 command_backup() {
-  case "$#:${1:-}:${2:-}" in
-    1:list:) restore_mode=--list ;;
-    2:list:--verify) restore_mode=--file=/dev/null ;;
-    *) die invalid_command backup ;;
-  esac
+  restore_mode=--list
+  if [ "${1:-}" = --verify ]; then restore_mode=--file=/dev/null; fi
   # Serialize the read-only mount against uninstall and backup publication.
   host_lock_installation
   load_installation
@@ -1045,7 +1186,6 @@ command_diagnose() (
     case "$diagnose_arg" in
       --logs) diagnose_logs=true ;;
       --json) diagnose_json=true ;;
-      *) die invalid_command diagnose ;;
     esac
   done
   umask 077
@@ -1342,11 +1482,10 @@ command_upgrade() {
     fi
     return 0
   fi
+  target=${1:-}
   ensure_docker
   upgrade_script=$INSTALL_DIR/bin/upgrade.sh
   [ -x "$upgrade_script" ] || die upgrade_missing
-  target=${1:-}
-  [ -z "$target" ] || validate_version "$target" || die invalid_command "$target"
   if [ -n "$target" ]; then
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR LINKSENSE_VERSION=$target "$upgrade_script"
   else
@@ -1362,16 +1501,8 @@ command_upgrade() {
 }
 
 command_convert() {
-  convert_target=
-  convert_check=false
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --to) [ "$#" -ge 2 ] || die invalid_command convert; convert_target=$2; shift 2 ;;
-      --check) convert_check=true; shift ;;
-      *) die invalid_command convert ;;
-    esac
-  done
-  case "$convert_target" in full|core) ;; *) die invalid_command convert ;; esac
+  convert_target=$1
+  convert_check=$2
   [ "$convert_target" != "$EDITION" ] || die convert_same "$EDITION"
   if [ "$convert_check" = false ]; then
     text convert_prompt "$EDITION" "$convert_target"
@@ -1660,11 +1791,7 @@ EOF
 }
 
 command_uninstall() {
-  mode=${1:---keep-data}
-  case "$mode" in
-    --keep-data|--purge) ;;
-    *) die invalid_command uninstall ;;
-  esac
+  mode=${1---keep-data}
   host_lock_installation
   load_installation
   require_completed_operation
@@ -1711,17 +1838,16 @@ show_menu() {
       13) command_open ;;
       14) command_upgrade --check ;;
       15) command_uninstall ;;
-      16) text convert_target_prompt; IFS= read -r convert_selection || convert_selection=; command_convert --to "$convert_selection" ;;
+      16)
+        text convert_target_prompt
+        IFS= read -r convert_selection || convert_selection=
+        cli_parse_convert --to "$convert_selection" || { cli_invalid_arguments convert; return; }
+        command_convert "$cli_convert_target" "$cli_convert_check" ;;
       0) return 0 ;;
       *) say invalid_selection >&2 ;;
     esac
   done
 }
-
-command=${1:-menu}
-case "$command" in
-  help|-h|--help) text usage; printf '\n'; exit 0 ;;
-esac
 
 if [ "$command" = status ] && [ "$#" = 2 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
   case "$2" in
@@ -1782,17 +1908,14 @@ case "$command" in
   port) shift; command_port "${1:-}" ;;
   credential) command_credential false ;;
   logs) shift; command_logs "${1:-}" ;;
-  backup) shift; command_backup "$@" ;;
-  doctor)
-    shift
-    case "$#:${1:-}" in 0:|1:--network) command_doctor "${1:-}" ;; *) die invalid_command doctor ;; esac ;;
+  backup) command_backup "${3:-}" ;;
+  doctor) command_doctor "${2:-}" ;;
   diagnose)
     shift
     command_diagnose "$@" ;;
   version) printf '%s (%s, %s)\n' "$VERSION" "$EDITION" "$PLATFORM" ;;
   repair) command_repair ;;
   upgrade) shift; command_upgrade "$@" ;;
-  uninstall) shift; command_uninstall "${1:-}" ;;
-  convert) shift; command_convert "$@" ;;
-  *) die invalid_command "$command" ;;
+  uninstall) shift; command_uninstall "$@" ;;
+  convert) command_convert "$cli_convert_target" "$cli_convert_check" ;;
 esac

@@ -43,7 +43,7 @@ describe("targeted task recovery", () => {
     );
   });
 
-  it("rebuilds the baseline only when Redis has lost it", async () => {
+  it("rebuilds the baseline when Redis has lost it", async () => {
     const f = fixture();
     f.redis.runningTurnRecoveryStatus.mockResolvedValueOnce({
       outcome: "not_started",
@@ -51,6 +51,21 @@ describe("targeted task recovery", () => {
     });
     await f.scheduler.process({ data: { type: "maintenance" } });
     expect(f.events.recoverRunningTurns).toHaveBeenCalledOnce();
+  });
+
+  it("retries recovery after Runner was unavailable even if an earlier startup succeeded", async () => {
+    const f = fixture();
+    f.redis.runningTurnRecoveryStatus.mockResolvedValueOnce({
+      outcome: "failed",
+      last_success_at: "2026-09-07T00:00:00Z",
+      reason_code: "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE",
+    });
+
+    await f.scheduler.process({ data: { type: "maintenance" } });
+
+    expect(f.events.recoverRunningTurns).toHaveBeenCalledExactlyOnceWith({
+      requireObserved: false,
+    });
   });
 
   it("does not acknowledge an expired worker when durable enqueue fails", async () => {
@@ -343,7 +358,7 @@ function fixture() {
       mget: vi.fn(async () => [connectionId, `${connectionId}:${deviceId}`]),
     },
     runningTurnRecoveryStatus: vi.fn<
-      () => Promise<{ outcome: string; last_success_at: string | null }>
+      () => Promise<{ outcome: string; last_success_at: string | null; reason_code?: string }>
     >(async () => ({
       outcome: "succeeded",
       last_success_at: "2026-09-07T00:00:00Z",
