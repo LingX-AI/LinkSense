@@ -10,6 +10,7 @@ import { harnessResumeStateSchema, maxHarnessStateBytes } from "./protocol.js";
 
 const checkpointSchema = z.strictObject({
   projectionTurnId: z.uuid(),
+  resumableFailure: z.literal(true).optional(),
   resumeFrom: harnessResumeStateSchema,
   historyOnDisk: z.literal(true).optional(),
 });

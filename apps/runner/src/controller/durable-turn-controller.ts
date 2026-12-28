@@ -1,12 +1,17 @@
+import { modelFinishReceipt } from "../harness/model-finish.js";
+import { failedHarnessLimit, harnessTurnResult } from "../harness/turn-result.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { harnessModelFailure, harnessToolOutcome } from "@linksense/ai-adapter/harness-events";
+import pLimit from "p-limit";
 import { z } from "zod";
 import type { Logger } from "pino";
 import {
   RUNNER_HARNESS_MISMATCH,
+  AI_HARNESS_OUTPUT_LIMIT,
+  harnessLimitReasonSchema,
   aiHarnessKindSchema,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
@@ -15,11 +20,13 @@ import {
   reasoningEffortSchema,
   runnerHarnessStatusInputSchema,
   runtimeAiHarnessHeader,
+  runtimeEnvironmentPath,
   runtimeBindingOwnerHeader,
   runtimeBindingEpochHeader,
   runtimeServiceSessionHeader,
   runtimeWorkspaceHeader,
   type AiHarnessKind,
+  type HarnessActivity,
   type HarnessExecutionScope,
   type HarnessGoalOutcome,
   type ModelGatewayFailureCode,
@@ -48,13 +55,14 @@ import {
   SteerOperationStore,
   type AlternativeSteerOperationState,
 } from "../steer-operation.js";
-import { DurableTurnProjector } from "../harness/durable-projection.js";
+import { DurableTextBuffer, DurableTurnProjector } from "../harness/durable-projection.js";
 import { completedHarnessPlan } from "../harness/task-mode.js";
 import { durableTurnRequestFingerprint } from "../harness/durable-request-fingerprint.js";
 import { HttpRunnerEventSink } from "../event-sink.js";
 import { WorkspaceBoundaryError, WorkspaceManager, WorkspaceOwnerMismatchError, assertTaskDirectoryParents } from "../workspace/workspace-manager.js";
-import { RuntimeCleanupError } from "../runtime-cleanup.js";
+import { RuntimeCleanupError, waitForRuntimeStop } from "../runtime-cleanup.js";
 import { HarnessBindingClientError, HarnessBindingHttpClient } from "../harness/binding-client.js";
+import { HarnessTimeline, harnessPlan } from "../harness/timeline.js";
 import { harnessToolPreview } from "../harness/tool-preview.js";
 import { writeSharedRegularFileAtomically } from "../workspace/filesystem.js";
 import { HarnessSupervisorUnavailableError } from "./harness-supervisor.js";
@@ -281,20 +289,6 @@ function permanentRecoveryFailure(error: unknown): boolean {
     ].includes(code));
 }
 
-async function waitForRuntimeStop(work: Promise<unknown>): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new RuntimeCleanupError("stop_runtime", "CLEANUP_RUNTIME_STATE_UNCERTAIN")), 5_000);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function attachmentPathsFingerprint(paths: readonly string[]): string | undefined {
   return paths.length ? createHash("sha256").update(JSON.stringify(paths)).digest("hex") : undefined;
 }
@@ -302,6 +296,7 @@ function attachmentPathsFingerprint(paths: readonly string[]): string | undefine
 function modelLimits(provider: DurableHarnessTurnBody["modelProvider"]) {
   return {
     ...(provider.modelContextWindow === undefined ? {} : { contextWindow: provider.modelContextWindow }),
+    ...(provider.maxOutputTokens === undefined ? {} : { maxOutputTokens: provider.maxOutputTokens }),
     ...(provider.modelAutoCompactTokenLimit === undefined
       ? {} : { modelAutoCompactTokenLimit: provider.modelAutoCompactTokenLimit }),
   };
@@ -538,7 +533,10 @@ export class DurableTurnController {
     this.initialization ??= (async () => {
       await mkdir(this.stateRoot, { recursive: true, mode: 0o700 });
       const conversations = await this.workspaceManager.listConversationIds();
-      for (const conversationId of conversations) {
+      // Controller cold start reads independent files. Bound concurrent
+      // reads on large shared volumes and reuse this inventory for restore.
+      const readStorage = pLimit(8);
+      await readStorage.map(conversations, async (conversationId) => {
         try {
           const metaPath = path.join(
             this.workspaceManager.pathsFor(conversationId).taskControl,
@@ -558,19 +556,27 @@ export class DurableTurnController {
             );
           }
         }
-      }
-      try {
-        for (const conversationId of conversations) {
+        try {
           const launch = await this.readLaunchRecord(conversationId);
-          if (launch) this.deferredTerminals.set(conversationId, launch.projectionTurnId);
+          if (launch) {
+            this.deferredTerminals.set(conversationId, launch.projectionTurnId);
+            return;
+          }
+          return conversationId;
+        } catch {
+          // readLaunchRecord logged the failure. Keep its events fenced.
+          return;
         }
-        await this.eventSink.restore();
-      } catch (error) {
+      }).then(async (ready) => {
+        // Active turns resume after recovery claims the lease and reconciles
+        // pending ranges. Draining them here would lose the replay boundary.
+        await this.eventSink.restore(ready.filter(id => id !== undefined));
+      }).catch((error: unknown) => {
         this.logger.warn(
           { errorClass: errorClass(error) },
           "durable controller outbox restoration failed",
         );
-      }
+      });
     })();
     return this.initialization;
   }
@@ -1418,9 +1424,20 @@ export class DurableTurnController {
 
   /** Serializes one turn's projector writes so concurrent convergence and runTurn never interleave. */
   private writeTurnProjection<T>(turn: ActiveDurableTurn, write: () => Promise<T>): Promise<T> {
-    const run = turn.projectionChain.then(write, write);
-    turn.projectionChain = run.then(() => undefined, () => undefined);
-    return this.writeProjection(() => run);
+    return this.writeProjection(() => {
+      const run = turn.projectionChain.then(write, write);
+      turn.projectionChain = run.then(() => undefined, () => undefined);
+      return run;
+    });
+  }
+
+  // Worker control files live under the mounted user (or published service)
+  // environment. The controller's private projection directory is separate.
+  private workerReceipt(ctx: Pick<DurableTurnRequestContext, "ownerId" | "serviceSessionId" | "conversationId">, leaseId: string) {
+    const root = this.config.LINKSENSE_USER_DATA_ROOT;
+    const directory = path.join(root, runtimeEnvironmentPath(ctx.ownerId, ctx.serviceSessionId),
+      "control", "workspaces", z.uuid().parse(ctx.conversationId));
+    return modelFinishReceipt(directory, leaseId, { root });
   }
 
   /** Stops awaiting drive() once local cancellation fires, even if drive ignores its abort signal. */
@@ -1447,8 +1464,25 @@ export class DurableTurnController {
     const supervisor = this.ensureSupervisorHook();
     const planning = turn.collaborationMode === "plan";
     const structured = planning || turn.goal;
+    let finishReason: string | undefined;
+    let rawFinishReason: unknown;
+    const receipt = this.workerReceipt(turn, turn.gatewayLeaseId);
     let status: "completed" | "interrupted" | "failed" | undefined;
-    let fullText = "";
+    const context = { workspace: turn.workspaceDirectory };
+    const timeline = new HarnessTimeline(turn.projectionTurnId, context);
+    const publishActivity = async (activity: HarnessActivity | undefined) => {
+      if (activity && !this.closed) await this.writeTurnProjection(turn, () => projector.activity(activity));
+    };
+    const text = new DurableTextBuffer(
+      (prefix) => this.writeTurnProjection(turn, async () => {
+        // Replayed drafts can diverge after a crash. Only the final message
+        // may replace an already confirmed prefix.
+        if (prefix.length > projector.confirmedText.length && prefix.startsWith(projector.confirmedText)) {
+          await projector.pushText(prefix, timeline.itemId);
+        }
+      }),
+      () => turn.cancellation.abort(),
+    );
     let modelFailure: ModelGatewayFailureCode | undefined;
     try {
       if (!supervisor) throw new Error("durable supervisor is unavailable");
@@ -1474,29 +1508,54 @@ export class DurableTurnController {
       try {
         for await (const part of stream.fullStream) {
           if (this.closed) return;
-          if (part.type === "text-delta" && !structured) {
-            fullText += part.text;
-            // Replayed output can diverge after a crash. Never append a different prefix.
-            if (fullText.startsWith(projector.confirmedText)) {
-              await this.writeTurnProjection(turn, () => projector.pushText(fullText));
+          if (!structured && (part.type === "text-delta" || part.type === "reasoning-start" || part.type === "reasoning-delta")) {
+            const kind = part.type === "text-delta" ? "text" : "reasoning";
+            if (timeline.changes(kind, part.id)) {
+              await text.flush();
+              await publishActivity(timeline.boundary());
             }
+            const preview = timeline.append(kind, part.id, part.type === "reasoning-start" ? "" : part.text);
+            if (preview) await publishActivity(preview);
+            if (part.type === "text-delta") {
+              const backpressure = text.append(part.text);
+              if (backpressure) await backpressure;
+            }
+            continue;
+          }
+          // Never coalesce across a tool call, result or lifecycle boundary.
+          await text.flush();
+          if (this.closed) return;
+          if (part.type === "finish-step") {
+            await publishActivity(timeline.finishStep());
+          } else if (part.type === "reasoning-end") {
+            await publishActivity(timeline.endReasoning());
           } else if (part.type === "tool-call") {
-            const preview = harnessToolPreview(part, { workspace: turn.workspaceDirectory });
-            await this.writeTurnProjection(turn, () => projector.toolStarted(part.toolCallId, part.toolName, preview));
+            await publishActivity(timeline.toolStarted(part.toolCallId, structured ? undefined : harnessPlan(part, context)));
+            const preview = harnessToolPreview(part, context);
+            await this.writeTurnProjection(turn, () => projector.toolStarted(part.toolCallId, part.toolName, preview, timeline.step));
           } else if (
             part.type === "tool-result" || part.type === "tool-error" || part.type === "tool-output-denied"
           ) {
             const outcome = harnessToolOutcome(part);
             if (outcome) {
               await this.writeTurnProjection(turn, () => projector.toolCompleted(part.toolCallId, part.toolName, outcome));
+              await publishActivity(timeline.toolCompleted(part.toolCallId, outcome));
             }
           } else if (part.type === "error") {
             modelFailure ??= harnessModelFailure(part.error);
-            streamFailed = true;
-            turn.cancellation.abort();
+            if (!modelFailure && harnessLimitReasonSchema.safeParse(await receipt.read()).success) {
+              // Let the SDK reach idle before deciding whether its durable
+              // session can be reused. A rejected drive still prevents reuse.
+              finishReason = "error";
+              status = "completed";
+            } else {
+              streamFailed = true;
+              turn.cancellation.abort();
+            }
           } else if (part.type === "finish") {
-            status = part.finishReason === "stop" || (part.finishReason === "length" && !structured)
-              ? "completed" : "failed";
+            finishReason = part.finishReason;
+            rawFinishReason = "rawFinishReason" in part ? part.rawFinishReason : undefined;
+            status = "completed"; // settled only after drive and the final stream snapshot
           }
         }
       } catch (error) {
@@ -1504,6 +1563,10 @@ export class DurableTurnController {
         streamFailed = true;
         turn.cancellation.abort();
       }
+      if (this.closed) return;
+      // The stream can close or throw without sending a finish part.
+      await text.flush();
+      await publishActivity(timeline.endReasoning());
       if (this.closed) return;
       const driveSucceeded = await this.awaitDriveOrCancel(drive, turn.cancellation.signal);
       if (this.closed) return;
@@ -1528,28 +1591,38 @@ export class DurableTurnController {
         turn.resolveDone();
         return;
       }
-      // fullStream may include drafts withdrawn during SDK recovery.
-      let finalText = status === "completed" ? await stream.text : "";
+      // Only the final step decides success. Earlier truncated requests can
+      // be recovered natively. Never submit a new prompt to drive a recovery.
+      const lastRequest = await receipt.read();
+      const authoritative = status === "completed" && finishReason !== "error"
+        ? timeline.finalAnswer(await stream.text) : "";
       if (this.closed) return;
+      const result = status === "completed" && !turn.interrupted
+        ? harnessTurnResult(finishReason, rawFinishReason, lastRequest, Boolean(authoritative.trim()))
+        : status === "failed" && !modelFailure
+          ? failedHarnessLimit(finishReason, rawFinishReason, lastRequest)
+          : undefined;
+      if (result) status = result.status;
       if (turn.interrupted) status = "interrupted";
+      let finalText = result?.failure === AI_HARNESS_OUTPUT_LIMIT
+        ? (structured ? "" : authoritative || timeline.draft)
+        : authoritative;
       let goalOutcome: HarnessGoalOutcome | undefined;
       if (status === "completed") {
         if (planning) finalText = completedHarnessPlan(finalText);
         else if (turn.goal) {
-          const result = completedHarnessGoal(finalText);
-          finalText = result.text;
-          goalOutcome = result.outcome;
-        }
-        if (turn.requireFinalResponse && finalText.trim().length === 0) {
-          throw new Error("Harness final response is required");
+          const parsed = completedHarnessGoal(finalText);
+          finalText = parsed.text;
+          goalOutcome = parsed.outcome;
         }
       }
       const terminalStatus = status;
       const terminal = await this.writeTurnProjection(turn, () => projector.complete(
         finalText || projector.confirmedText ? finalText : null,
         terminalStatus,
-        { streamText: !structured, goalOutcome, modelFailure },
+        { streamText: !structured, itemId: timeline.itemId, goalOutcome, modelFailure, result },
       ));
+      if (terminal && lastRequest) await receipt.clear();
       if (!terminal) {
         this.logger.warn(
           { sessionId: turn.sessionId, projectionTurnId: turn.projectionTurnId },
@@ -1598,11 +1671,12 @@ export class DurableTurnController {
     if (turn.finishing) return;
     turn.finishing = true;
     const supervisor = this.getSupervisor();
+    const reusable = status === "completed" || turn.projector?.reusable;
     try {
       if (!supervisor) return;
       let bindingSettled = false;
       try {
-        await supervisor.advanceBinding(turn.sessionId, { phase: status === "completed" ? "idle" : status });
+        await supervisor.advanceBinding(turn.sessionId, { phase: reusable ? "idle" : status });
         bindingSettled = true;
       } catch (error) {
         // Keep the launch record when binding phase was not persisted: background
@@ -1628,7 +1702,7 @@ export class DurableTurnController {
           "durable worker turn release failed",
         );
       }
-      if (status !== "completed") {
+      if (!reusable) {
         await supervisor.revokeSession(turn.sessionId, { reason: "turn_terminal" }).catch(() => undefined);
       }
       if (bindingSettled) {
@@ -2078,11 +2152,6 @@ export class DurableTurnController {
       },
     });
 
-    await this.eventSink.adoptDurableTurn(record.conversationId, {
-      harness: record.harness,
-      expectedRuntimeGeneration: record.runtimeGeneration,
-      projectionTurnId: record.projectionTurnId,
-    }, fence.ownerLeaseEpoch);
     const submissionId = record.submissionId ?? binding.submissionId;
     const projector = await DurableTurnProjector.open({
       conversationId: record.conversationId,
@@ -2093,6 +2162,11 @@ export class DurableTurnController {
       bindingLeaseEpoch: fence.ownerLeaseEpoch,
       sink: this.eventSink,
     });
+    await this.eventSink.adoptDurableTurn(record.conversationId, {
+      harness: record.harness,
+      expectedRuntimeGeneration: record.runtimeGeneration,
+      projectionTurnId: record.projectionTurnId,
+    }, fence.ownerLeaseEpoch);
     const ctx: DurableTurnRequestContext = {
       ...identity,
       workspace: record.workspaceHeader ?? undefined,
@@ -2125,7 +2199,7 @@ export class DurableTurnController {
         });
       }
       const terminal = projector.terminalStatus;
-      await settle(terminal === "completed" ? "idle" : terminal);
+      await settle(terminal === "completed" || projector.reusable ? "idle" : terminal);
       return;
     }
     if (interrupted || binding.phase !== "active" || submissionId === null ||
@@ -2180,6 +2254,13 @@ export class DurableTurnController {
         throw new DurableHttpError(409, "RUNNER_RUNTIME_GENERATION_MISMATCH");
       }
       if (this.closed) throw new Error("durable turn controller is closing");
+      // A replacement lease may reattach to an already finished submission
+      // without another model request. Preserve its terminal provider signal
+      // until the new launch record is durable. A later stop supersedes it.
+      const previousReceipt = this.workerReceipt(ctx, preparedTurn.gatewayLeaseId);
+      const previousFinish = prepared.gatewayLeaseId !== preparedTurn.gatewayLeaseId
+        ? await previousReceipt.read() : undefined;
+      if (previousFinish) await this.workerReceipt(ctx, prepared.gatewayLeaseId).record(previousFinish);
       const opened = await supervisor.openSession({
         ...identity,
         model: runtime.model,
@@ -2216,6 +2297,7 @@ export class DurableTurnController {
         submissionId,
         updatedAt: new Date().toISOString(),
       });
+      if (previousFinish) await previousReceipt.clear();
       let resolveDone: () => void = () => undefined;
       const done = new Promise<void>((resolve) => { resolveDone = resolve; });
       const turn: ActiveDurableTurn = {

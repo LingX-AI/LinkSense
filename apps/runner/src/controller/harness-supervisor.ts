@@ -83,6 +83,7 @@ type SupervisorDurableContext = DurableHarnessSessionContextBase & {
   readonly activeTools?: readonly DurableAiSdkBuiltinToolName[] | undefined;
   readonly instructions?: string | undefined;
   readonly contextWindow?: number | undefined;
+  readonly maxOutputTokens?: number | undefined;
   readonly modelAutoCompactTokenLimit?: number | undefined;
 };
 
@@ -169,6 +170,7 @@ export type OpenHarnessSessionInput = Omit<
   disableBuiltinTools?: true;
   instructions?: string;
   contextWindow?: number;
+  maxOutputTokens?: number;
   modelAutoCompactTokenLimit?: number;
   activeTools?: readonly DurableAiSdkBuiltinToolName[];
   mcpServers?: Readonly<Record<string, HarnessAgentMcpServerConfig>>;
@@ -217,6 +219,7 @@ export type RegisteredHarnessSession = {
   readonly disableBuiltinTools?: true | undefined;
   readonly instructions?: string | undefined;
   readonly contextWindow?: number | undefined;
+  readonly maxOutputTokens?: number | undefined;
   readonly modelAutoCompactTokenLimit?: number | undefined;
   readonly activeTools?: readonly DurableAiSdkBuiltinToolName[] | undefined;
   readonly mcpServers?: Readonly<Record<string, HarnessAgentMcpServerConfig>> | undefined;
@@ -494,6 +497,7 @@ export class HarnessSupervisor {
         : { disableBuiltinTools: input.disableBuiltinTools }),
       ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
       ...(input.contextWindow === undefined ? {} : { contextWindow: input.contextWindow }),
+      ...(input.maxOutputTokens === undefined ? {} : { maxOutputTokens: input.maxOutputTokens }),
       ...(input.modelAutoCompactTokenLimit === undefined
         ? {}
         : { modelAutoCompactTokenLimit: input.modelAutoCompactTokenLimit }),
@@ -796,6 +800,7 @@ export class HarnessSupervisor {
         : { disableBuiltinTools: context.disableBuiltinTools }),
       ...(context.instructions === undefined ? {} : { instructions: context.instructions }),
       ...(context.contextWindow === undefined ? {} : { contextWindow: context.contextWindow }),
+      ...(context.maxOutputTokens === undefined ? {} : { maxOutputTokens: context.maxOutputTokens }),
       ...(context.modelAutoCompactTokenLimit === undefined
         ? {}
         : { modelAutoCompactTokenLimit: context.modelAutoCompactTokenLimit }),

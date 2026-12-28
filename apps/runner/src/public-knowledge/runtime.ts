@@ -15,6 +15,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import {
+  AI_HARNESS_OUTPUT_LIMIT,
+  AI_HARNESS_NO_OUTPUT,
   PUBLIC_KNOWLEDGE_AI_HARNESS,
   limitPublicKnowledgeOutput,
   publicKnowledgeConcurrencyLimit,
@@ -30,6 +32,7 @@ import { z } from "zod";
 
 import type { ProcessIdentity } from "../child-process-isolation.js";
 import { isNodeError, safeChildPath } from "../controller/worker-provider-utils.js";
+import { childModelObserver, harnessTurnResult, reusableTurn } from "../harness/turn-result.js";
 import { readHarnessCheckpoint, restoreHarnessHistory, stageHarnessCheckpoint } from "../harness/checkpoint.js";
 import { harnessChildOutputSchema, harnessNativeHistoryFile, readHarnessFrames, type HarnessChildOutput } from "../harness/protocol.js";
 import { bareToolPath, spawnHarnessChild, type HarnessChild } from "../harness/runtime.js";
@@ -319,6 +322,7 @@ export class PublicKnowledgeRuntime {
     const gateway = new ModelGateway({ logger: this.options.logger });
     let lease: ModelGatewayLease | undefined;
     let child: HarnessChild | undefined;
+    const provider = childModelObserver(async active => { await child?.send({ type: "output-limit", active }); });
     let runtimeHome: string | undefined;
     let outputText = "";
     const progress = new OrderedBatchQueue<PublicKnowledgeProgress>(
@@ -394,6 +398,9 @@ export class PublicKnowledgeRuntime {
         model: input.model,
         pricing: input.provider.pricing ?? zeroPricing,
         toolPolicy: "none",
+        onHarnessFinish: provider.record,
+        modelContextWindow: input.provider.modelContextWindow,
+        maxOutputTokens: input.provider.maxOutputTokens,
         ...(input.provider.supportsImageInput === undefined
           ? {}
           : { supportsImageInput: input.provider.supportsImageInput }),
@@ -404,7 +411,9 @@ export class PublicKnowledgeRuntime {
         modelTransitionNonce: null,
       });
       let saved = await readHarnessCheckpoint(pendingCheckpoint);
-      if (saved && (await this.readResult(root, saved.checkpoint.projectionTurnId))?.status === "completed") {
+      const previous = saved ? await this.readResult(root, saved.checkpoint.projectionTurnId) : null;
+      if (saved && (previous?.status === "completed" || (previous?.status === "failed" &&
+          saved.checkpoint.resumableFailure && previous.errorCode))) {
         await rename(pendingCheckpoint, checkpointFile);
         await syncDirectory(root);
       } else {
@@ -496,12 +505,25 @@ export class PublicKnowledgeRuntime {
         }
       }
       if ((await child.closed) !== 0 || !completed) throw new Error("public knowledge turn did not finish");
+      const outcome = harnessTurnResult(completed.finishReason, undefined, provider.latest, Boolean(outputText.trim()));
+      if (outcome.status !== "completed" && !reusableTurn(outcome)) throw new Error("Public turn failed");
       await stageHarnessCheckpoint(pendingCheckpoint, {
         projectionTurnId: input.operationId,
         resumeFrom: completed.resumeFrom,
+        ...(reusableTurn(outcome) ? { resumableFailure: true } : {}),
         historyOnDisk: true,
       }, historyPath, signal, identity);
       signal.throwIfAborted();
+      if (outcome.failure === AI_HARNESS_OUTPUT_LIMIT || outcome.failure === AI_HARNESS_NO_OUTPUT) {
+        emitTurn("failed");
+        await progress.enqueueOperation(async () => undefined);
+        const result: PublicKnowledgeRunnerResult = {
+          threadId, turnId: input.operationId, status: "failed", errorCode: outcome.failure,
+          outputText: limitPublicKnowledgeOutput(outputText),
+        };
+        await atomicJson(resultFile, result);
+        return result;
+      }
       enqueueProgress({
         method: "item/completed",
         params: {

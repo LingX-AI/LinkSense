@@ -4,6 +4,8 @@ import type { Readable, Writable } from "node:stream";
 
 import {
   aiHarnessKindSchema,
+  harnessFinishReasonSchema,
+  harnessPlanSchema,
   harnessToolActivitySchema,
   harnessToolItemPrefix,
   harnessToolOutcomeSchema,
@@ -86,6 +88,7 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     gatewayToken: z.string().regex(/^[\w-]{43}$/u),
     model: modelIdentifierSchema,
     contextWindow: modelContextWindowSchema.optional(),
+    maxOutputTokens: modelContextWindowSchema.optional(),
     disableBuiltinTools: z.literal(true).optional(),
     validateWorkDirSkills: z.array(z.string().min(1).max(160)).max(20).optional(),
     instructions: z.string().min(1).max(24_000).optional(),
@@ -93,6 +96,7 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     reasoningEffort: reasoningEffortSchema,
     resumeFrom: harnessResumeStateSchema.optional(),
   }),
+  z.strictObject({ type: z.literal("output-limit"), active: z.boolean() }),
   z.strictObject({ type: z.literal("prompt"), text: z.string().min(1).max(maxHarnessTextCharacters) }),
   z.strictObject({ type: z.literal("compact") }),
   z.strictObject({
@@ -107,7 +111,16 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
     type: z.literal("steer-result"), operationId: z.uuid(),
     status: z.enum(["succeeded", "failed", "uncertain"]),
   }),
-  z.strictObject({ type: z.literal("text"), delta: z.string().min(1).max(maxHarnessDeltaCharacters) }),
+  z.strictObject({
+    type: z.literal("text"), id: z.string().min(1).max(160).optional(),
+    delta: z.string().min(1).max(maxHarnessDeltaCharacters),
+  }),
+  z.strictObject({
+    type: z.literal("reasoning"), id: z.string().min(1).max(160),
+    delta: z.string().max(maxHarnessDeltaCharacters),
+  }),
+  z.strictObject({ type: z.literal("reasoning-end") }),
+  z.strictObject({ type: z.literal("finish-step") }),
   /** One builtin tool call started; the payload is a sanitized kind, never tool input. */
   z.strictObject({
     type: z.literal("tool"),
@@ -115,9 +128,11 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
     status: harnessToolOutcomeSchema.or(z.literal("started")),
     kind: harnessToolActivitySchema,
     preview: harnessToolPreviewSchema.optional(),
+    plan: harnessPlanSchema.optional(),
   }),
   z.strictObject({
     type: z.literal("complete"),
+    finishReason: harnessFinishReasonSchema,
     resumeFrom: harnessResumeStateSchema,
     historyOnDisk: z.literal(true).optional(),
   }),

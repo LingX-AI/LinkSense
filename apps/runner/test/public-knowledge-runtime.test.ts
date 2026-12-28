@@ -27,7 +27,7 @@ import { projectPublicKnowledgeProgress } from "../src/public-knowledge/progress
 
 type StreamControl = {
   emitText(text: string): void;
-  finish(): void;
+  finish(reason?: "stop" | "length"): void;
   signal: AbortSignal;
 };
 
@@ -93,11 +93,12 @@ vi.mock("../src/harness/runtime.js", async (original) => ({
         control.prompt(frame);
         const emitText = (delta: string) => { emit({ type: "text", delta }); };
         let completion: Promise<void> | undefined;
-        const finish = () => {
+        const finish = (finishReason: "stop" | "length" = "stop") => {
           completion ??= writeFile(historyPath, `cursor ${control.prompt.mock.calls.length}`, { mode: 0o600 }).then(() => {
             if (signal.aborted) return;
             emit({
               type: "complete",
+              finishReason,
               historyOnDisk: true,
               resumeFrom: {
                 type: "resume-session",
@@ -381,6 +382,29 @@ describe("public Vercel Harness durability", () => {
     expect(control.prompt).not.toHaveBeenCalled();
     expect(control.release).toHaveBeenCalledOnce();
     expect(control.close).toHaveBeenCalledOnce();
+  });
+
+  it.each(["", "Partial"])("keeps a public Codex checkpoint and reports limited output %j", async text => {
+    const { runtime, input } = fixture();
+    control.stream = ({ emitText, finish }) => {
+      if (text) emitText(text);
+      finish("length");
+    };
+    const result = await runtime.run(input);
+    expect(result).toMatchObject({ status: "failed", outputText: text, errorCode: "AI_HARNESS_OUTPUT_LIMIT" });
+    expect(await runtime.run(input)).toEqual(result);
+    expect(control.prompt).toHaveBeenCalledOnce();
+    control.stream = null;
+    const next = await runtime.run({ ...input, threadId: input.conversationId, operationId: randomUUID() });
+    expect(next.status).toBe("completed");
+    expect(control.restore).toHaveBeenCalledWith("cursor 1");
+    expect(control.prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a public stop without visible content", async () => {
+    const { runtime, input } = fixture();
+    control.stream = ({ finish }) => finish();
+    expect(await runtime.run(input)).toMatchObject({ status: "failed", errorCode: "AI_HARNESS_NO_OUTPUT" });
   });
 
   it("persists a checkpoint and resumes it without replaying a completed operation", async () => {

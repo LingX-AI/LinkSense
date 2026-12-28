@@ -1,3 +1,4 @@
+import { childModelObserver, failedHarnessLimit, harnessTurnResult, reusableTurn, type HarnessTurnResult } from "./turn-result.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -16,6 +17,9 @@ import { fileURLToPath } from "node:url";
 
 import {
   AI_HARNESS_TURN_FAILED,
+  AI_HARNESS_OUTPUT_LIMIT,
+  harnessLimitReasonSchema,
+  type HarnessFinishReason,
   aiHarnessCapabilities,
   harnessToolItemPrefix,
   completedHarnessGoal,
@@ -29,6 +33,7 @@ import {
   type RunnerKnowledgeBaseSelection,
   type RunnerHarnessStatus,
   type RunnerHarnessStatusInput,
+  type HarnessActivity,
   type RunnerHarnessTurnEvent,
 } from "@linksense/shared";
 import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
@@ -88,12 +93,14 @@ import { readHarnessCheckpoint, restoreHarnessHistory, stageHarnessCheckpoint, t
 import {
   harnessChildOutputSchema,
   harnessNativeHistoryFile,
+  maxHarnessDeltaCharacters,
   maxHarnessTextCharacters,
   readHarnessFrames,
   toolCallKey,
   writeHarnessFrame,
   type HarnessChildInput,
 } from "./protocol.js";
+import { HarnessTimeline } from "./timeline.js";
 
 const childStartupTimeoutMs = 30_000;
 const childCancellationGraceMs = 2_000;
@@ -343,6 +350,16 @@ type HarnessRuntimeOptions = {
   /** A protocol peer for tests; production provisions the real pinned runtime child. */
   spawnChild?: (...args: Parameters<typeof spawnHarnessChild>) => HarnessChild | Promise<HarnessChild>;
 };
+
+function combinePendingText(
+  last: RunnerHarnessTurnEvent,
+  next: RunnerHarnessTurnEvent,
+): RunnerHarnessTurnEvent | undefined {
+  if (last.eventType !== "conversation.message.delta" || next.eventType !== "conversation.message.delta" ||
+    last.payload.item_id !== next.payload.item_id ||
+    last.payload.delta.length + next.payload.delta.length > maxHarnessDeltaCharacters) return;
+  return { ...last, payload: { ...last.payload, delta: last.payload.delta + next.payload.delta } };
+}
 
 /** One Worker owns execution for its scope; durable start records survive that Worker. */
 export class HarnessRuntime implements CoreToolTurnAuthorizer {
@@ -904,6 +921,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     const queue = new OrderedBatchQueue<RunnerHarnessTurnEvent>(
       (events) => eventSink.publishBatch(conversationId, events),
       { maxCount: RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT, maxBytes: RUNNER_EVENT_BATCH_TARGET_BYTES },
+      combinePendingText,
     );
     let accepted = false;
     let live = true;
@@ -917,9 +935,25 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     const structured = planning || !!input.goal;
     let goalOutcome: HarnessGoalOutcome | undefined;
     let text = "";
+    let textCharacters = 0;
+    const timeline = new HarnessTimeline(projectionTurnId, { workspace: taskWorkspace });
+    const publishActivity = (payload: HarnessActivity | undefined) => {
+      if (!payload) return;
+      void queue.enqueue({
+        ...base, eventType: "conversation.harness.activity", visibility: "user_collapsed", payload,
+      }, projectionTurnId, Buffer.byteLength(JSON.stringify(payload))).catch(() => {
+        deliveryFailure = true;
+        runtime.abort();
+      });
+    };
     let outcome: "completed" | "interrupted" | "failed" = "failed";
     let deliveryFailure = false;
     let modelFailure: ModelGatewayFailureCode | undefined;
+    const provider = childModelObserver(harness === "codex" || harness === "claude"
+      ? async active => { await child?.send({ type: "output-limit", active }); }
+      : undefined);
+    let finishReason: HarnessFinishReason | undefined;
+    let result: HarnessTurnResult | undefined;
     let childTimer: ReturnType<typeof setTimeout> | undefined;
 
     try {
@@ -942,21 +976,21 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           output_price_per_million: "0",
         },
         supportsImageInput: input.modelProvider.supportsImageInput,
-        ...(harness === "claude" ? { harness, reasoningEffort: input.reasoningEffort }
-          : harness === "codex" ? { harness } : {}),
+        harness,
+        ...(harness === "claude" ? { reasoningEffort: input.reasoningEffort } : {}),
+        modelContextWindow: input.modelProvider.modelContextWindow,
+        maxOutputTokens: input.modelProvider.maxOutputTokens,
+        onHarnessFinish: provider.record,
         // Alternative harnesses advertise their builtin tools and execute them inside
         // the Worker container, under the harness permission mode.
         toolPolicy: compact ? "none" : planning ? "harness-plan" : "harness-builtin",
         ...(input.modelProvider.privacyMasking
           ? { privacyMasking: input.modelProvider.privacyMasking } : {}),
-        onHarnessUsage: async (payload, status) => {
+        onHarnessUsage: async payload => {
           if (!live || !accepted) throw new Error("Harness is not running");
           await queue.enqueueOperation(() => eventSink.publishBatch(conversationId, [{
             ...base, eventType: "linksense/harness/usage", visibility: "internal_sanitized", payload,
           }]));
-          // Alternative harnesses can report a normal stop after an upstream response.incomplete.
-          // Preserve usage, but never accept its draft or authorize another round.
-          if ((structured || compact) && status === "incomplete") runtime.abort();
         },
       });
       release = lease.release;
@@ -1011,6 +1045,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
         ...(input.modelProvider.modelContextWindow === undefined
           ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
+        ...(input.modelProvider.maxOutputTokens === undefined ? {} : { maxOutputTokens: input.modelProvider.maxOutputTokens }),
         ...(input.modelProvider.modelAutoCompactTokenLimit === undefined
           ? {} : { modelAutoCompactTokenLimit: input.modelProvider.modelAutoCompactTokenLimit }),
         reasoningEffort: input.reasoningEffort,
@@ -1063,28 +1098,47 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           compactionNotNeeded = true;
         } else if (compact && frame.type !== "complete") {
           throw new Error("Unexpected compaction output");
-        } else if (frame.type === "text") {
-          text += frame.delta;
-          if (text.length > maxHarnessTextCharacters) throw new Error("Harness text is too large");
-          // Structured turns cannot expose drafts, control tags, or an
-          // approval candidate until the final response has been validated.
-          if (structured) continue;
+        } else if (frame.type === "finish-step") {
+          publishActivity(timeline.finishStep());
+        } else if (frame.type === "reasoning-end") {
+          publishActivity(timeline.endReasoning());
+        } else if (frame.type === "text" || frame.type === "reasoning") {
+          if (frame.type === "text") {
+            textCharacters += frame.delta.length;
+            if (textCharacters > maxHarnessTextCharacters) throw new Error("Harness text is too large");
+          }
+          // Structured drafts may contain control tags or unvalidated plan output.
+          if (structured) {
+            if (frame.type === "text") text += frame.delta;
+            continue;
+          }
+          const id = frame.id ?? projectionTurnId;
+          if (timeline.changes(frame.type, id)) publishActivity(timeline.boundary());
+          publishActivity(timeline.append(frame.type, id, frame.delta));
+          if (frame.type === "reasoning") continue;
           // Only consecutive text deltas can coalesce; usage closes the batch tail.
           void queue.enqueue({
             ...base, eventType: "conversation.message.delta", visibility: "user_visible",
-            payload: { schema_version: 1, item_id: projectionTurnId, delta: frame.delta },
+            payload: { schema_version: 1, item_id: timeline.itemId, delta: frame.delta },
           }, projectionTurnId, Buffer.byteLength(JSON.stringify(frame.delta))).catch(() => {
             deliveryFailure = true;
             runtime.abort();
           });
         } else if (frame.type === "complete" && frame.resumeFrom.harnessId === harness) {
+          finishReason = frame.finishReason;
+          if (finishReason === "error" && !harnessLimitReasonSchema.safeParse(provider.latest).success) {
+            throw new Error("Unconfirmed harness checkpoint");
+          }
           delete run.steering;
           checkpoint = {
             projectionTurnId, resumeFrom: frame.resumeFrom,
             ...(frame.historyOnDisk ? { historyOnDisk: true } : {}),
           };
         } else if (frame.type === "tool") {
-          if (structured && frame.status === "started") text = "";
+          if (frame.status === "started") {
+            if (structured) text = "";
+            else publishActivity(timeline.toolStarted(frame.toolCallId, frame.plan));
+          }
           // One activity per harness tool call; the sanitized kind maps onto
           // the activity labels the client already renders for Codex.
           void queue.enqueue({
@@ -1097,6 +1151,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
               schema_version: 1,
               item_id: harnessToolItemPrefix + toolCallKey(frame.toolCallId),
               activity: frame.kind,
+              ...(frame.status === "started" ? { step: timeline.step } : {}),
               ...(frame.status === "started" && frame.preview ? { preview: frame.preview } : {}),
               ...(frame.status === "started" ? {} : { outcome: frame.status }),
             },
@@ -1104,6 +1159,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             deliveryFailure = true;
             runtime.abort();
           });
+          if (frame.status !== "started") publishActivity(timeline.toolCompleted(frame.toolCallId, frame.status));
         } else {
           throw new Error("Unexpected harness child frame");
         }
@@ -1116,27 +1172,34 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if ((await child.closed) !== 0 || (!checkpoint && !compactionNotNeeded)) throw new Error("Harness child exited without a result");
       clearTimeout(childTimer);
       childSignal.throwIfAborted();
-      if (planning) text = completedHarnessPlan(text);
-      else if (input.goal) {
-        const result = completedHarnessGoal(text);
-        text = result.text;
-        goalOutcome = result.outcome;
+      const answer = structured ? text : timeline.draft;
+      const resolution = harnessTurnResult(compactionNotNeeded ? "stop" : finishReason, undefined, provider.latest, compact || Boolean(answer.trim()));
+      if (compact && resolution.status !== "completed") throw new Error("Incomplete compaction");
+      if (resolution.status === "completed") {
+        if (planning) text = completedHarnessPlan(text);
+        else if (input.goal) {
+          const parsed = completedHarnessGoal(text);
+          text = parsed.text;
+          goalOutcome = parsed.outcome;
+        }
       }
-      if (input.requireFinalResponse && text.trim().length === 0) {
-        throw new Error("Harness final response is required");
-      }
+      if (checkpoint && reusableTurn(resolution)) checkpoint.resumableFailure = true;
       const completedCheckpoint = checkpoint;
       await queue.enqueueOperation(async () => {
         childSignal.throwIfAborted();
         run.finishing = true;
         if (!completedCheckpoint) return;
         const { staged } = this.checkpointPaths(input);
-        // The next turn only promotes this checkpoint after finding a completed terminal.
+        // Promotion also requires the corresponding terminal receipt.
         await stageHarnessCheckpoint(staged, completedCheckpoint, historyPath, childSignal, processIdentity);
       });
-      outcome = "completed";
+      result = resolution;
+      outcome = resolution.status;
     } catch (error) {
       outcome = signal.aborted ? "interrupted" : "failed";
+      if (outcome === "failed" && !deliveryFailure && !compact && !modelFailure) {
+        result = failedHarnessLimit(finishReason, undefined, provider.latest);
+      }
       if (outcome === "failed") this.logFailure(input, error);
       if (!accepted) {
         await this.withLock(conversationId, async () => {
@@ -1166,13 +1229,17 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           }
         }
         if (accepted) {
+          publishActivity(timeline.endReasoning());
+          if (!structured) text = timeline.draft;
           live = false;
           await queue.enqueueOperation(() => this.withLock(conversationId, async () => {
             const events: RunnerHarnessTurnEvent[] = [];
-            const status = deliveryFailure ? "failed" : outcome;
+            const status = signal.aborted ? "interrupted" : deliveryFailure ? "failed" : outcome;
+            const settled = !deliveryFailure && status === result?.status ? result : undefined;
             if (text && (!structured || status === "completed")) events.push({
               ...base, eventType: "conversation.message.completed", visibility: "user_visible",
-              payload: { schema_version: 1, item_id: projectionTurnId, text },
+              payload: { schema_version: 1, item_id: timeline.itemId, text,
+                ...(settled?.failure === AI_HARNESS_OUTPUT_LIMIT ? { partial: true } : {}) },
             });
             events.push({
               ...base, eventType: "conversation.status.changed", visibility: "user_visible",
@@ -1181,7 +1248,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
                 ...(status === "completed" && compact
                   ? { compaction_outcome: compactionNotNeeded ? "not_needed" : "compacted" } : {}),
                 ...(status === "completed" && goalOutcome ? { goal_outcome: goalOutcome } : {}),
-                ...(status === "failed" ? { error_code: modelFailure ?? AI_HARNESS_TURN_FAILED } : {}),
+                ...(settled ? { finish_reason: settled.reason } : {}),
+                ...(settled?.failure === AI_HARNESS_OUTPUT_LIMIT && reusableTurn(settled) ? { can_continue: true } : {}),
+                ...(status === "failed" ? { error_code: settled?.failure ?? modelFailure ?? AI_HARNESS_TURN_FAILED } : {}),
               },
             });
             await eventSink.publishBatch(conversationId, events);
@@ -1217,7 +1286,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     if (saved && await this.options.eventSink.readHarnessDeliveryState(input.conversationId, {
       ownerId: input.ownerId, expectedRuntimeGeneration: input.expectedRuntimeGeneration,
       projectionTurnId: saved.checkpoint.projectionTurnId, harness,
-    }) === "completed") {
+    }) === (saved.checkpoint.resumableFailure ? "failed" : "completed")) {
       if (saved.checkpoint.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
       await rename(staged, current);
       await syncDirectory(dirname(current));
