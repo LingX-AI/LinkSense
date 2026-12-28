@@ -78,6 +78,18 @@ function renderModels(value = settings) {
   return queryClient
 }
 
+function settingsWithExtraChannel(name: string): ModelProviderSettings {
+  const [primary] = settings.providers
+  if (!primary) throw new Error("Missing fixture")
+  return {
+    ...settings,
+    providers: [
+      { ...primary, id: "provider-extra", name, models: [] },
+      primary,
+    ],
+  }
+}
+
 function installSaveMock(initial = settings, detectContext = false) {
   let saved = initial
   const requests: Array<Record<string, unknown>> = []
@@ -494,6 +506,104 @@ describe("ModelProviderSettingsForm", () => {
       ).toBeVisible()
     }
   )
+
+  it.each([
+    ...supportedLanguages.map((locale) => ({ locale, name: "" })),
+    { locale: "en-US", name: "  " },
+  ])(
+    "deletes legacy model channel '$name' with a localized confirmation in $locale",
+    async ({ locale, name }) => {
+      await i18n.changeLanguage(locale)
+      const initial = settingsWithExtraChannel(name)
+      const request = vi.fn(async () =>
+        Response.json({
+          success: true,
+          data: {
+            code: "SYSTEM_SETTINGS_UPDATED",
+            settings: { ...settings, revision: initial.revision + 1 },
+          },
+        })
+      )
+      vi.stubGlobal("fetch", request)
+      renderModels(initial)
+      const user = userEvent.setup()
+      await user.click(
+        screen.getByRole("button", {
+          name: i18n.t("admin.modelProvider.channelActions"),
+        })
+      )
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: i18n.t("admin.modelProvider.deleteProvider"),
+        })
+      )
+      const fallback = i18n.t("admin.modelProvider.providerTitle", { index: 1 })
+      const dialog = screen.getByRole("dialog", {
+        name: i18n.t("admin.modelProvider.deleteProviderTitle", {
+          name: fallback,
+        }),
+      })
+      await user.click(
+        within(dialog).getByRole("button", { name: i18n.t("common.delete") })
+      )
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      )
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/\/admin\/model-provider-settings\/providers$/u),
+        expect.objectContaining({
+          method: "DELETE",
+          body: JSON.stringify({
+            expected_revision: initial.revision,
+            provider_id: "provider-extra",
+          }),
+        })
+      )
+      expect(screen.getByRole("group", { name: "Primary" })).toBeVisible()
+    }
+  )
+
+  it("dismisses channel deletion when refreshed settings no longer contain the target", async () => {
+    const initial = settingsWithExtraChannel("Secondary")
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { success: false, error_code: "CONFLICT" },
+          { status: 409 }
+        )
+      )
+    )
+    const queryClient = new QueryClient()
+    function view(value: ModelProviderSettings) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ModelProviderSettingsFormHarness settings={value} />
+        </QueryClientProvider>
+      )
+    }
+    const { rerender } = render(view(initial))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "Channel actions" }))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Delete channel" })
+    )
+    const dialog = screen.getByRole("dialog", {
+      name: "Delete model channel “Secondary”?",
+    })
+    const confirm = within(dialog).getByRole("button", { name: "Delete" })
+    await user.click(confirm)
+    expect(await within(dialog).findByRole("alert")).toBeVisible()
+    expect(confirm).toBeEnabled()
+
+    rerender(view({ ...settings, revision: initial.revision + 1 }))
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
+    expect(screen.getByRole("group", { name: "Primary" })).toBeVisible()
+  })
 
   it("saves channel connection settings before adding any models", async () => {
     const empty: ModelProviderSettings = {

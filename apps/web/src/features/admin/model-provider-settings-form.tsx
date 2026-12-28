@@ -73,14 +73,35 @@ export function ModelProviderSettingsForm({
   const channelIndex = settings.providers.findIndex(
     (provider) => provider.id === channel?.id
   )
+  const deletionChannel =
+    deletion?.kind === "channel" ? deletion.channel : undefined
+  const deletionChannelIndex = deletionChannel
+    ? settings.providers.findIndex(
+        (provider) => provider.id === deletionChannel.id
+      )
+    : -1
+  // Keep the deletion revision while the target exists.
+  if (
+    deletionChannel &&
+    (deletionChannelIndex < 0 ||
+      (initial.revision > settings.revision &&
+        !initial.providers.some(
+          (provider) => provider.id === deletionChannel.id
+        )))
+  ) {
+    setDeletion(null)
+    clearError()
+  }
   const disabled = initial.management_enabled === false || pending
   const modelCount = settings.providers.reduce(
     (count, provider) => count + provider.models.length,
     0
   )
-  const providerName = (provider: ModelChannel, index: number) =>
-    provider.name ??
-    t("admin.modelProvider.providerTitle", { index: index + 1 })
+  const providerName = (provider: ModelChannel | undefined, index: number) =>
+    provider?.name?.trim() ||
+    (index < 0
+      ? t("admin.modelProvider.unnamedProvider")
+      : t("admin.modelProvider.providerTitle", { index: index + 1 }))
   function openEditor(selection: EditorSelection): void {
     clearError()
     setEditor(selection)
@@ -364,15 +385,7 @@ export function ModelProviderSettingsForm({
                 name: deletion.model.display_name,
               })
             : t("admin.modelProvider.deleteProviderTitle", {
-                name:
-                  deletion?.kind === "channel"
-                    ? providerName(
-                        deletion.channel,
-                        settings.providers.findIndex(
-                          (provider) => provider.id === deletion.channel.id
-                        )
-                      )
-                    : "",
+                name: providerName(deletionChannel, deletionChannelIndex),
               })
         }
         description={t(
