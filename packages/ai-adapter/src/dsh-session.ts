@@ -544,8 +544,8 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
       }),
       hostToolMcpTransport: z.literal(hostToolMcpTransport),
     }).parse(JSON.parse(bridgeEnvironment.AI_SDK_ACP_BRIDGE_CONFIGURATION));
-    if (windows) {
-      // ACP spawns without a shell. Run the pinned package entry instead of a pnpm shim.
+    if (windows && !settings.desktopApproval) {
+      // Windows Dev Host needs the Node entry point here; the desktop bridge supplies its own.
       const bin = join(bootstrapDir, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
       bridgeEnvironment.AI_SDK_ACP_BRIDGE_CONFIGURATION = JSON.stringify({
         ...configuration, agent: { command: process.execPath, args: [bin, ...configuration.agent.args] },

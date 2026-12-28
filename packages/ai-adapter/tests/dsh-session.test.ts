@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.spyOn(dsh, "assertDshRuntime").mockResolvedValue(undefined);
 });
 
-async function startOnWindows() {
+async function startOnWindows(approval?: Parameters<typeof openDshSession>[1]) {
   const create = dsh.createDsh;
   let sandbox: HarnessV1StartOptions["sandboxSession"] | undefined;
   vi.spyOn(dsh, "createDsh").mockImplementation((...args) => {
@@ -76,7 +76,7 @@ async function startOnWindows() {
       return harness.doStart(options);
     } };
   });
-  await expect(openDshSession(settings)).rejects.toThrow("reached native spawn");
+  await expect(openDshSession(settings, approval)).rejects.toThrow("reached native spawn");
   if (!sandbox || !("getPortEndpoint" in sandbox)) throw new Error("ACP sandbox missing");
   const input = vi.mocked(sandbox.spawn).mock.calls[0]?.[0];
   if (!input) throw new Error("Missing ACP request");
@@ -122,6 +122,19 @@ it("accepts the pinned ACP POSIX commands and launches the Windows bridge and CL
   await sandbox.writeTextFile({ path: manifest + ".tmp", content: "{}" });
   await sandbox.run({ command: "mv -f '" + manifest + ".tmp' '" + manifest + "'" });
   expect(rename).toHaveBeenCalledWith(native + ".tmp", native);
+});
+
+it("lets the Windows desktop bridge supply the DSH entry point once", async () => {
+  await startOnWindows({ url: "http://127.0.0.1:9", token: settings.gatewayToken });
+  const env = host.spawn.mock.calls[0]?.[2].env;
+  expect(env?.LINKSENSE_DSH_DESKTOP).toBe("1");
+  expect(JSON.parse(env?.AI_SDK_ACP_BRIDGE_CONFIGURATION ?? "")).toEqual({
+    agent: {
+      command: "/c/Link Sense/private & local/.ai-sdk-harness/.harness-bootstrap/dsh/node_modules/.bin/dsh",
+      args: ["--profile", "linksense"],
+    },
+    hostToolMcpTransport: "http",
+  });
 });
 
 it("rejects altered bridge commands, agents and path aliases before native Windows operations", async () => {
