@@ -9,6 +9,7 @@ import {
   type AgentRuntimeAction,
   type AgentRuntimeStatus,
   type AiHarnessKind,
+  type AiHarnessSettings,
 } from "@linksense/shared"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
@@ -62,9 +63,10 @@ export const aiHarnessSettingsQueryKey = [
   "ai-harness-settings",
 ] as const
 
-export function useAiHarnessSettings() {
+export function useAiHarnessSettings(placeholderData?: AiHarnessSettings) {
   return useQuery({
     queryKey: aiHarnessSettingsQueryKey,
+    placeholderData,
     queryFn: ({ signal }) =>
       apiRequest(aiHarnessSettingsPath, {
         schema: aiHarnessSettingsSchema,

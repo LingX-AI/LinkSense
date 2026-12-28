@@ -15,8 +15,11 @@ import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { bootstrapSchema } from "@/api/contracts"
 import { setAccessToken } from "@/api/session"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import i18n from "@/i18n"
+import { pendingResponse } from "@/test/pending-response"
 import { agentRuntimeFixture as installed } from "./agent-runtime-fixture"
 import { DefaultAgentSettingsPage } from "./default-agent-settings"
 
@@ -54,18 +57,20 @@ function envelope(data: unknown) {
   })
 }
 
+const harnessSettings = {
+  effective: "codex",
+  selected: "codex",
+  available: ["codex", "pi", "dsh", "ai-sdk"],
+  selection_required: false,
+}
+
 function renderRuntime(
-  handle: (action?: AgentRuntimeAction) => Response | Promise<Response>
+  handle: (action?: AgentRuntimeAction) => Response | Promise<Response>,
+  discover: () => Response | Promise<Response> = () => envelope(harnessSettings)
 ) {
   const requests: AgentRuntimeAction[] = []
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-    if (String(url).endsWith("/admin/ai-harness-settings"))
-      return envelope({
-        effective: "codex",
-        selected: "codex",
-        available: ["codex", "pi", "dsh", "ai-sdk"],
-        selection_required: false,
-      })
+    if (String(url).endsWith("/admin/ai-harness-settings")) return discover()
     if (String(url) !== "/api/v1/admin/agent-runtime")
       throw new Error("Unexpected request")
     if (init?.method !== "POST") return handle()
@@ -79,7 +84,19 @@ function renderRuntime(
   render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
-        <DefaultAgentSettingsPage />
+        <BootstrapContext.Provider
+          value={{
+            bootstrap: bootstrapSchema.parse({
+              ai_harness: "codex",
+              default_ai_harness_selection_required: false,
+            }),
+            isLoading: false,
+            error: null,
+            refetch: () => undefined,
+          }}
+        >
+          <DefaultAgentSettingsPage />
+        </BootstrapContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>
   )
@@ -94,6 +111,40 @@ describe("Agent runtime updates", () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it("shows the saved default Agent while runtime availability is still being checked", async () => {
+    const discovery = pendingResponse()
+    renderRuntime(
+      () => envelope(installed),
+      () => discovery.promise
+    )
+
+    try {
+      const codex = await screen.findByRole("radio", { name: "Codex" })
+      expect(codex).toBeChecked()
+      expect(screen.getByText(i18n.t("admin.aiHarness.current"))).toBeVisible()
+      expect(screen.getByRole("radiogroup")).toHaveAttribute(
+        "aria-busy",
+        "true"
+      )
+      expect(
+        screen.getByRole("button", { name: i18n.t("admin.aiHarness.save") })
+      ).toBeDisabled()
+      expect(
+        screen.queryByText(i18n.t("admin.aiHarness.noneAvailable"))
+      ).not.toBeInTheDocument()
+    } finally {
+      discovery.resolve(envelope(harnessSettings))
+    }
+
+    await waitFor(() =>
+      expect(screen.getByRole("radiogroup")).not.toHaveAttribute("aria-busy")
+    )
+    await userEvent.setup().click(screen.getByRole("radio", { name: "Pi" }))
+    expect(
+      screen.getByRole("button", { name: i18n.t("admin.aiHarness.save") })
+    ).toBeEnabled()
   })
 
   it("moves the checkmark with the pending choice while the saved Agent keeps its badge", async () => {
