@@ -419,10 +419,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
         : undefined,
       messages,
     ),
-    busy:
-      detail.conversation.execution_status === 'running' ||
-      detail.conversation.execution_status === 'pending' ||
-      detail.startingTurn !== null,
+    busy: detail.startingTurn !== null || cloudExecutionBusy(detail.conversation.execution_status, detail.queuedMessages),
     title: title.title,
     title_source: title.title_source,
     status: detail.conversation.execution_status,
@@ -773,6 +770,32 @@ function isTerminalTurnStatus(status: unknown): status is 'completed' | 'failed'
   return status === 'completed' || status === 'failed' || status === 'interrupted'
 }
 
+export function cloudExecutionBusy(status: LinkSenseConversationStatus, queue: CloudTranscript['queuedMessages']): boolean {
+  return status === 'running' ||
+    (status === 'pending' && (queue === undefined || queue[0]?.status === 'waiting_previous_turn'))
+}
+
+function finishCloudTurn(
+  transcript: CloudTranscript,
+  turnId: string | null | undefined,
+  status: LinkSenseConversationStatus,
+  messageStatus: Message['status'],
+  error = transcript.error,
+): CloudTranscript {
+  if (turnId && transcript.activeTurnId && turnId !== transcript.activeTurnId) return transcript
+  const nextStatus = status !== 'running' && transcript.queuedMessages?.[0]?.status === 'waiting_previous_turn'
+    ? 'pending'
+    : status
+  return {
+    ...finishStreaming(transcript, messageStatus),
+    status: nextStatus,
+    busy: cloudExecutionBusy(nextStatus, transcript.queuedMessages),
+    activeTurnId: null,
+    contextCompactingTurnId: null,
+    error,
+  }
+}
+
 export function applyCloudEvent(
   transcript: CloudTranscript,
   event: ConversationEvent,
@@ -830,14 +853,15 @@ export function applyCloudEvent(
 
   if (event.event_type === 'conversation.status.changed') {
     const { conversation_execution_status: status, turn_id: turnId, turn_status: turnStatus } = event.payload
-    const busy = status === 'running' || status === 'pending'
-    const terminal = isTerminalTurnStatus(turnStatus)
-    if (terminal && transcript.activeTurnId && turnId !== transcript.activeTurnId) return transcript
-    const current = terminal ? finishStreaming(transcript,
-      turnStatus === 'interrupted' ? 'cancelled' : turnStatus === 'failed' ? 'error' : 'done') : transcript
-    const activeTurnId = busy && !terminal ? turnId ?? transcript.activeTurnId : null
+    if (isTerminalTurnStatus(turnStatus)) {
+      if (transcript.activeTurnId && turnId !== transcript.activeTurnId) return transcript
+      return finishCloudTurn(transcript, turnId, status,
+        turnStatus === 'interrupted' ? 'cancelled' : turnStatus === 'failed' ? 'error' : 'done')
+    }
+    const busy = cloudExecutionBusy(status, transcript.queuedMessages)
+    const activeTurnId = busy ? turnId ?? transcript.activeTurnId : null
     return {
-      ...current,
+      ...transcript,
       status,
       busy,
       activeTurnId,
@@ -854,24 +878,13 @@ export function applyCloudEvent(
   if (eventType === 'conversation.completed' ||
       eventType === 'conversation.interrupted' ||
       eventType === 'conversation.error') {
-    return {
-      ...finishStreaming(transcript, terminalStatus(eventType)),
-      busy: false,
-      activeTurnId: null,
-      status:
-        eventType === 'conversation.interrupted'
-          ? 'interrupted'
-          : eventType === 'conversation.error'
-            ? 'failed'
-            : 'completed',
-      error:
-        eventType === 'conversation.error'
-          ? stringValue(payload.message_key) ??
-            stringValue(payload.error_code) ??
-            CLOUD_TASK_FAILED
-          : transcript.error,
-      contextCompactingTurnId: null,
-    }
+    return finishCloudTurn(transcript, record.turn_id,
+      eventType === 'conversation.interrupted' ? 'interrupted' : eventType === 'conversation.error' ? 'failed' : 'completed',
+      terminalStatus(eventType),
+      eventType === 'conversation.error'
+        ? stringValue(payload.message_key) ?? stringValue(payload.error_code) ?? CLOUD_TASK_FAILED
+        : transcript.error,
+    )
   }
 
   const native = nativeEvent(record)
@@ -958,26 +971,9 @@ export function applyCloudEvent(
       native.params.turn && typeof native.params.turn === 'object'
         ? native.params.turn as Record<string, unknown>
         : {}
-    const status = stringValue(turn.status)
-    return {
-      ...finishStreaming(
-        transcript,
-        status === 'interrupted'
-          ? 'cancelled'
-          : status === 'failed'
-            ? 'error'
-            : 'done',
-      ),
-      busy: false,
-      activeTurnId: null,
-      contextCompactingTurnId: null,
-      status:
-        status === 'interrupted'
-          ? 'interrupted'
-          : status === 'failed'
-            ? 'failed'
-            : 'completed',
-    }
+    const status = turn.status === 'interrupted' || turn.status === 'failed' ? turn.status : 'completed'
+    return finishCloudTurn(transcript, record.turn_id, status,
+      status === 'interrupted' ? 'cancelled' : status === 'failed' ? 'error' : 'done')
   }
 
   if (native.method === 'error') {
@@ -1001,8 +997,10 @@ export function cloudEventNeedsAuthoritativeRefresh(
   transcript: CloudTranscript,
   event: ConversationEvent,
 ): boolean {
-  if (event.event_type !== 'conversation.message.completed') return false
   if (transcript.conversationId && transcript.conversationId !== event.conversation_id) return false
+  if (event.event_type === 'conversation.status.changed' && event.payload.turn_status === 'running' &&
+      transcript.queuedMessages?.[0]?.status === 'waiting_previous_turn') return true
+  if (event.event_type !== 'conversation.message.completed') return false
   const payload = payloadRecord(event as unknown as EventRecord)
   if (payload.role !== 'assistant') return false
   const messageId = typeof payload.message_id === 'string' ? payload.message_id : null

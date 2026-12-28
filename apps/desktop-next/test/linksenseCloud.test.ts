@@ -502,6 +502,19 @@ test('cloud sends selected skills and knowledge IDs and restores the conversatio
   assert.equal(requests.length, 2)
 })
 
+test('cloud send preserves only the explicit active-turn rejection through IPC errors', async () => {
+  for (const [status, error_code, params, expected] of [
+    [409, 'CONFLICT', { reason_code: 'CONVERSATION_TURN_ACTIVE' }, /^CONVERSATION_TURN_ACTIVE: CONFLICT:/u],
+    [409, 'CONFLICT', {}, /^CONFLICT:/u],
+    [500, 'CONFLICT', { reason_code: 'CONVERSATION_TURN_ACTIVE' }, /^CONFLICT:/u],
+  ] as const) {
+    const client = new LinkSenseCloudClient({
+      authorizedRequest: async () => Response.json({ error_code, params, message: 'Server response' }, { status }),
+    } as unknown as LinkSenseAuthClient)
+    await assert.rejects(client.send(conversationId, 'Follow up'), { message: expected })
+  }
+})
+
 test('desktop submissions require the active account scope, typed identifiers and no extra IPC fields', () => {
   const input = { conversationId, text: 'Compare' }
   assert.equal(cloudSendInputSchema.safeParse(input).success, false)

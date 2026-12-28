@@ -102,6 +102,8 @@ export const threadGoalSchema = z.strictObject({
   created_at: timestampSchema,
   updated_at: timestampSchema,
 });
+export const CONVERSATION_TURN_ACTIVE = "CONVERSATION_TURN_ACTIVE";
+
 export const conversationExecutionStatusSchema = z.enum([
   "idle",
   "running",

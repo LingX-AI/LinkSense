@@ -1,8 +1,10 @@
+import { CONVERSATION_TURN_ACTIVE } from '@linksense/shared'
 import { z } from 'zod'
 import type { BrowserAnnotationDraft } from '../../shared/in-app-browser.ts'
 import type { LinkSenseCloudDetail, LinkSenseCloudSendInput, LinkSenseCloudSendReceipt } from '../../shared/linksense.ts'
 import type { LinkSenseApi } from '../../shared/protocol.ts'
 import { stagedCloudAttachments, type CloudAttachmentDraft } from './cloudAttachments.ts'
+import { cloudExecutionBusy } from './cloudEvents.ts'
 import { readDraft, saveDraft } from './taskDrafts.ts'
 
 const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -13,6 +15,7 @@ const submissionSchema = z.strictObject({
   draftFingerprint: fingerprintSchema,
   attachmentIds: z.array(z.string().min(1)),
   queueRejected: z.literal(true).optional(),
+  sendRejected: z.literal(true).optional(),
 })
 export type CloudSubmission = z.infer<typeof submissionSchema>
 
@@ -188,12 +191,14 @@ export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOp
   const retry = previous?.fingerprint === fingerprint ? previous : null
   const retrySnapshot = retry ? inspection ?? await snapshot().catch(() => null) : null
   const confirmed = retry && retrySnapshot?.acceptedSubmissionKeys?.includes(retry.id) ? retrySnapshot : null
-  const status = retrySnapshot?.conversation.execution_status
-  // A manual send can reuse the queue key only after a proven admission rejection.
-  const sendRejectedQueue = delivery === 'send' && retry?.delivery === 'queue' && retry.queueRejected &&
-    retrySnapshot?.acceptedSubmissionKeys && !confirmed && status !== 'running' && status !== 'pending'
+  const running = retrySnapshot && (retrySnapshot.startingTurn !== null ||
+    cloudExecutionBusy(retrySnapshot.conversation.execution_status, retrySnapshot.queuedMessages))
+  const rejected = retry?.delivery === 'send' ? retry.sendRejected : retry?.queueRejected
+  // Only a known admission rejection can move a retry to the other endpoint.
+  const canChangeDelivery = rejected && retrySnapshot?.acceptedSubmissionKeys && !confirmed &&
+    (delivery === 'queue' ? running : !running)
   const submission: CloudSubmission = {
-    id: retry?.id ?? crypto.randomUUID(), delivery: sendRejectedQueue ? 'send' : retry?.delivery ?? delivery,
+    id: retry?.id ?? crypto.randomUUID(), delivery: canChangeDelivery ? delivery : retry?.delivery ?? delivery,
     fingerprint, draftFingerprint, attachmentIds: fileIds,
   }
   if (confirmed) return { submission, confirmed, receipt: null }
@@ -208,9 +213,13 @@ export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOp
   } catch (error) {
     const detail = hasCurrentAccount() ? await snapshot().catch(() => null) : null
     if (detail?.acceptedSubmissionKeys?.includes(submission.id)) return { submission, confirmed: detail, receipt: null }
-    if (submission.delivery === 'queue' && (!retry || retry.queueRejected) &&
-        /^(PENDING_REQUEST_LIMIT_REACHED|PLAN_REVIEW_PENDING):/u.test(readableCloudError(error))) {
-      saveSubmission({ ...submission, queueRejected: true })
+    if (hasCurrentAccount() && (retry?.delivery !== submission.delivery || rejected)) {
+      const message = readableCloudError(error)
+      if (submission.delivery === 'queue' && /^(PENDING_REQUEST_LIMIT_REACHED|PLAN_REVIEW_PENDING):/u.test(message)) {
+        saveSubmission({ ...submission, queueRejected: true })
+      } else if (submission.delivery === 'send' && message.startsWith(CONVERSATION_TURN_ACTIVE + ': ')) {
+        saveSubmission({ ...submission, sendRejected: true })
+      }
     }
     throw error
   }

@@ -12,6 +12,7 @@ import {
   conversationUserInputRequestSchema,
   conversationUserInputResponseSchema,
   DEFAULT_AI_HARNESS,
+  CONVERSATION_TURN_ACTIVE,
   threadGoalSchema,
   knowledgeBaseIdsSchema,
   modelIdentifierSchema,
@@ -250,6 +251,11 @@ async function readJson(response: Response): Promise<unknown> {
     throw new Error('LinkSense returned invalid JSON')
   }
 }
+
+const activeTurnConflictSchema = z.object({
+  error_code: z.literal('CONFLICT'),
+  params: z.object({ reason_code: z.literal(CONVERSATION_TURN_ACTIVE) }),
+})
 
 function errorMessage(status: number, payload: unknown): string {
   if (payload && typeof payload === 'object') {
@@ -653,7 +659,10 @@ export class LinkSenseCloudClient {
       options.accountScope,
     )
     if (response.status !== 202) {
-      throw new Error(errorMessage(response.status, await readError(response)))
+      const body = await readError(response)
+      const message = errorMessage(response.status, body)
+      const activeTurn = response.status === 409 && activeTurnConflictSchema.safeParse(body).success
+      throw new Error(activeTurn ? CONVERSATION_TURN_ACTIVE + ': ' + message : message)
     }
     const receipt = sendReceiptSchema.parse(
       envelopeSchema.parse(await readJson(response)).data,

@@ -12199,6 +12199,22 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.startTurn).not.toHaveBeenCalled();
   });
 
+  it("identifies an active turn that rejects a new submission before admission", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow());
+    fixture.prisma.conversationTurn.count.mockResolvedValueOnce(1);
+    await expect(fixture.service.acceptTurn(OWNER_ID, CONVERSATION_ID, {
+      inputText: "Wait my turn",
+      priorityCapabilityIds: [],
+      submitMode: "normal",
+    }, {})).rejects.toMatchObject({
+      code: "CONFLICT",
+      params: { reason_code: "CONVERSATION_TURN_ACTIVE" },
+    });
+    expect(fixture.prisma.conversationTurnStartIntent.create).not.toHaveBeenCalled();
+    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+  });
+
   it("atomically materializes the FIFO head into a running turn, one user message, bound attachments, and a deleted pending row", async () => {
     const fixture = await conversationFixture();
     const firstRequest =
@@ -12252,6 +12268,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       async ({ data }) =>
         turnRow(data),
     );
+    transaction.conversationEvent.create.mockImplementationOnce(async ({ data }) => eventRow(data));
     transaction.pendingRequest.deleteMany.mockResolvedValueOnce({ count: 1 });
     useStartProjectionTransaction(fixture, transaction);
 
@@ -12347,6 +12364,18 @@ describe("ConversationService pending and turn materialization", () => {;;;
         title: firstRequest,
       },
     });
+    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(
+      CONVERSATION_ID,
+      expect.objectContaining({
+        turn_id: createdTurnId,
+        event_type: "conversation.status.changed",
+        payload: expect.objectContaining({
+          turn_id: createdTurnId,
+          turn_status: "running",
+          conversation_execution_status: "running",
+        }),
+      }),
+    );
     expect(fixture.runner.reconcile).not.toHaveBeenCalled();
   });
 

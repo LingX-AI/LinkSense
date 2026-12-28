@@ -1,5 +1,5 @@
 import type { ThreadPosition } from './threadWindow'
-import { DEFAULT_AI_HARNESS } from '@linksense/shared'
+import { CONVERSATION_TURN_ACTIVE, DEFAULT_AI_HARNESS } from '@linksense/shared'
 import { Bot, Globe } from 'lucide-react'
 import { TranscriptViewMenu } from './TranscriptViewMenu'
 import { useTranscriptViewControls } from './TranscriptViewContext'
@@ -1207,7 +1207,11 @@ export function CloudWorkspace({
       if (!sameView()) return false
       if (!queuing) removeOptimisticTurn()
       const message = readableError(error)
-      if (message === 'CLOUD_ANNOTATION_STAGED') setError(t('cloud.errors.annotationStaged'))
+      const activeTurnRejection = CONVERSATION_TURN_ACTIVE + ': '
+      if (message.startsWith(activeTurnRejection)) {
+        setError(message.slice(activeTurnRejection.length))
+        if (conversationId) scheduleAttentionRefresh(conversationId)
+      } else if (message === 'CLOUD_ANNOTATION_STAGED') setError(t('cloud.errors.annotationStaged'))
       else if (message === 'CLOUD_ATTACHMENT_REQUIRED') setError(t('cloud.errors.chooseLocalFile'))
       else setError(attemptedDelivery === 'queue' ? t(message.startsWith('PENDING_REQUEST_LIMIT_REACHED:')
         ? 'runningMessages.queueFull' : queuing ? 'runningMessages.queueFailed' : 'runningMessages.queueUncertain') : message)

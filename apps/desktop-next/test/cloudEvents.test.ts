@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { nativeConversationEventSchema, type ConversationEvent } from '@linksense/shared'
-import type { LinkSenseCloudDetail } from '../src/shared/linksense'
+import type { LinkSenseCloudDetail, LinkSenseCloudSendInput } from '../src/shared/linksense'
+import { submitCloudDraft, type CloudSubmission } from '../src/renderer/src/cloudSubmission.ts'
 import type { Message } from '../src/shared/protocol'
 
 import {
@@ -448,6 +449,39 @@ const emptyLive: CloudTranscript = {
   userInputRequests: [], planReviews: [],
 }
 
+test('a completing cloud turn stays busy while its queue head is waiting to start', () => {
+  const queued = { id: 'next', text: 'Continue', status: 'waiting_previous_turn' as const, attachmentCount: 0, canRecall: true }
+  const event: ConversationEvent = {
+    ...eventBase, event_type: 'conversation.status.changed',
+    payload: { schema_version: 1, conversation_execution_status: 'completed', turn_id: turnId, turn_status: 'completed' },
+  }
+  const advancing = applyCloudEvent({ ...emptyLive, queuedMessages: [queued] }, event)
+  assert.equal(advancing.status, 'pending')
+  assert.equal(advancing.busy, true)
+  assert.equal(advancing.activeTurnId, null)
+  const blocked = { ...queued, id: 'first', status: 'blocked_preflight' as const }
+  const stopped = applyCloudEvent({ ...emptyLive, queuedMessages: [blocked, queued] }, event)
+  assert.equal(stopped.status, 'completed')
+  assert.equal(stopped.busy, false)
+
+  const detail = runningDetail()
+  detail.conversation.execution_status = 'pending'
+  detail.turns[0].status = 'completed'
+  assert.equal(transcriptFromCloud({ ...detail, queuedMessages: [queued] }, advancing).busy, true)
+  assert.equal(transcriptFromCloud({ ...detail, queuedMessages: [blocked, queued] }, advancing).busy, false)
+  assert.equal(transcriptFromCloud({ ...detail, queuedMessages: [] }, advancing).busy, false)
+
+  const secondTurnId = '00000000-0000-4000-8000-000000000019'
+  const started: ConversationEvent = {
+    ...eventBase, turn_id: secondTurnId, event_type: 'conversation.status.changed',
+    payload: { schema_version: 1, turn_id: secondTurnId, turn_status: 'running', conversation_execution_status: 'running' },
+  }
+  assert.equal(cloudEventNeedsAuthoritativeRefresh(advancing, started), true)
+  const next = applyCloudEvent(advancing, started)
+  assert.equal(next.activeTurnId, secondTurnId)
+  assert.equal(applyCloudEvent(next, event), next)
+})
+
 test('failed and denied cloud tools keep their outcomes in the live transcript and on reopen', () => {
   for (const outcome of ['failed', 'denied'] as const) {
     const started = progress('conversation.tool.started')
@@ -464,6 +498,67 @@ test('failed and denied cloud tools keep their outcomes in the live transcript a
     const reopened = transcriptFromCloud(detail).messages.flatMap(message => message.parts)
       .find(part => part.type === 'tool_call')
     assert.equal(reopened?.status, outcome)
+  }
+})
+
+test('cloud retries change delivery only after a proven rejection and reuse the original key', async () => {
+  for (const [firstDelivery, selectedDelivery, message, retryWith] of [
+    ['send', 'queue', 'CONVERSATION_TURN_ACTIVE: CONFLICT: A turn is active', 'queue'],
+    ['send', 'queue', 'CONFLICT: A different conflict', 'send'],
+    ['send', 'queue', 'Connection lost after submit', 'send'],
+    ['queue', 'send', 'PENDING_REQUEST_LIMIT_REACHED: Queue is full', 'send'],
+  ] as const) {
+    const attempted: Array<{ delivery: 'send' | 'queue'; key?: string }> = []
+    const saved: CloudSubmission[] = []
+    let accepted: string | undefined
+    const unexpectedAttachment = async () => assert.fail('No attachments in this draft')
+    const detail = runningDetail()
+    if (firstDelivery === 'queue') {
+      detail.conversation.execution_status = 'pending'
+      detail.turns[0].status = 'completed'
+      detail.queuedMessages = [{
+        id: 'blocked', text: 'Retry later', status: 'blocked_preflight', attachmentCount: 0, canRecall: true,
+      }]
+    }
+    const api = {
+      linksenseCloudGet: async () => ({ ...detail, acceptedSubmissionKeys: accepted ? [accepted] : [] }),
+      linksenseCloudSend: async (input: LinkSenseCloudSendInput) => {
+        attempted.push({ delivery: 'send', key: input.idempotencyKey })
+        if (attempted.length === 1) throw new Error(message)
+        return { turnId, status: 'running' as const }
+      },
+      linksenseCloudQueue: async (input: LinkSenseCloudSendInput) => {
+        attempted.push({ delivery: 'queue', key: input.idempotencyKey })
+        if (attempted.length === 1) throw new Error(message)
+      },
+      linksenseCloudRemoveAttachment: unexpectedAttachment,
+      linksenseCloudUploadAttachment: unexpectedAttachment,
+      linksenseCloudUploadPastedImage: unexpectedAttachment,
+    }
+    const options = {
+      input: { conversationId, text: 'One follow-up' },
+      draft: { text: 'One follow-up', fileNames: [] },
+      files: [],
+      annotationUploads: [],
+      hasCurrentAccount: () => true,
+      onUpload: unexpectedAttachment,
+      saveAnnotationUploads: unexpectedAttachment,
+      saveSubmission: (submission: CloudSubmission) => { saved.push(submission) },
+    }
+    await assert.rejects(submitCloudDraft(api, { ...options, delivery: firstDelivery, previous: null }))
+    const previous = saved.at(-1)
+    assert.ok(previous)
+    accepted = previous.id
+    const reconciled = await submitCloudDraft(api, { ...options, delivery: selectedDelivery, previous })
+    assert.ok(reconciled.confirmed)
+    assert.equal(attempted.length, 1)
+
+    accepted = undefined
+    await submitCloudDraft(api, { ...options, delivery: selectedDelivery, previous })
+    assert.deepEqual(attempted, [
+      { delivery: firstDelivery, key: previous.id },
+      { delivery: retryWith, key: previous.id },
+    ])
   }
 })
 

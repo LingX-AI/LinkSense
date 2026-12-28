@@ -5,6 +5,7 @@ import {
   harnessFailureCodeSchema,
   maxHarnessToolEvents,
   DEFAULT_AI_HARNESS,
+  CONVERSATION_TURN_ACTIVE,
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
   type AiHarnessKind,
@@ -7197,14 +7198,14 @@ export class ConversationService {
         ? []
         : attachedCapabilitiesForStartIntent(intent);
       const attachedEvents: TurnStartProjectionResult["attachedEvents"] = [];
-      const publishRunning = managedGoal || (isCompact && intent.aiHarness === "pi");
+      const publishRunning = managedGoal || Boolean(intent.pendingRequestId) || (isCompact && intent.aiHarness === "pi");
       let eventSequence =
         attachedCapabilities.length > 0 || intent.messageDisplayJson || publishRunning
           ? await nextConversationEventSequence(tx, intent.conversationId)
           : null;
       if (publishRunning && eventSequence !== null) {
-        // A 202 can precede projection. Neither a Goal resume nor a Pi
-        // compaction gets a native running event to refresh that snapshot.
+        // The client may be waiting on a queued start, Goal resume, or Pi
+        // compaction before it can see the projected turn.
         attachedEvents.push(await tx.conversationEvent.create({
           data: {
             conversationId: intent.conversationId,
@@ -8185,7 +8186,7 @@ export class ConversationService {
           ...visibleConversationTurnWhere(conversation),
         },
       });
-      if (running > 0) throw new AppError("CONFLICT");
+      if (running > 0) throw new AppError("CONFLICT", { reason_code: CONVERSATION_TURN_ACTIVE });
       if (input.goal) {
         if (pendingId || regeneration) throw new AppError("CONFLICT");
         const existingGoal = await this.prisma.conversationGoal.findFirst({
@@ -8318,6 +8319,11 @@ export class ConversationService {
             }
           }
           throw new RunnerStartOperationUncertainError();
+        }
+        if (active.runnerStatus !== "release_pending" &&
+            active.projectionTurnId !== projectionTurnId &&
+            active.idempotencyKey !== input.idempotencyKey) {
+          throw new AppError("CONFLICT", { reason_code: CONVERSATION_TURN_ACTIVE });
         }
         throw new AppError("CONFLICT");
       }
