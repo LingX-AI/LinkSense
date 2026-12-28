@@ -407,7 +407,11 @@ async function main() {
     type: "submission",
     submissionId: submitted.submissionId,
   });
-  const drivePromise = supervisor.drive(sessionId);
+  // The World queue may already own the session. A competing drive must skip.
+  const drives = Promise.all([
+    supervisor.drive(sessionId),
+    supervisor.drive(sessionId),
+  ]);
   const partTypes: Record<string, number> = {};
   const deltas: string[] = [];
   let streamingText = "";
@@ -432,12 +436,12 @@ async function main() {
       throw new Error(`unexpected tool-error: ${JSON.stringify(part)}`);
     }
   }
-  // The World queue can claim the turn before this drive.
-  await drivePromise;
+  const driveOutcomes = await drives;
   const finalText = await stream.text;
   assert.equal(finalText, "Supervisor read the restricted file, called mcp:test-ok, and streamed this answer.");
   assert.equal(deltas.join(""), finalText);
   assert.ok((partTypes["tool-result"] ?? 0) >= 2, `expected two tool-result parts, got ${JSON.stringify(partTypes)}`);
+  assert.ok(driveOutcomes.includes("skipped"), "at most one concurrent drive may run");
   assert.equal(await supervisor.drive(sessionId), "skipped", "a finished submission must not run again");
   assert.equal(upstreamRequests.length, 3);
   assert.match(upstreamRequests[1]!.raw, new RegExp(evidenceMarker, "u"));
