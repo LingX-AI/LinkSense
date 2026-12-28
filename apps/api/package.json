@@ -81,7 +81,7 @@
     "micromark-extension-gfm": "3.0.0",
     "mime-types": "3.0.2",
     "minio": "^8.0.7",
-    "nodemailer": "^10.6.7",
+    "nodemailer": "^11.2.0",
     "openid-client": "^6.9.1",
     "p-limit": "7.3.3",
     "p-retry": "9.0.0",

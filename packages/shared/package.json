@@ -51,7 +51,7 @@
     "es-toolkit": "1.54.0",
     "libphonenumber-js": "1.13.19",
     "mdast-util-from-markdown": "2.1.0",
-    "nodemailer": "^10.6.7",
+    "nodemailer": "^11.2.0",
     "pino": "^10.4.0",
     "re2js": "2.11.0",
     "semver": "7.8.6",
