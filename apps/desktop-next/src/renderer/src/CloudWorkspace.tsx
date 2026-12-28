@@ -849,7 +849,7 @@ export function CloudWorkspace({
       const pasted: Parameters<typeof mergeCloudAttachments>[1] = []
       let ignored = false
       for (const file of files) {
-        const path = window.linksense.pathForFile(file)
+        const path = await window.linksense.pathForFile(file)
         if (path) paths.push(path)
         else if (pastedImageExtension(file.type) && file.size > 0 && imageBytes + file.size <= pastedImageLimit) {
           imageBytes += file.size

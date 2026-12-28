@@ -1722,6 +1722,7 @@ export const zhCN: Messages = {
     },
     message: {
       copyMessage: '复制消息',
+      attachmentPreviewUnavailable: '无法预览附件。请确认原文件仍可访问，或重新添加文件。',
       editMessage: '编辑消息',
       stopBeforeEditing: '请先停止当前响应再编辑',
       filesCreatedChanged: '已创建或更改的文件',

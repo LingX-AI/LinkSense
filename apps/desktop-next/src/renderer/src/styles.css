@@ -2090,7 +2090,7 @@ body.workbench-resize-active * {
 }
 
 .artifact-chip:is(:hover, :focus-visible),
-.attach-chip.cloud-file-chip:is(:hover, :focus-visible) {
+button.attach-chip:is(:hover, :focus-visible) {
   border-color: color-mix(in srgb, var(--text) 16%, transparent);
   background: color-mix(in srgb, var(--bg-hover) 65%, var(--bg));
 }

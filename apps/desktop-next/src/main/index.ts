@@ -93,7 +93,7 @@ import type { NotificationPreferences } from '../shared/notification-preferences
 import { loadTrayEnabled, saveTrayEnabled, trayPreferenceUpdate } from './tray-preferences'
 import { listWorkspaceSkillCommands } from './skill-commands'
 import { SessionRecoveryStore } from './session-recovery-store'
-import { resolveProjectFile } from './project-file-host'
+import { resolveAttachmentPath, resolveProjectFile } from './project-file-host'
 import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './project-tree'
 import { taskFileRoot, type TaskContextRequest } from './task-file-context'
 import { forgetHarnessCheckpoints } from './harness-checkpoints'
@@ -1189,7 +1189,14 @@ ipcMain.handle('dialog:pick-files', async (event, filesOnly?: unknown) => {
     properties: filesOnly === true ? ['openFile', 'multiSelections'] : ['openFile', 'openDirectory', 'multiSelections'],
   }
   const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
-  return r.canceled ? [] : r.filePaths
+  if (r.canceled) return []
+  await Promise.allSettled(r.filePaths.map(file => rememberAttachmentSelection(file)))
+  return r.filePaths
+})
+
+ipcMain.handle('file:remember-selection', async (event, file: unknown) => {
+  assertBrowserSender(event)
+  await rememberAttachmentSelection(file)
 })
 
 ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
@@ -1347,6 +1354,43 @@ const requestFileContext: TaskContextRequest = (method, params) => {
 }
 const fileRoot = (task: unknown) => taskFileRoot(task, requestFileContext)
 const fileSearchGeneration = new Map<number, number>()
+const selectedAttachmentPaths = new Set<string>()
+const attachmentFileReference = z.object({ path: z.string().min(1), attachment: z.literal(true) })
+
+async function rememberAttachmentSelection(value: unknown): Promise<void> {
+  const file = await resolveAttachmentPath(value)
+  if (file) selectedAttachmentPaths.add(file)
+}
+
+async function attachmentPreviewTarget(
+  root: string, value: unknown, confirmSelection: boolean,
+): Promise<{ root: string; file: string; onlyFile?: string } | null> {
+  const projectFile = await resolveProjectFile(root, { path: value })
+  if (projectFile) return { root, file: projectFile.path }
+  const file = await resolveAttachmentPath(value)
+  if (!file) throw new Error('ATTACHMENT_FILE_UNAVAILABLE')
+  if (!selectedAttachmentPaths.has(file)) {
+    if (!confirmSelection) throw new Error('ATTACHMENT_FILE_UNAVAILABLE')
+    const options: Electron.OpenDialogOptions = { defaultPath: file, properties: ['openFile'] }
+    const chosen = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (chosen.canceled) return null
+    if (await resolveAttachmentPath(chosen.filePaths[0]) !== file) throw new Error('ATTACHMENT_FILE_UNAVAILABLE')
+    selectedAttachmentPaths.add(file)
+  }
+  return { root: path.dirname(file), file, onlyFile: file }
+}
+
+async function fileActionPath(task: unknown, reference: unknown): Promise<string> {
+  const root = await fileRoot(task)
+  const attachment = attachmentFileReference.safeParse(reference).data
+  if (attachment) {
+    const target = await attachmentPreviewTarget(root, attachment.path, false)
+    if (target) return target.file
+  }
+  const file = await resolveProjectFile(root, reference)
+  if (!file) throw new Error('File is not available in the active project')
+  return file.path
+}
 
 ipcMain.handle('file:list-directory', (event, task: unknown, directory: unknown) => {
   assertBrowserSender(event)
@@ -1373,17 +1417,21 @@ ipcMain.handle('file:inspect', async (_event, task: unknown, reference: unknown)
   inspectProjectFilePreview(await fileRoot(task), reference),
 )
 
-ipcMain.handle('file:open', async (_event, task: unknown, reference: unknown) => {
-  const file = await resolveProjectFile(await fileRoot(task), reference)
-  if (!file) throw new Error('File is not available in the active project')
-  const error = await shell.openPath(file.path)
+ipcMain.handle('file:inspect-attachment', async (event, task: unknown, file: unknown) => {
+  assertBrowserSender(event)
+  const target = await attachmentPreviewTarget(await fileRoot(task), file, true)
+  return target ? inspectProjectFilePreview(target.root, { path: target.file }, target.onlyFile) : null
+})
+
+ipcMain.handle('file:open', async (event, task: unknown, reference: unknown) => {
+  assertBrowserSender(event)
+  const error = await shell.openPath(await fileActionPath(task, reference))
   if (error) throw new Error(error)
 })
 
-ipcMain.handle('file:reveal', async (_event, task: unknown, reference: unknown) => {
-  const file = await resolveProjectFile(await fileRoot(task), reference)
-  if (!file) throw new Error('File is not available in the active project')
-  shell.showItemInFolder(file.path)
+ipcMain.handle('file:reveal', async (event, task: unknown, reference: unknown) => {
+  assertBrowserSender(event)
+  shell.showItemInFolder(await fileActionPath(task, reference))
 })
 
 ipcMain.handle('runtime:install', async (event, id: unknown) => {

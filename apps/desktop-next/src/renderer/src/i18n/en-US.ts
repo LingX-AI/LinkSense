@@ -1735,6 +1735,7 @@ export const enUS = {
     },
     message: {
       copyMessage: 'Copy message',
+      attachmentPreviewUnavailable: 'Could not preview the attachment. Check that the original file is still available or attach it again.',
       editMessage: 'Edit message',
       stopBeforeEditing: 'Stop the current response before editing',
       filesCreatedChanged: 'Files created or changed',

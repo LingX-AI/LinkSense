@@ -12,6 +12,8 @@ import {
 import {
   inspectProjectFile,
   readFilePreview,
+  resolveAttachmentPath,
+  resolvePreviewRequest,
   resolveProjectFile,
 } from '../src/main/project-file-host.ts'
 
@@ -117,6 +119,23 @@ test('builds a bounded text preview and preserves the requested location', async
   assert.equal(preview.line, 2)
   assert.equal(preview.column, 3)
   assert.equal(preview.truncated, false)
+})
+
+test('a preview for a selected external attachment serves only that file', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'linksense-attachment-preview-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const root = await realpath(directory)
+  const selected = path.join(root, '需求 文档.md')
+  const sibling = path.join(root, 'other.md')
+  await writeFile(selected, '# Attachment')
+  await writeFile(sibling, '# Separate file')
+
+  assert.equal(await resolveAttachmentPath(selected), selected)
+  assert.equal(await resolveAttachmentPath(root), null)
+  assert.equal(await resolveAttachmentPath('需求 文档.md'), null)
+  assert.equal(await resolvePreviewRequest(root, '需求 文档.md', selected), selected)
+  assert.equal(await resolvePreviewRequest(root, 'other.md', selected), null)
+  assert.equal(await resolvePreviewRequest(root, 'other.md'), sibling)
 })
 
 test('only a bounded workbook under the selected project reaches the sheet viewer', async t => {

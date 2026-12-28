@@ -237,6 +237,7 @@ export interface ProjectFileReference {
   path: string
   line?: number
   column?: number
+  attachment?: true
 }
 
 export interface ProjectDirectory {
@@ -253,7 +254,7 @@ export interface ProjectFileSearchResult {
 }
 
 export interface ResolvedProjectFile extends ProjectFileReference {
-  /** Canonical absolute path, validated to be inside the active project. */
+  /** Canonical absolute path of a project file or a selected attachment. */
   path: string
   relativePath: string
   name: string
@@ -564,6 +565,7 @@ export interface LinkSenseApi {
     taskId: string,
     reference: ProjectFileReference,
   ): Promise<ProjectFilePreview>
+  inspectAttachment(taskId: string, path: string): Promise<ProjectFilePreview | null>
   openProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Inventory from the public Codex App Server used by the official desktop host. */
@@ -720,7 +722,7 @@ export interface LinkSenseApi {
   /** Apply the user's theme to Electron chrome and the renderer. */
   setTheme(theme: ThemePreference): Promise<void>
   /** On-disk path of a dropped or pasted File, or '' when it has none (clipboard images). */
-  pathForFile(file: File): string
+  pathForFile(file: File): Promise<string>
   /** Persisted model provider configuration, without API keys. */
   modelProviders(): Promise<import('./model-providers').ModelProviderSettingsSummary>
   localMagpieUrl(): Promise<string | null>

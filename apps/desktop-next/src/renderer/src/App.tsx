@@ -1994,7 +1994,10 @@ export function App() {
     const openingTaskId = taskId
     const sequence = ++previewRequestSequence.current
     try {
-      const preview = await window.linksense.inspectProjectFile(openingTaskId, reference)
+      const preview = reference.attachment
+        ? await window.linksense.inspectAttachment(openingTaskId, reference.path)
+        : await window.linksense.inspectProjectFile(openingTaskId, reference)
+      if (!preview) return
       browser.deactivate()
       setWorkbench((current) => openWorkbenchTab(
         current,
@@ -2002,9 +2005,10 @@ export function App() {
         sequence === previewRequestSequence.current,
       ))
     } catch (err) {
-      fail(err)
+      if (reference.attachment) setError(t('chat.message.attachmentPreviewUnavailable'))
+      else fail(err)
     }
-  }, [browser.deactivate, fail, taskId])
+  }, [browser.deactivate, fail, t, taskId])
 
   useEffect(() => {
     if (!taskId) return

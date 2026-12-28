@@ -239,6 +239,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('file:inspect', taskId, reference)
   },
 
+  inspectAttachment(taskId, path) {
+    return ipcRenderer.invoke('file:inspect-attachment', taskId, path)
+  },
+
   openProjectFile(taskId, reference) {
     return ipcRenderer.invoke('file:open', taskId, reference) as Promise<void>
   },
@@ -644,9 +648,11 @@ const api: LinkSenseApi = {
 
   // Sandboxed renderers do not see File.path; the preload resolves dropped or pasted
   // files to their on-disk path so the agent can be pointed at them.
-  pathForFile(file: File): string {
+  async pathForFile(file: File): Promise<string> {
     try {
-      return webUtils.getPathForFile(file)
+      const path = webUtils.getPathForFile(file)
+      if (path) await ipcRenderer.invoke('file:remember-selection', path).catch(() => undefined)
+      return path
     } catch {
       return ''
     }

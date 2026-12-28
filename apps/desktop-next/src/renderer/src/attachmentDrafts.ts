@@ -35,7 +35,7 @@ export async function draftsFromFiles(
   const drafts: AttachmentDraft[] = []
   const notices: string[] = []
   for (const file of files) {
-    const path = window.linksense.pathForFile(file)
+    const path = await window.linksense.pathForFile(file)
     if (file.type.startsWith('image/') && file.size <= MAX_IMAGE_BYTES) {
       try {
         drafts.push({

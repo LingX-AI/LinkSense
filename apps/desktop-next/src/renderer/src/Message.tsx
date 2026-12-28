@@ -156,6 +156,23 @@ type TextPart = Extract<Part, { type: 'text' }>
 type ImagePart = Extract<Part, { type: 'image' }>
 type FilePart = Extract<Part, { type: 'file' }>
 
+function AttachmentFileChip({ name, onOpen, cloud = false }: {
+  name: string
+  onOpen?: () => void
+  cloud?: boolean
+}) {
+  const label = <>
+    <PreviewFileIcon name={name} />
+    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>
+  </>
+  return onOpen ? (
+    <IconButton bare type="button" className={`${ATTACH_CHIP_CLASS} text-left${cloud ? ' cloud-file-chip' : ''}`}
+      title={name} onClick={onOpen}>
+      {label}
+    </IconButton>
+  ) : <span className={ATTACH_CHIP_CLASS} title={name}>{label}</span>
+}
+
 const EMPTY_CITATIONS: readonly PublicKnowledgeCitation[] = []
 const EMPTY_CLOUD_FILES: readonly LinkSenseCloudFile[] = []
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
@@ -344,26 +361,17 @@ export function MessageItem({
                 )}
                 {files.length > 0 && (
                   <div className={ATTACH_FILES_CLASS}>
-                    {files.map(p => (
-                      <span key={p.path} className={ATTACH_CHIP_CLASS}>
-                        <PreviewFileIcon name={p.name} />
-                        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{p.name}</span>
-                      </span>
+                    {files.map(file => (
+                      <AttachmentFileChip key={file.path} name={file.name}
+                        onOpen={onOpenFile && (() => onOpenFile({ path: file.path, attachment: true }))} />
                     ))}
                   </div>
                 )}
                 {cloudFiles.length > 0 && (
                   <div className={ATTACH_FILES_CLASS}>
                     {cloudFiles.map(file => (
-                      <IconButton bare
-                        key={file.id}
-                        type="button"
-                        className={`${ATTACH_CHIP_CLASS} cloud-file-chip text-left`}
-                        onClick={() => onOpenCloudFile?.(file)}
-                      >
-                        <PreviewFileIcon name={file.filename} />
-                        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{file.filename}</span>
-                      </IconButton>
+                      <AttachmentFileChip key={file.id} name={file.filename} cloud
+                        onOpen={onOpenCloudFile && (() => onOpenCloudFile(file))} />
                     ))}
                   </div>
                 )}
