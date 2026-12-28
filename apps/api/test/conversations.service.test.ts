@@ -7610,6 +7610,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
     fixture.defaultTransaction.pendingRequest.deleteMany.mockResolvedValue({
       count: 1,
     });
+    fixture.defaultTransaction.conversationEvent.create.mockImplementationOnce(
+      async ({ data }: { data: Record<string, unknown> }) => eventRow(data),
+    );
 
     await expect(
       fixture.service.startPending(OWNER_ID, CONVERSATION_ID, PENDING_ID, {}),
@@ -7620,6 +7623,25 @@ describe("ConversationService pending and turn materialization", () => {;;;
     ).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ projectionTurnId: expected }),
+      }),
+    );
+    expect(fixture.defaultTransaction.conversationEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "conversation.status.changed",
+          payloadJson: expect.objectContaining({
+            turn_id: expected,
+            turn_status: "running",
+            conversation_execution_status: "running",
+          }),
+        }),
+      }),
+    );
+    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(
+      CONVERSATION_ID,
+      expect.objectContaining({
+        event_type: "conversation.status.changed",
+        turn_id: expected,
       }),
     );
   });

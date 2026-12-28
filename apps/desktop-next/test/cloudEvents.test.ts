@@ -513,6 +513,11 @@ test('cloud retries change delivery only after a proven rejection and reuse the 
     let accepted: string | undefined
     const unexpectedAttachment = async () => assert.fail('No attachments in this draft')
     const detail = runningDetail()
+    const activeTurnRejection = firstDelivery === 'send' && retryWith === 'queue'
+    if (activeTurnRejection) {
+      detail.conversation.execution_status = 'completed'
+      detail.turns[0].status = 'completed'
+    }
     if (firstDelivery === 'queue') {
       detail.conversation.execution_status = 'pending'
       detail.turns[0].status = 'completed'
@@ -554,6 +559,10 @@ test('cloud retries change delivery only after a proven rejection and reuse the 
     assert.equal(attempted.length, 1)
 
     accepted = undefined
+    if (activeTurnRejection) {
+      detail.conversation.execution_status = 'running'
+      detail.turns[0].status = 'running'
+    }
     await submitCloudDraft(api, { ...options, delivery: selectedDelivery, previous })
     assert.deepEqual(attempted, [
       { delivery: firstDelivery, key: previous.id },

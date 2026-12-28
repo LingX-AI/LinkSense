@@ -380,7 +380,7 @@ void import('../src/renderer/src/CloudWorkspace').then(async ({ CloudWorkspace }
     const failRename = React.useRef(true)
     return (
       <MotionConfig reducedMotion="user">
-        <div className="flex h-full min-h-0 flex-col">
+        <div className="app">
         <div hidden><KeyboardShortcuts onCycle={() => undefined} /></div>
         <CloudWorkspace
           initialConversationId={id}

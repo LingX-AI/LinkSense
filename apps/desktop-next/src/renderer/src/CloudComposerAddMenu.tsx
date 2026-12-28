@@ -12,7 +12,6 @@ interface Props {
   disabled: boolean
   resourceDisabled: boolean
   resourcePickerAvailable: boolean
-  skillsAvailable?: boolean
   resources: CloudResource[]
   onResourcesChange: (selection: CloudResource[]) => void
   onPickFiles: () => void
@@ -23,7 +22,6 @@ export function CloudComposerAddMenu({
   disabled,
   resourceDisabled,
   resourcePickerAvailable,
-  skillsAvailable,
   resources,
   onResourcesChange,
   onPickFiles,
@@ -81,7 +79,6 @@ export function CloudComposerAddMenu({
                   </IconButton>
                   <ResourceOptions
                     selection={resources}
-                    skillsAvailable={skillsAvailable}
                     disabled={resourceDisabled}
                     onChange={onResourcesChange}
                   />

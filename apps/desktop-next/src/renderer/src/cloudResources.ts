@@ -7,8 +7,34 @@ export interface CloudResource {
   kind: CloudResourceKind
   id: string
   name: string
+  slug?: string
+  description?: string | null
   checking?: boolean
   unavailable?: boolean
+}
+
+export interface CloudResourcePage {
+  items: CloudResource[]
+  nextCursor: string | null
+  available: boolean
+}
+
+export async function loadCloudResources(
+  kind: CloudResourceKind,
+  search = '',
+  cursor?: string,
+): Promise<CloudResourcePage> {
+  if (kind === 'skill') {
+    const page = await window.linksense.linksenseCapabilities({ view: 'available', type: 'skill', search })
+    return { items: cloudSkills(page.items), nextCursor: null, available: true }
+  }
+  if (!cursor && !await window.linksense.linksenseKnowledgeSearchAvailable()) {
+    return { items: [], nextCursor: null, available: false }
+  }
+  const page = await window.linksense.linksenseKnowledge({
+    scope: 'all', lifecycleStatus: 'active', search, limit: 50, cursor,
+  })
+  return { ...page, items: page.items.map(cloudKnowledge) }
 }
 
 export async function resolveCloudKnowledge(
@@ -34,7 +60,13 @@ export async function resolveCloudKnowledge(
 export function cloudSkills(capabilities: LinkSenseCapability[]): CloudResource[] {
   return capabilities
     .filter(item => item.type === 'skill' && item.status === 'active' && item.preference_status === 'enabled')
-    .map(item => ({ kind: 'skill', id: item.id, name: item.display_name || item.name }))
+    .map(item => ({
+      kind: 'skill',
+      id: item.id,
+      name: item.display_name || item.name,
+      slug: item.slug || item.name,
+      description: item.description,
+    }))
 }
 
 export function cloudKnowledge(base: LinkSenseKnowledgeBase): CloudResource {

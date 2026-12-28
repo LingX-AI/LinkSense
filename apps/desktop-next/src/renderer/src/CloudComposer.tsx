@@ -1,10 +1,13 @@
 import {
+  useEffect,
+  useMemo,
   useState,
   useRef,
   type FormEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
+import { priorityCapabilityIdsSchema } from '@linksense/shared'
 import {
   ATTACH_CLASS,
   ATTACH_FILE_CLASS,
@@ -15,7 +18,16 @@ import {
 import { useTranslation } from 'react-i18next'
 import { CloudResourceChips } from './CloudResourcePicker'
 import { CloudComposerAddMenu } from './CloudComposerAddMenu'
-import type { CloudResource } from './cloudResources'
+import { buildCloudResourceCommands } from './cloudCommands'
+import {
+  cloudResourceSelected,
+  cloudTurnSelection,
+  loadCloudResources,
+  toggleCloudResource,
+  type CloudResource,
+} from './cloudResources'
+import { useComposerCommands } from './ComposerCommands'
+import { commandName, type DesktopCommand } from './commandPresentation'
 import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Square, X } from 'lucide-react'
 import type { RunningMessageAction } from '../../shared/linksense'
 import type { AgentId } from '../../shared/protocol'
@@ -77,7 +89,6 @@ interface Props extends ComposerMentionProps {
   resources: CloudResource[]
   onResourcesChange: (selection: CloudResource[]) => void
   resourcePickerAvailable: boolean
-  skillsAvailable?: boolean
   canSteer: boolean
   canQueue?: boolean
   runningMessageAction?: RunningMessageAction
@@ -121,7 +132,6 @@ export function CloudComposer({
   resources,
   onResourcesChange,
   resourcePickerAvailable,
-  skillsAvailable = true,
   canSteer,
   canQueue = false,
   runningMessageAction = 'queue',
@@ -137,6 +147,7 @@ export function CloudComposer({
   const { t } = useTranslation()
   const ownInput = useRef<HTMLElement>(null)
   const textareaRef = inputRef ?? ownInput
+  const composerRef = useRef<HTMLDivElement>(null)
   useBrowserAnnotationFocus(textareaRef)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const disabled = disabledReason !== null
@@ -173,8 +184,7 @@ export function CloudComposer({
   const waiting = busy && (cancelling || (!canQueue && delivery !== 'steer'))
   const allowFiles = !busy || canQueue
   const checking = resources.some(item => item.checking)
-  const unavailable = checking || resources.some(item =>
-    item.unavailable || (!skillsAvailable && item.kind === 'skill'))
+  const unavailable = checking || resources.some(item => item.unavailable)
   const canSendContent =
     !disabled &&
     !savingModel &&
@@ -223,9 +233,77 @@ export function CloudComposer({
     submit()
   }
 
+  const commandPickerEnabled = resourcePickerAvailable && !disabled && (!busy || canQueue) && !submitting
+  const [cloudCatalog, setCloudCatalog] = useState<CloudResource[]>([])
+  const [cloudCatalogLoading, setCloudCatalogLoading] = useState(false)
+  const cloudCatalogLoaded = useRef(false)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const { commands: cloudCommands, byName: cloudCommandResources } = useMemo(
+    () => buildCloudResourceCommands(cloudCatalog, {
+      skill: t('cloud.commands.skillDescription'),
+      knowledge: t('cloud.commands.knowledgeDescription'),
+    }),
+    [cloudCatalog, t],
+  )
+  const runCloudCommand = (command: DesktopCommand, _argument: string): boolean => {
+    if (command.action !== 'cloud-resource') return false
+    const resource = cloudCommandResources.get(commandName(command))
+    if (!resource) return false
+    if (cloudResourceSelected(resources, resource)) return true
+    const next = toggleCloudResource(resources, resource)
+    if (next === resources) return false
+    if (!priorityCapabilityIdsSchema.safeParse(cloudTurnSelection(next).priorityCapabilityIds).success) {
+      return true
+    }
+    onResourcesChange(next)
+    return true
+  }
+  const commandPicker = useComposerCommands({
+    text: value,
+    onTextChange: onChange,
+    input: textareaRef,
+    anchor: composerRef,
+    commands: cloudCommands,
+    agent: agent ?? null,
+    enabled: commandPickerEnabled,
+    loading: cloudCatalogLoading,
+    labels: {
+      skillsHeading: t('cloud.commands.skillsHeading'),
+      commandsHeading: t('cloud.commands.knowledgeHeading'),
+      allSkills: t('cloud.commands.allSkills'),
+      allMatchingSkills: t('cloud.commands.allMatchingSkills'),
+      allCommands: t('cloud.commands.allKnowledge'),
+      allMatchingCommands: t('cloud.commands.allMatchingKnowledge'),
+      empty: t('cloud.commands.empty'),
+      loading: t('cloud.commands.loading'),
+      aria: t('cloud.commands.aria'),
+    },
+    onCommand: runCloudCommand,
+  })
+  useEffect(() => {
+    if (!commandPicker.open || !commandPickerEnabled || cloudCatalogLoaded.current) return
+    cloudCatalogLoaded.current = true
+    setCloudCatalogLoading(true)
+    void Promise.allSettled([
+      loadCloudResources('skill'),
+      loadCloudResources('knowledge'),
+    ]).then(results => {
+      if (!mounted.current) return
+      if (results.every(result => result.status === 'rejected')) cloudCatalogLoaded.current = false
+      setCloudCatalog(results.flatMap(result =>
+        result.status === 'fulfilled' ? result.value.items : []))
+    }).finally(() => {
+      if (mounted.current) setCloudCatalogLoading(false)
+    })
+  }, [commandPicker.open, commandPickerEnabled])
   const resourceProps = {
     selection: resources,
-    skillsAvailable,
     disabled: disabled || !allowFiles || submitting,
     onChange: onResourcesChange,
   }
@@ -239,9 +317,9 @@ export function CloudComposer({
       {...dragHandlers}
     >
       {queue}
-      <div className={`composer cloud-composer relative flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${disabled ? ' is-disabled opacity-[0.62]' : ''}${dragging ? ' dragging' : ''}`}>
+      <div ref={composerRef} className={`composer cloud-composer relative flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${disabled ? ' is-disabled opacity-[0.62]' : ''}${dragging ? ' dragging' : ''}`}>
         <ComposerDragOverlay active={dragging && !disabled} />
-        {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange}
+        {!submitting && quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange}
           highlightName="linksense-draft-quotes-cloud" />}
         <BrowserAnnotations
           annotations={browserAnnotations}
@@ -340,7 +418,6 @@ export function CloudComposer({
               disabled={disabled || submitting}
               resourceDisabled={disabled || !allowFiles || submitting}
               resourcePickerAvailable={resourcePickerAvailable}
-              skillsAvailable={skillsAvailable}
               resources={resources}
               onResourcesChange={onResourcesChange}
               onPickFiles={() => fileInputRef.current?.click()}
@@ -349,16 +426,20 @@ export function CloudComposer({
           </div>
           <ComposerTextInput
             inputRef={textareaRef}
-            value={value}
+            value={submitting ? '' : value}
             workspace={workspace}
-            mentions={mentions}
+            mentions={submitting ? undefined : mentions}
             onMentionsChange={onMentionsChange}
             disabled={disabled}
+            readOnly={submitting}
+            commandPicker={commandPicker}
+            commands={cloudCommands}
+            onCommand={runCloudCommand}
             placeholder={editorPlaceholder}
             ariaLabel={t('cloud.composer.messageAria')}
             ariaKeyShortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
             ariaDescribedBy={disabledReason ? 'cloud-composer-warning' : undefined}
-            onChange={value => { onSuggestionDismiss?.(); onChange(value) }}
+            onChange={value => { if (!submitting) { onSuggestionDismiss?.(); onChange(value) } }}
             onSubmit={() => submit()}
             guideShortcutEnabled={busy}
             onGuideShortcut={() => { if (steerAvailable) submit('steer') }}

@@ -84,6 +84,7 @@ interface Props {
   ariaKeyShortcuts?: string
   ariaDescribedBy?: string
   disabled: boolean
+  readOnly?: boolean
   maxLength?: number
   commands?: ComposerCommandController
   picker: ComposerMentionController
@@ -91,8 +92,8 @@ interface Props {
 }
 
 const options = new Compartment()
-function editorOptions({ disabled, placeholder: hint }: Props) {
-  return [EditorView.editable.of(!disabled), EditorState.readOnly.of(disabled), placeholder(hint)]
+function editorOptions({ disabled, readOnly = false, placeholder: hint }: Props) {
+  return [EditorView.editable.of(!disabled), EditorState.readOnly.of(disabled || readOnly), placeholder(hint)]
 }
 
 export function ComposerMentionEditor(props: Props) {
@@ -130,7 +131,7 @@ export function ComposerMentionEditor(props: Props) {
           paste: (event, view) => {
             const current = latest.current
             const shiftKey = Boolean((event as ClipboardEvent & { shiftKey?: boolean }).shiftKey)
-            if (current.disabled || event.defaultPrevented || shiftKey) return false
+            if (current.disabled || current.readOnly || event.defaultPrevented || shiftKey) return false
             const clipboard = event.clipboardData
             if (!clipboard || clipboard.files.length) return false
             const html = clipboard.getData('text/html')
@@ -203,7 +204,7 @@ export function ComposerMentionEditor(props: Props) {
 
   useLayoutEffect(() => {
     editor.current?.dispatch({ effects: options.reconfigure(editorOptions(latest.current)) })
-  }, [props.disabled, props.placeholder])
+  }, [props.disabled, props.readOnly, props.placeholder])
 
   useLayoutEffect(() => {
     const view = editor.current

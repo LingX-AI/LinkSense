@@ -6,13 +6,13 @@ import {
   Search as IconSearch, Wrench as IconTools, X as IconClose,
 } from 'lucide-react'
 import {
-  cloudKnowledge,
   cloudResourceSelected,
-  cloudSkills,
   cloudTurnSelection,
+  loadCloudResources,
   toggleCloudResource,
   type CloudResource,
   type CloudResourceKind,
+  type CloudResourcePage,
 } from './cloudResources'
 import './cloudResources.css'
 import { Input } from '@/components/ui/input'
@@ -22,13 +22,12 @@ const RESOURCE_SEARCH_CLASS = 'cloud-resource-search my-1.5 flex h-8 items-cente
 const RESOURCE_SEARCH_INPUT_CLASS = 'w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[12px] leading-5 text-ink outline-none placeholder:text-subtle [&::-webkit-search-cancel-button]:opacity-55'
 
 interface Props {
-  skillsAvailable?: boolean
   selection: CloudResource[]
   disabled: boolean
   onChange: (selection: CloudResource[]) => void
 }
 
-export function CloudResourceChips({ selection, disabled, onChange, skillsAvailable = true }: Props) {
+export function CloudResourceChips({ selection, disabled, onChange }: Props) {
   const { t } = useTranslation()
   if (!selection.length) return null
   return (
@@ -36,7 +35,7 @@ export function CloudResourceChips({ selection, disabled, onChange, skillsAvaila
       {selection.map(item => {
         const Icon = item.kind === 'knowledge' ? IconBookOpen : IconTools
         const name = item.name || t('knowledge.title')
-        const unavailable = item.unavailable || (!skillsAvailable && item.kind === 'skill')
+        const unavailable = item.unavailable
         const title = unavailable ? t('cloud.resources.unavailable', { name }) : name
         return (
           <IconButton bare
@@ -57,29 +56,11 @@ export function CloudResourceChips({ selection, disabled, onChange, skillsAvaila
   )
 }
 
-interface ResourcePage {
-  items: CloudResource[]
-  nextCursor: string | null
-  available: boolean
-}
-
-async function loadResources(kind: CloudResourceKind, search: string, cursor?: string): Promise<ResourcePage> {
-  if (kind === 'skill') {
-    const page = await window.linksense.linksenseCapabilities({ view: 'available', type: 'skill', search })
-    return { items: cloudSkills(page.items), nextCursor: null, available: true }
-  }
-  if (!cursor && !await window.linksense.linksenseKnowledgeSearchAvailable()) {
-    return { items: [], nextCursor: null, available: false }
-  }
-  const page = await window.linksense.linksenseKnowledge({ scope: 'all', lifecycleStatus: 'active', search, limit: 50, cursor })
-  return { ...page, items: page.items.map(cloudKnowledge) }
-}
-
-export function ResourceOptions({ selection, onChange, disabled, skillsAvailable = true }: Props) {
+export function ResourceOptions({ selection, onChange, disabled }: Props) {
   const { t } = useTranslation()
-  const [kind, setKind] = useState<CloudResourceKind>(skillsAvailable ? 'skill' : 'knowledge')
+  const [kind, setKind] = useState<CloudResourceKind>('skill')
   const [query, setQuery] = useState('')
-  const [page, setPage] = useState<ResourcePage | null>(null)
+  const [page, setPage] = useState<CloudResourcePage | null>(null)
   const [cursor, setCursor] = useState<string>()
   const [retry, setRetry] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -98,7 +79,7 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
     setFailed(false)
     if (!cursor) setPage(null)
     const timer = window.setTimeout(() => {
-      void loadResources(kind, search, cursor)
+      void loadCloudResources(kind, search, cursor)
         .then(result => {
           if (!active) return
           setPage(previous => {
@@ -130,7 +111,7 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
   const searchLabel = t(knowledge ? 'knowledge.searchPlaceholder' : 'cloud.resources.searchSkills')
   return (
     <>
-      {skillsAvailable && <div className="cloud-resource-types" role="group" aria-label={t('cloud.resources.title')}>
+      <div className="cloud-resource-types" role="group" aria-label={t('cloud.resources.title')}>
         {(['skill', 'knowledge'] as const).map(value => (
           <Button bare
             type="button"
@@ -147,7 +128,7 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
             {t(value === 'knowledge' ? 'knowledge.title' : 'capabilities.typeSkill')}
           </Button>
         ))}
-      </div>}
+      </div>
       <label className={RESOURCE_SEARCH_CLASS}>
         <IconSearch size={15} aria-hidden="true" />
         <Input

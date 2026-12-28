@@ -992,7 +992,6 @@ export function CloudWorkspace({
     if (queuing ? !canQueue || !transcriptRef.current.busy : transcriptRef.current.busy) return false
     if (resources?.some(item => item.unavailable || item.checking)) return false
     const selection = cloudTurnSelection(resources ?? [])
-    if (harness !== 'codex' && selection.priorityCapabilityIds.length) return false
     const retained = resources?.filter(item => item.kind === 'knowledge')
     const now = new Date().toISOString()
     const userMessageId = `cloud-local-user-${crypto.randomUUID()}`
@@ -1215,7 +1214,7 @@ export function CloudWorkspace({
       else if (message === 'CLOUD_ATTACHMENT_REQUIRED') setError(t('cloud.errors.chooseLocalFile'))
       else setError(attemptedDelivery === 'queue' ? t(message.startsWith('PENDING_REQUEST_LIMIT_REACHED:')
         ? 'runningMessages.queueFull' : queuing ? 'runningMessages.queueFailed' : 'runningMessages.queueUncertain') : message)
-      if (queuing && conversationId) scheduleAttentionRefresh(conversationId)
+      if ((queuing || attemptedDelivery === 'queue') && conversationId) scheduleAttentionRefresh(conversationId)
       return false
     } finally {
       submittingTurn.current = false
@@ -1767,7 +1766,6 @@ export function CloudWorkspace({
                     promptHistory={promptHistory}
                     resources={resources ?? []}
                     resourcePickerAvailable={visible && !managedApplication && !detailLoading}
-                    skillsAvailable={harness === 'codex'}
                     onResourcesChange={setResources}
                     canSteer={steerTarget !== null}
                     canQueue={canQueue}

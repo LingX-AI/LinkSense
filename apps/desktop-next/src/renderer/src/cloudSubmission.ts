@@ -177,9 +177,18 @@ async function prepareCloudSubmissionFiles(
   return { fileIds, inspection }
 }
 
-export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOptions): Promise<{
-  submission: CloudSubmission; confirmed: LinkSenseCloudDetail | null; receipt: LinkSenseCloudSendReceipt | null
-}> {
+function cloudDetailBusy(detail: LinkSenseCloudDetail | null): boolean {
+  return detail !== null && (detail.startingTurn !== null ||
+    cloudExecutionBusy(detail.conversation.execution_status, detail.queuedMessages))
+}
+
+type SubmissionResult = {
+  submission: CloudSubmission
+  confirmed: LinkSenseCloudDetail | null
+  receipt: LinkSenseCloudSendReceipt | null
+}
+
+export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOptions): Promise<SubmissionResult> {
   const { input, delivery, previous, draft, saveSubmission, hasCurrentAccount } = options
   const assertAccount = () => { if (!hasCurrentAccount()) throw new Error('LinkSense account changed') }
   const snapshot = () => api.linksenseCloudGet(input.conversationId, input.accountScope)
@@ -191,8 +200,7 @@ export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOp
   const retry = previous?.fingerprint === fingerprint ? previous : null
   const retrySnapshot = retry ? inspection ?? await snapshot().catch(() => null) : null
   const confirmed = retry && retrySnapshot?.acceptedSubmissionKeys?.includes(retry.id) ? retrySnapshot : null
-  const running = retrySnapshot && (retrySnapshot.startingTurn !== null ||
-    cloudExecutionBusy(retrySnapshot.conversation.execution_status, retrySnapshot.queuedMessages))
+  const running = cloudDetailBusy(retrySnapshot)
   const rejected = retry?.delivery === 'send' ? retry.sendRejected : retry?.queueRejected
   // Only a known admission rejection can move a retry to the other endpoint.
   const canChangeDelivery = rejected && retrySnapshot?.acceptedSubmissionKeys && !confirmed &&
@@ -203,24 +211,32 @@ export async function submitCloudDraft(api: SubmissionApi, options: SubmissionOp
   }
   if (confirmed) return { submission, confirmed, receipt: null }
 
-  assertAccount()
-  saveSubmission(submission)
-  const request = { ...input, idempotencyKey: submission.id }
-  try {
-    const receipt = submission.delivery === 'queue'
-      ? await api.linksenseCloudQueue(request).then(() => null) : await api.linksenseCloudSend(request)
-    return { submission, confirmed: null, receipt }
-  } catch (error) {
-    const detail = hasCurrentAccount() ? await snapshot().catch(() => null) : null
-    if (detail?.acceptedSubmissionKeys?.includes(submission.id)) return { submission, confirmed: detail, receipt: null }
-    if (hasCurrentAccount() && (retry?.delivery !== submission.delivery || rejected)) {
-      const message = readableCloudError(error)
-      if (submission.delivery === 'queue' && /^(PENDING_REQUEST_LIMIT_REACHED|PLAN_REVIEW_PENDING):/u.test(message)) {
-        saveSubmission({ ...submission, queueRejected: true })
-      } else if (submission.delivery === 'send' && message.startsWith(CONVERSATION_TURN_ACTIVE + ': ')) {
-        saveSubmission({ ...submission, sendRejected: true })
+  const submit = async (attempt: CloudSubmission): Promise<SubmissionResult> => {
+    assertAccount()
+    saveSubmission(attempt)
+    const request = { ...input, idempotencyKey: attempt.id }
+    try {
+      const receipt = attempt.delivery === 'queue'
+        ? await api.linksenseCloudQueue(request).then(() => null) : await api.linksenseCloudSend(request)
+      return { submission: attempt, confirmed: null, receipt }
+    } catch (error) {
+      const detail = hasCurrentAccount() ? await snapshot().catch(() => null) : null
+      if (detail?.acceptedSubmissionKeys?.includes(attempt.id)) return { submission: attempt, confirmed: detail, receipt: null }
+      if (hasCurrentAccount() && (retry?.delivery !== attempt.delivery || rejected)) {
+        const message = readableCloudError(error)
+        if (attempt.delivery === 'queue' && /^(PENDING_REQUEST_LIMIT_REACHED|PLAN_REVIEW_PENDING):/u.test(message)) {
+          saveSubmission({ ...attempt, queueRejected: true })
+        } else if (attempt.delivery === 'send' && message.startsWith(CONVERSATION_TURN_ACTIVE + ': ')) {
+          // Only a definite admission rejection may move this submission to the queue.
+          if (detail?.acceptedSubmissionKeys && cloudDetailBusy(detail)) {
+            return submit({ ...attempt, delivery: 'queue' })
+          }
+          saveSubmission({ ...attempt, sendRejected: true })
+        }
       }
+      throw error
     }
-    throw error
   }
+
+  return submit(submission)
 }

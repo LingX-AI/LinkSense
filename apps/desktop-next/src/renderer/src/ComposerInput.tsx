@@ -354,6 +354,7 @@ export function ComposerTextInput({
   mentions,
   onMentionsChange,
   disabled = false,
+  readOnly = false,
   sideChat,
   commands = [],
   onCommand,
@@ -376,6 +377,7 @@ export function ComposerTextInput({
   ariaKeyShortcuts?: string
   maxLength?: number
   disabled?: boolean
+  readOnly?: boolean
   sideChat?: boolean
   commandPicker?: ComposerCommandController
   commands?: readonly DesktopCommand[]
@@ -433,7 +435,17 @@ export function ComposerTextInput({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (disabled || mentionPicker.handleKeyDown(event) || commandPicker?.handleKeyDown(event)) return
+    if (disabled) return
+    if (readOnly) {
+      const native = event.nativeEvent
+      const allowClipboard = (native.metaKey || native.ctrlKey) && ['a', 'c'].includes(native.key.toLowerCase())
+      if (!allowClipboard) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+      return
+    }
+    if (mentionPicker.handleKeyDown(event) || commandPicker?.handleKeyDown(event)) return
     if (composerShortcut(event.nativeEvent) === 'Tab' && suggestion) {
       event.preventDefault()
       onAcceptSuggestion?.()
@@ -474,7 +486,7 @@ export function ComposerTextInput({
         onFocus={onFocus}>
         <ComposerMentionEditor inputRef={inputRef} value={value} onChange={onEditorChange}
           placeholder={placeholder} ariaLabel={ariaLabel} ariaKeyShortcuts={ariaKeyShortcuts}
-          disabled={disabled} maxLength={maxLength} ariaDescribedBy={ariaDescribedBy}
+          disabled={disabled} readOnly={readOnly} maxLength={maxLength} ariaDescribedBy={ariaDescribedBy}
           commands={commandPicker} picker={mentionPicker} onHistoryNavigate={navigateHistory} />
       </div>
     </>
