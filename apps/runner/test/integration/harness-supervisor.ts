@@ -432,12 +432,13 @@ async function main() {
       throw new Error(`unexpected tool-error: ${JSON.stringify(part)}`);
     }
   }
-  const driveOutcome = await drivePromise;
+  // The World queue can claim the turn before this drive.
+  await drivePromise;
   const finalText = await stream.text;
   assert.equal(finalText, "Supervisor read the restricted file, called mcp:test-ok, and streamed this answer.");
   assert.equal(deltas.join(""), finalText);
   assert.ok((partTypes["tool-result"] ?? 0) >= 2, `expected two tool-result parts, got ${JSON.stringify(partTypes)}`);
-  assert.equal(driveOutcome, "ran");
+  assert.equal(await supervisor.drive(sessionId), "skipped", "a finished submission must not run again");
   assert.equal(upstreamRequests.length, 3);
   assert.match(upstreamRequests[1]!.raw, new RegExp(evidenceMarker, "u"));
   assert.match(upstreamRequests[1]!.raw, /function_call_output|call_read_evidence/u);
