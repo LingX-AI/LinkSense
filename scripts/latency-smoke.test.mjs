@@ -6,13 +6,24 @@ import {
   assertSafeBenchmarkUrl,
   evaluateLatencyTargets,
   findProjectedTurn,
+  formatTurnMeasurement,
   percentile,
   isAssistantTextDelta,
-  observeFirstText,
+  observeTextStream,
   runLatencySmoke,
   summarizeDurations,
   unwrapData,
 } from "./latency-smoke.mjs";
+
+test("turn reports distinguish unavailable timings from zero and identify the harness", () => {
+  const row = formatTurnMeasurement({
+    sample: 1, ai_harness: "pi", acceptance_ms: 8, projection_ms: 33,
+    first_text_ms: 43, last_text_ms: 43, text_fragments: 1, max_text_gap_ms: null,
+    stream_terminal_observed: true, completion_ms: 52, final_status: "completed",
+  });
+  assert.equal(row, "Turn 1 harness=pi accept=8ms, project=33ms, first_text=43ms, last_text=43ms, fragments=1, max_gap=n/a, sse_terminal=true, complete=52ms, status=completed");
+  assert.match(formatTurnMeasurement({ first_text_ms: 0, last_text_ms: null }), /first_text=0ms, last_text=n\/a,/);
+});
 
 test("latency summaries use nearest-rank percentiles without mutating samples", () => {
   const samples = [400, 10, 200, 20, 30];
@@ -162,16 +173,53 @@ test("first text is measured from fragmented SSE and closes the stream", async (
   const originalFetch = globalThis.fetch;
   let cancelled = false;
   const event = { turn_id: "turn-a", event_type: "item/agentMessage/delta", payload: { params: { delta: "你好" } } };
-  const encoded = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+  const terminal = { turn_id: "turn-a", event_type: "turn/completed" };
+  const encoded = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\ndata: ${JSON.stringify(terminal)}\n\n`);
   globalThis.fetch = async () => new Response(new ReadableStream({
     start(controller) { controller.enqueue(encoded.slice(0, 70)); controller.enqueue(encoded.slice(70)); },
     cancel() { cancelled = true; },
   }));
   try {
-    const result = await observeFirstText(new URL("http://127.0.0.1/events"), {}, "turn-a", performance.now(), new AbortController().signal);
-    assert.equal(typeof result, "number");
+    const result = await observeTextStream(new URL("http://127.0.0.1/events"), {}, "turn-a", performance.now(), new AbortController().signal);
+    assert.equal(typeof result.first_text_ms, "number");
+    assert.equal(result.stream_terminal_observed, true);
     assert.equal(cancelled, true);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test("stream timing follows assistant fragments through the matching terminal without reporting content", async () => {
+  const originalFetch = globalThis.fetch;
+  let clock = 0;
+  const now = mock.method(performance, "now", () => clock);
+  const frames = [
+    [10, "another-turn", "conversation.message.delta", { role: "assistant", delta: "unrelated" }],
+    [22, "turn", "conversation.message.delta", { role: "assistant", delta: "    " }],
+    [100, "turn", "conversation.message.delta", { role: "assistant", delta: "first" }],
+    [121, "turn", "conversation.status.changed", { turn_status: "running" }],
+    [134, "turn", "conversation.message.delta", { role: "assistant", delta: "middle" }],
+    [158, "another-turn", "conversation.status.changed", { turn_status: "completed" }],
+    [159, "turn", "conversation.message.delta", { role: "assistant", delta: "last" }],
+    [160, "turn", "conversation.status.changed", { turn_status: "completed" }],
+  ];
+  let cancelled = false;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    pull(controller) {
+      const entry = frames.shift();
+      if (!entry) return controller.close();
+      const [time, turn_id, event_type, payload] = entry;
+      clock = time;
+      controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ turn_id, event_type, payload }) + '\n\n'));
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 }));
+  try {
+    const result = await observeTextStream(new URL("http://127.0.0.1/events"), {}, "turn", 0, new AbortController().signal);
+    assert.deepEqual(result, {
+      first_text_ms: 100, last_text_ms: 159, max_text_gap_ms: 34,
+      text_fragments: 3, stream_terminal_observed: true,
+    });
+    assert.equal(cancelled, true);
+  } finally { globalThis.fetch = originalFetch; now.mock.restore(); }
 });
 
 for (const prewarm of [true, false]) test(`turn benchmark includes creation and drains terminal SSE (${prewarm ? "prewarm" : "cold project"})`, async () => {
@@ -192,7 +240,7 @@ for (const prewarm of [true, false]) test(`turn benchmark includes creation and 
     }
     if (url.pathname.endsWith('/turns')) {
       assert.equal('draft_policy' in JSON.parse(options.body), false);
-      return json({ accepted: true, status: 'starting', turn_id: 'test-turn' }, 202);
+      return json({ accepted: true, status: prewarm ? 'running' : 'starting', turn_id: 'test-turn' }, 202);
     }
     if (url.pathname.endsWith('/events')) {
       clock += 200;
@@ -204,7 +252,7 @@ for (const prewarm of [true, false]) test(`turn benchmark includes creation and 
       assert.equal(options.body, undefined);
       return new Response(null, { status: 204 });
     }
-    return json({ turns: [{ id: 'test-turn', status: 'completed' }] });
+    return json({ conversation: { ai_harness: prewarm ? 'pi' : 'codex' }, turns: [{ id: 'test-turn', status: 'completed' }] });
   };
   try {
     const { result } = await runLatencySmoke({ LINKSENSE_LATENCY_ACCESS_TOKEN: 'test-token', LINKSENSE_LATENCY_ALLOW_TURN: '1', LINKSENSE_LATENCY_TURN_SAMPLES: '1',
@@ -215,6 +263,9 @@ for (const prewarm of [true, false]) test(`turn benchmark includes creation and 
     assert.equal(result.turns[0].final_status, 'completed');
     assert.equal(result.turns[0].kind, 'new_task');
     assert.equal(result.turns[0].first_text_ms, 600);
+    assert.equal(result.turns[0].ai_harness, prewarm ? 'pi' : 'codex');
+    assert.equal(result.turns[0].text_fragments, 1);
+    assert.equal(result.turns[0].stream_terminal_observed, false);
     assert.equal(calls.filter((call) => call.method === 'DELETE').length, 1);
     assert.equal(calls.filter((call) => call.path.endsWith('/prewarm')).length, prewarm ? 1 : 0);
   } finally { globalThis.fetch = originalFetch; now.mock.restore(); }
