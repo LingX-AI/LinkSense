@@ -1768,6 +1768,7 @@ export const enUS = {
         completed: 'completed',
         failed: 'failed',
         cancelled: 'interrupted',
+        denied: 'denied',
         unknown: 'unknown',
       },
       viewOutput: '. View output',

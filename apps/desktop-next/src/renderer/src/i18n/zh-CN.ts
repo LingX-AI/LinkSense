@@ -1755,6 +1755,7 @@ export const zhCN: Messages = {
         completed: '已完成',
         failed: '失败',
         cancelled: '已中断',
+        denied: '已拒绝',
         unknown: '未知',
       },
       viewOutput: '。查看输出',

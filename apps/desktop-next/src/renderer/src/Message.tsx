@@ -1053,8 +1053,8 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
           ? t('chat.message.toolStatus.completed')
           : part.status === 'failed'
             ? t('chat.message.toolStatus.failed')
-            : part.status === 'cancelled'
-              ? t('chat.message.toolStatus.cancelled')
+            : part.status === 'cancelled' || part.status === 'denied'
+              ? t(part.status === 'cancelled' ? 'chat.message.toolStatus.cancelled' : 'chat.message.toolStatus.denied')
               : t('chat.message.toolStatus.unknown')
   const traceStatus =
     part.status === 'failed'
@@ -1066,11 +1066,9 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
           : undefined
   const statusLabel = part.status === 'failed'
     ? t('chat.message.failed')
-    : part.status === 'cancelled'
-      ? t('chat.message.toolStatus.cancelled')
-      : part.status === 'pending' || part.status === 'in_progress'
-        ? statusForAria
-        : null
+    : ['cancelled', 'denied', 'pending', 'in_progress'].includes(part.status)
+      ? statusForAria
+      : null
   const line = (
     <>
       <TraceTitle className="tool-title">{label}</TraceTitle>

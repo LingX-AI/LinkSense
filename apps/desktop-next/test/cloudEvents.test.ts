@@ -448,6 +448,25 @@ const emptyLive: CloudTranscript = {
   userInputRequests: [], planReviews: [],
 }
 
+test('failed and denied cloud tools keep their outcomes in the live transcript and on reopen', () => {
+  for (const outcome of ['failed', 'denied'] as const) {
+    const started = progress('conversation.tool.started')
+    const ended: ConversationEvent = {
+      ...eventBase, event_type: 'conversation.tool.completed',
+      payload: { schema_version: 1, item_id: 'a', action: 'read', safe_summary: 'checked the table',
+        tool_activity: 'read', tool_outcome: outcome },
+    }
+    const view = applyCloudEvent(applyCloudEvent(applyCloudEvent(emptyLive, started), ended), started)
+    const part = view.messages.flatMap(message => message.parts).find(part => part.type === 'tool_call')
+    assert.equal(part?.status, outcome)
+    const detail = runningDetail()
+    detail.events.push(started, ended)
+    const reopened = transcriptFromCloud(detail).messages.flatMap(message => message.parts)
+      .find(part => part.type === 'tool_call')
+    assert.equal(reopened?.status, outcome)
+  }
+})
+
 function contextUsageEvent(
   sequence: number,
   usedTokens: number,

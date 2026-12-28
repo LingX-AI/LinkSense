@@ -701,13 +701,16 @@ function cloudTool(payload: Record<string, unknown>, completed: boolean): CloudT
   return {
     type: 'tool_call', id: itemId, title: action,
     kind: typeof payload.action === 'string' ? payload.action : 'tool',
-    status: completed ? 'completed' : 'in_progress', output: summary,
+    status: !completed ? 'in_progress'
+      : payload.tool_outcome === 'failed' || payload.tool_outcome === 'denied' ? payload.tool_outcome
+        : 'completed',
+    output: summary,
   }
 }
 
 function mergedTool(previous: CloudTool | undefined, tool: CloudTool): CloudTool {
   if (!previous) return tool
-  if (previous.status === 'completed') return previous
+  if (previous.status !== 'in_progress' && (tool.status === 'in_progress' || tool.status === 'completed')) return previous
   return { ...tool, title: previous.title || tool.title, output: tool.output || previous.output }
 }
 
