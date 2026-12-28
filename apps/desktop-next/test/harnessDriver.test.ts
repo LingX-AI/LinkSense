@@ -177,7 +177,7 @@ test('keeps canonical tool categories on completion and classifies calls without
   const driver = f.make(async (_agent, options) => ({
     async stream({ emit }) {
       emit({ type: 'tool-call', toolCallId: '1', toolName: 'Read', canonicalKind: 'shell', input: {} })
-      emit({ type: 'tool-result', toolCallId: '1', toolName: 'Read', isError: false })
+      emit({ type: 'tool-result', toolCallId: '1', toolName: 'Read', outcome: 'completed' })
       for (const toolName of ['Bash', 'Glob', 'readFile', 'writeFile', 'WebSearch', 'unknown']) {
         emit({ type: 'tool-call', toolCallId: toolName, toolName, input: {} })
       }
@@ -295,17 +295,17 @@ test('sensitive file edits only persist metadata through their call, result, and
       ]) {
         emit({ type: 'tool-call', ...call })
         emit({ type: 'tool-result', toolCallId: call.toolCallId, toolName: call.toolName,
-          isError: call.toolCallId === 'camel', output: { before: edit.old_string, after: edit.new_string } })
+          outcome: call.toolCallId === 'camel' ? 'failed' : 'completed', output: { before: edit.old_string, after: edit.new_string } })
       }
       emit({ type: 'file-change', toolCallId: 'secret', files: [{
         path: edit.file_path, operation: 'update', before: edit.old_string, after: edit.new_string,
       }] })
       const ordinary = { toolCallId: 'ordinary', toolName: 'Edit' }
       emit({ type: 'tool-call', ...ordinary, input: { file_path: 'app.ts', new_string: 'new code' } })
-      emit({ type: 'tool-result', ...ordinary, isError: false, output: 'updated app.ts' })
+      emit({ type: 'tool-result', ...ordinary, outcome: 'completed', output: 'updated app.ts' })
       const read = { toolCallId: 'read', toolName: 'Read' }
       emit({ type: 'tool-call', ...read, input: { file_path: edit.file_path, limit: 2 } })
-      emit({ type: 'tool-result', ...read, isError: false, output: 'explicit read result' })
+      emit({ type: 'tool-result', ...read, outcome: 'completed', output: 'explicit read result' })
       emit({ type: 'finish', finishReason: 'stop' })
     },
     async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
@@ -351,7 +351,7 @@ test('persists plain tool JSON and the literal text inside a result wrapper', as
   const driver = f.make(async (_agent, options) => ({
     async stream({ emit }) {
       for (const [toolCallId, output] of Object.entries(results)) {
-        emit({ type: 'tool-result', toolCallId, toolName: 'fixture', isError: false, output })
+        emit({ type: 'tool-result', toolCallId, toolName: 'fixture', outcome: 'completed', output })
       }
       emit({ type: 'finish', finishReason: 'stop' })
     },
@@ -548,7 +548,7 @@ test('merges detached output when the tool result arrives before the server call
     return {
       async stream({ emit }) {
         emit({ type: 'tool-call', toolCallId: 'tool-1', toolName: 'Bash', input: { command: 'pnpm dev' } })
-        emit({ type: 'tool-result', toolCallId: 'tool-1', toolName: 'Bash', output: 'tool result', isError: false })
+        emit({ type: 'tool-result', toolCallId: 'tool-1', toolName: 'Bash', output: 'tool result', outcome: 'completed' })
         observer.output('detached-1', '\u001b[32mLocal: http://localhost:5173/\u001b[39m\n')
         observer.started({
           id: 'detached-1', command: 'pnpm dev', title: 'dev server',

@@ -474,6 +474,10 @@ export class ConversationEventService {
           read: "working_in_workspace",
           write: "updating_file",
           search: "working_in_workspace",
+          knowledge: "using_platform_tool",
+          artifact: "registering_artifact",
+          image: "using_platform_tool",
+          browser: "using_external_service",
           other: "using_platform_tool",
         };
         payload = {
@@ -481,6 +485,9 @@ export class ConversationEventService {
           item_id: input.payload.item_id,
           action: activityAction[input.payload.activity],
           safe_summary: activityAction[input.payload.activity],
+          tool_activity: input.payload.activity,
+          ...(input.eventType === "conversation.tool.completed" && input.payload.outcome
+            ? { tool_outcome: input.payload.outcome } : {}),
         };
       } else if (input.eventType === "linksense/form/request") {
         if (
@@ -516,7 +523,7 @@ export class ConversationEventService {
           conversationId,
           turn,
           status,
-          { failureCode: AI_HARNESS_TURN_FAILED },
+          { failureCode: input.payload.error_code ?? AI_HARNESS_TURN_FAILED },
         );
         if (!projected.becameTerminal) return { status: "stale" } as const;
         if (turn.collaborationMode === "plan") {
@@ -532,6 +539,7 @@ export class ConversationEventService {
           turn_status: status,
           conversation_execution_status: status,
           ...(input.payload.compaction_outcome ? { compaction_outcome: input.payload.compaction_outcome } : {}),
+          ...(input.payload.error_code ? { error_code: input.payload.error_code } : {}),
         };
       }
       const sequenceNo = await nextConversationEventSequence(tx, conversationId);

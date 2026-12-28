@@ -69,7 +69,7 @@ import {
   getConversationQueryRefreshScope,
   type ConversationQueryRefreshScope,
 } from "@/features/conversations/conversation-refresh-policy"
-import { mapLegacyConversationActivity } from "@/features/conversations/legacy-conversation-activity"
+import { appendLiveActivity } from "@/features/conversations/legacy-conversation-activity"
 import {
   appendStreamingMessageDelta,
   applyStreamingMessageLifecycle,
@@ -555,13 +555,7 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
           event.type === "conversation.capability.used" ||
           event.type === "conversation.system_capability.used")
       ) {
-        setLiveActivities((current) => [
-          ...current.slice(-24),
-          mapLegacyConversationActivity(
-            event,
-            `${event.type}-${current.length}`
-          ),
-        ])
+        setLiveActivities((current) => appendLiveActivity(current, event))
         return
       }
       if (event.type === "conversation.error") {

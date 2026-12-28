@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   calendarMonthLabels,
+  formatActivityDuration,
   formatCalendarDate,
   formatCompactDuration,
   formatConversationTimeSeparatorParts,
@@ -56,6 +57,23 @@ describe("formatLongDateTime", () => {
   )
 })
 
+describe("formatActivityDuration", () => {
+  it("shows subsecond steps, keeps longer durations compact and rejects invalid intervals", () => {
+    const start = "2026-07-11T08:05:01"
+    expect(formatActivityDuration(start, start + ".250", "zh-CN")).toBe(
+      "250毫秒"
+    )
+    expect(formatActivityDuration(start, "2026-07-11T08:05:02", "en-US")).toBe(
+      "1s"
+    )
+    expect(
+      formatActivityDuration(start, "2026-07-11T08:05:00", "zh-CN")
+    ).toBeNull()
+    expect(formatActivityDuration(undefined, start, "zh-CN")).toBeNull()
+    expect(formatActivityDuration(start, "invalid", "zh-CN")).toBeNull()
+  })
+})
+
 describe("formatCompactDuration", () => {
   it.each([
     ["2026-07-11T08:00:00.000Z", "2026-07-11T08:00:00.000Z", null],
@@ -101,6 +119,9 @@ describe("formatMessageTime", () => {
     "formats a compact clock time for %s",
     (language) => {
       expect(formatMessageTime("2026-07-11T08:05:00", language)).toBe("08:05")
+      expect(formatMessageTime("2026-07-11T08:05:12", language, "second")).toBe(
+        "08:05:12"
+      )
     }
   )
 

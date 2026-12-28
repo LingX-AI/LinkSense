@@ -4,15 +4,16 @@ import { isAbsolute } from "node:path";
 import type { HarnessV2, HarnessV2Skill } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
 import type { ModelMessage, ToolApprovalResponse, ToolSet } from "@ai-sdk/provider-utils";
-import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind } from "@linksense/shared";
-
-export const harnessReasoningEffortSchema = reasoningEffortSchema.or(z.literal("none"));
+import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type HarnessToolOutcome } from "@linksense/shared";
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
 import { connectHarnessMcpTools } from "./core-mcp-tools.js";
+import { harnessToolOutcome } from "./harness-events.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
 import { gitBashPath, type createWorkspaceSandbox, type DevServerObserver, type WorkspaceFileChange } from "./workspace-sandbox.js";
+
+export const harnessReasoningEffortSchema = reasoningEffortSchema.or(z.literal("none"));
 
 const absolutePath = z.string().refine(isAbsolute);
 const tokenCount = z.int().nonnegative();
@@ -142,7 +143,7 @@ export type HarnessTurnEvent =
   | { type: "text-delta"; id: string; delta: string }
   | { type: "reasoning-delta"; id: string; delta: string }
   | ({ type: "tool-call"; canonicalKind?: string } & HarnessToolApproval)
-  | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; isError: boolean; output?: unknown }
+  | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; outcome: HarnessToolOutcome; output?: unknown }
   | { type: "file-change"; toolCallId: string; files: WorkspaceFileChange[] }
   | { type: "compaction"; toolCallId: string }
   | {
@@ -373,9 +374,11 @@ export async function openHarnessV2Session(options: {
                     break;
                   case "tool-result":
                   case "tool-error":
-                  case "tool-output-denied":
+                  case "tool-output-denied": {
+                    const outcome = harnessToolOutcome(part);
+                    if (!outcome) break;
                     emit({
-                      type: "tool-result", ...toolIdentity(part), isError: part.type !== "tool-result",
+                      type: "tool-result", ...toolIdentity(part), outcome,
                       ...(input.host && part.type === "tool-result" && { output: part.output }),
                     });
                     if (part.type !== "tool-output-denied") {
@@ -383,6 +386,7 @@ export async function openHarnessV2Session(options: {
                       if (files.length) emit({ type: "file-change", toolCallId: part.toolCallId, files });
                     }
                     break;
+                  }
                   case "tool-approval-request":
                     if (!part.isAutomatic) {
                       if (!input.host) throw new Error("Interactive tool approval is unsupported");
@@ -393,7 +397,7 @@ export async function openHarnessV2Session(options: {
                     }
                     break;
                   case "error":
-                    throw part.error instanceof Error ? part.error : new Error("Harness stream failed");
+                    throw part.error instanceof Error ? part.error : new Error("Harness stream failed", { cause: part.error });
                   case "abort":
                     throw new Error("Harness turn aborted");
                   case "finish-step": {

@@ -129,7 +129,7 @@ it("runs the AI SDK harness with core MCP tools and leaves the global provider u
     expect(parts).toContainEqual(expect.objectContaining({
       type: "tool-result",
       toolName,
-      isError: false,
+      outcome: "completed",
     }));
     expect(parts.filter((part) => part.type === "text-delta")
       .map((part) => part.delta).join("")).toBe("final-answer");

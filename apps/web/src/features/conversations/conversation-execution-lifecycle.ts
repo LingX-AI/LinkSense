@@ -1,3 +1,5 @@
+import { harnessFailureCodeSchema } from "@linksense/shared"
+
 import {
   getNativeCodexPayload,
   type Conversation,
@@ -8,6 +10,7 @@ export type ConversationExecutionTransition = Readonly<{
   status: NonNullable<Conversation["execution_status"]>
   turnId: string | null
   occurredAt: string
+  errorCode?: string
 }>
 
 export function isTerminalConversationExecutionStatus(
@@ -39,7 +42,15 @@ export function getConversationExecutionTransition(
   if (event.type === "conversation.status.changed") {
     const status = payload.conversation_execution_status
     if (!isConversationExecutionStatus(status)) return null
-    return { status, turnId: event.turn_id, occurredAt: event.created_at }
+    const errorCode =
+      status === "failed" &&
+      harnessFailureCodeSchema.safeParse(payload.error_code).data
+    return {
+      status,
+      turnId: event.turn_id,
+      occurredAt: event.created_at,
+      ...(errorCode ? { errorCode } : {}),
+    }
   }
   if (event.type === "conversation.completed") {
     return {
@@ -89,13 +100,20 @@ export function applyConversationExecutionTransition(
       const completedAt = isTerminalConversationExecutionStatus(turnStatus)
         ? (turn.completed_at ?? transition.occurredAt)
         : turn.completed_at
-      if (turn.status === turnStatus && turn.completed_at === completedAt) {
+      const errorCode =
+        turnStatus === "failed" ? transition.errorCode : undefined
+      if (
+        turn.status === turnStatus &&
+        turn.completed_at === completedAt &&
+        (!errorCode || errorCode === turn.error_code)
+      ) {
         return turn
       }
       changed = true
       return {
         ...turn,
         status: turnStatus,
+        ...(errorCode ? { error_code: errorCode } : {}),
         ...(isTerminalConversationExecutionStatus(turnStatus)
           ? { completed_at: completedAt }
           : {}),

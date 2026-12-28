@@ -198,7 +198,7 @@ export async function openDshTurn(input: OpenDshSessionInput) {
                 emit(part);
                 break;
               case "tool-result":
-                emit({ ...part, isError: part.isError === true });
+                emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, outcome: part.isError ? "failed" : "completed" });
                 break;
               case "raw": {
                 const compaction = readDshCompaction(part.rawValue);

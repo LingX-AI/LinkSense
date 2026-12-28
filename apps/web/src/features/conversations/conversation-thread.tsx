@@ -1,5 +1,10 @@
-import { officeAnnotationDisplayName } from "@linksense/shared"
-import { uuidSchema } from "@linksense/shared"
+import {
+  AI_HARNESS_TURN_FAILED,
+  localizedErrorMessage,
+  modelGatewayFailureCodeSchema,
+  officeAnnotationDisplayName,
+  uuidSchema,
+} from "@linksense/shared"
 import {
   selectedMessageText,
   type MessageReferenceAction,
@@ -91,6 +96,11 @@ import {
   formatFirstPartyCapabilityName,
   useProductName,
 } from "@/app/product-branding"
+import { HarnessToolGroup } from "@/features/conversations/harness-tool-group"
+import {
+  collapseActivityLifecycle,
+  isHarnessTool,
+} from "@/features/conversations/legacy-conversation-activity"
 import {
   TurnActivityItem,
   type TurnActivitySource,
@@ -607,21 +617,8 @@ function CapabilityTrace({
   )
 }
 
-function collapseActivityLifecycle(activities: ConversationActivity[]) {
-  const uniqueActivities = [
-    ...new Map(activities.map((activity) => [activity.id, activity])).values(),
-  ]
-  const latestIndexByItemId = new Map<string, number>()
-  uniqueActivities.forEach((activity, index) => {
-    if (activity.item_id) latestIndexByItemId.set(activity.item_id, index)
-  })
-  return uniqueActivities.filter(
-    (activity, index) =>
-      !activity.item_id || latestIndexByItemId.get(activity.item_id) === index
-  )
-}
-
 function isRunningConversationActivity(activity: ConversationActivity) {
+  if (isHarnessTool(activity)) return activity.type !== "tool_completed"
   return (
     activity.status === "running" ||
     activity.type === "tool_started" ||
@@ -3511,6 +3508,14 @@ type TurnTimelineEntry =
     }
   | {
       id: string
+      kind: "harness_tool_group"
+      activities: ConversationActivity[]
+      sequence?: number
+      createdAt?: string
+      fallbackOrder: number
+    }
+  | {
+      id: string
       kind: "native_activity"
       activity: NativeLifecycleEntry
       sequence: number
@@ -3601,12 +3606,28 @@ function isCollapsibleNativeToolActivity(
  * Keep message and reasoning entries as hard boundaries so the summary still
  * describes the exact block of work surrounding the assistant's narration.
  */
-function groupAdjacentNativeToolActivities(
+function groupAdjacentToolActivities(
   entries: TurnTimelineEntry[]
 ): TurnTimelineEntry[] {
   const grouped: TurnTimelineEntry[] = []
 
   for (const entry of entries) {
+    if (entry.kind === "legacy_activity" && isHarnessTool(entry.activity)) {
+      const previous = grouped.at(-1)
+      if (previous?.kind === "harness_tool_group") {
+        previous.activities.push(entry.activity)
+      } else {
+        grouped.push({
+          id: entry.id,
+          kind: "harness_tool_group",
+          activities: [entry.activity],
+          sequence: entry.sequence,
+          createdAt: entry.createdAt,
+          fallbackOrder: entry.fallbackOrder,
+        })
+      }
+      continue
+    }
     if (!isCollapsibleNativeToolActivity(entry)) {
       grouped.push(entry)
       continue
@@ -3922,7 +3943,7 @@ function TurnSummary({
   )
   let fallbackOrder = 0
   const timeline = groupAdjacentNativeSubAgentActivities(
-    groupAdjacentNativeToolActivities(
+    groupAdjacentToolActivities(
       [
         ...reasoningActivities.map((activity): TurnTimelineEntry => ({
           id: `reasoning-${turn.id}-${activity.itemId}`,
@@ -4204,6 +4225,20 @@ function TurnSummary({
       ? t("conversation.activities.working")
       : fallback
   }
+  const turnFailureLabel = (message?: string | null) => {
+    if (turn.error_code === AI_HARNESS_TURN_FAILED) {
+      return localizedErrorMessage(
+        AI_HARNESS_TURN_FAILED,
+        normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
+      )
+    }
+    const known = modelGatewayFailureCodeSchema.safeParse(turn.error_code)
+    return known.success
+      ? t(`errors.modelGateway.${known.data}`)
+      : getPublicRuntimeMessage(message, t("errors.codexTurnFailed"), (key) =>
+          t(key)
+        )
+  }
   if (activityPresentation === "end_user") {
     const failed =
       turn.status === "failed" ||
@@ -4232,10 +4267,8 @@ function TurnSummary({
             <p className="text-sm text-destructive">
               {completedWithoutOutput
                 ? t("errors.turnCompletedWithoutOutput")
-                : getPublicRuntimeMessage(
-                    turn.error_message ?? terminalErrorActivity?.label,
-                    t("errors.codexTurnFailed"),
-                    (key) => t(key)
+                : turnFailureLabel(
+                    turn.error_message ?? terminalErrorActivity?.label
                   )}
             </p>
           )}
@@ -4356,11 +4389,7 @@ function TurnSummary({
             <div className="activity-panel-inner">
               {turn.status === "failed" && (
                 <p className="text-[var(--destructive)]">
-                  {getPublicRuntimeMessage(
-                    turn.error_message,
-                    t("errors.codexTurnFailed"),
-                    (key) => t(key)
-                  )}
+                  {turnFailureLabel(turn.error_message)}
                 </p>
               )}
               {completedWithoutOutput && !terminalErrorActivity && (
@@ -4406,6 +4435,19 @@ function TurnSummary({
                         !contextCompactionRunning &&
                         hasVisibleTrailingReasoning &&
                         entry.id === lastTimelineEntry?.id
+                      }
+                    />
+                  )
+                }
+                if (entry.kind === "harness_tool_group") {
+                  return (
+                    <HarnessToolGroup
+                      key={entry.id}
+                      activities={entry.activities}
+                      turnRunning={running}
+                      open={nativeActivityOpen(entry.id)}
+                      onOpenChange={(open) =>
+                        onNativeActivityOpenChange(entry.id, open)
                       }
                     />
                   )

@@ -69,6 +69,20 @@ describe("harness turn events", () => {
     expect(runnerEventBatchSchema.parse(batch)).toEqual(batch);
   });
 
+  it("allows only sanitized terminal tool outcomes and reads stored events without one", () => {
+    const tool = { ...base, harness: "codex", eventType: "conversation.tool.completed" };
+    const payload = { schema_version: 1, item_id: "harness-tool:one", activity: "command" };
+    expect(runnerHarnessTurnEventSchema.safeParse({ ...tool, payload }).success).toBe(true);
+    for (const outcome of ["completed", "failed", "denied"]) {
+      const event = { ...tool, payload: { ...payload, outcome } };
+      expect(runnerHarnessTurnEventSchema.parse(event)).toEqual(event);
+      expect(runnerHarnessTurnEventSchema.safeParse({ ...event, eventType: "conversation.tool.started" }).success).toBe(false);
+    }
+    for (const extra of [{ outcome: "unknown" }, { output: "private" }, { activity: "private" }]) {
+      expect(runnerHarnessTurnEventSchema.safeParse({ ...tool, payload: { ...payload, ...extra } }).success).toBe(false);
+    }
+  });
+
   it("rejects non-local ids, raw data, and unbounded text", () => {
     for (const input of [
       { ...delta, harness: "claude-code" },
@@ -141,10 +155,13 @@ describe("harness turn events", () => {
     });
     expect(runnerHarnessTurnEventSchema.parse(terminalEvent("interrupted"))).toEqual(terminalEvent("interrupted"));
     expect(runnerHarnessTurnEventSchema.parse(terminalEvent("failed", AI_HARNESS_TURN_FAILED))).toEqual(terminalEvent("failed", AI_HARNESS_TURN_FAILED));
+    const providerFailure = terminalEvent("failed", "model_provider_rate_limited");
+    expect(runnerHarnessTurnEventSchema.parse(providerFailure)).toEqual(providerFailure);
     for (const invalid of [
       terminalEvent("running"),
       terminalEvent("failed", "unredacted provider error"),
       terminalEvent("completed", AI_HARNESS_TURN_FAILED),
+      terminalEvent("interrupted", "model_provider_unavailable"),
     ]) expect(runnerHarnessTurnEventSchema.safeParse(invalid).success).toBe(false);
   });
 });

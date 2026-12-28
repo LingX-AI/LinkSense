@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { harnessModelFailure, harnessToolOutcome } from "@linksense/ai-adapter/harness-events";
 import { z } from "zod";
 import type { Logger } from "pino";
 import {
@@ -21,6 +22,7 @@ import {
   type AiHarnessKind,
   type HarnessExecutionScope,
   type HarnessGoalOutcome,
+  type ModelGatewayFailureCode,
   type HarnessSessionBinding,
   type RunnerHarnessStatus,
   type RunnerHarnessStatusInput,
@@ -1444,6 +1446,7 @@ export class DurableTurnController {
     const structured = planning || turn.goal;
     let status: "completed" | "interrupted" | "failed" | undefined;
     let fullText = "";
+    let modelFailure: ModelGatewayFailureCode | undefined;
     try {
       if (!supervisor) throw new Error("durable supervisor is unavailable");
       if (turn.interrupted) {
@@ -1457,7 +1460,13 @@ export class DurableTurnController {
       }, turn.cancellation.signal);
       if (this.closed) return;
       const drive = supervisor.drive(turn.sessionId, turn.cancellation.signal)
-        .then(() => true, () => false);
+        .then(() => true, (error: unknown) => {
+          modelFailure ??= harnessModelFailure(error);
+          // A rejected drive may leave no finish record. Release its SDK reader,
+          // which would otherwise wait for session-idle indefinitely.
+          turn.cancellation.abort();
+          return false;
+        });
       let streamFailed = false;
       try {
         for await (const part of stream.fullStream) {
@@ -1473,8 +1482,12 @@ export class DurableTurnController {
           } else if (
             part.type === "tool-result" || part.type === "tool-error" || part.type === "tool-output-denied"
           ) {
-            await this.writeTurnProjection(turn, () => projector.toolCompleted(part.toolCallId, part.toolName));
+            const outcome = harnessToolOutcome(part);
+            if (outcome) {
+              await this.writeTurnProjection(turn, () => projector.toolCompleted(part.toolCallId, part.toolName, outcome));
+            }
           } else if (part.type === "error") {
+            modelFailure ??= harnessModelFailure(part.error);
             streamFailed = true;
             turn.cancellation.abort();
           } else if (part.type === "finish") {
@@ -1482,7 +1495,8 @@ export class DurableTurnController {
               ? "completed" : "failed";
           }
         }
-      } catch {
+      } catch (error) {
+        modelFailure ??= harnessModelFailure(error);
         streamFailed = true;
         turn.cancellation.abort();
       }
@@ -1530,7 +1544,7 @@ export class DurableTurnController {
       const terminal = await this.writeTurnProjection(turn, () => projector.complete(
         finalText || projector.confirmedText ? finalText : null,
         terminalStatus,
-        { streamText: !structured, goalOutcome },
+        { streamText: !structured, goalOutcome, modelFailure },
       ));
       if (!terminal) {
         this.logger.warn(
@@ -1540,6 +1554,7 @@ export class DurableTurnController {
       }
     } catch (error) {
       if (this.closed) return;
+      modelFailure ??= harnessModelFailure(error);
       status = turn.interrupted ? "interrupted" : "failed";
       this.logger.error(
         {
@@ -1551,7 +1566,7 @@ export class DurableTurnController {
       );
       try {
         const terminalStatus = status;
-        await this.writeTurnProjection(turn, () => projector.complete(null, terminalStatus));
+        await this.writeTurnProjection(turn, () => projector.complete(null, terminalStatus, { modelFailure }));
       } catch (projectorError) {
         this.logger.warn(
           {

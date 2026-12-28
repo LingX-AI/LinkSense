@@ -3,9 +3,52 @@
 import { describe, expect, it } from "vitest"
 
 import type { ConversationEvent } from "@/api/contracts"
-import { mapLegacyConversationActivity } from "@/features/conversations/legacy-conversation-activity"
+import {
+  appendLiveActivity,
+  collapseActivityLifecycle,
+  mapLegacyConversationActivity,
+} from "@/features/conversations/legacy-conversation-activity"
 
 describe("legacy conversation activity mapping", () => {
+  it("keeps calls from long turns and never regresses on overlapping history and live events", () => {
+    let live: ReturnType<typeof mapLegacyConversationActivity>[] = []
+    for (let index = 0; index < 40; index++) {
+      for (const stage of ["started", "completed"]) {
+        const completed = stage === "completed"
+        live = appendLiveActivity(live, {
+          ...legacyCapabilityUsedEvent({
+            item_id: "harness-tool:" + index,
+            tool_activity: "search",
+            ...(completed ? { tool_outcome: "failed" } : {}),
+          }),
+          id: stage + index,
+          type: "conversation.tool." + stage,
+          sequence_no: index * 2 + (completed ? 2 : 1),
+        })
+      }
+    }
+    const first = live[0]!
+    const merged = collapseActivityLifecycle([
+      ...live,
+      {
+        ...first,
+        id: "replay",
+        type: "tool_started",
+        status: "running",
+        tool_outcome: undefined,
+      },
+      { ...first, id: "new-turn", turn_id: "other" },
+    ])
+    expect(merged).toHaveLength(41)
+    expect(merged[0]).toMatchObject({
+      tool_outcome: "failed",
+      tool_activity: "search",
+      sequence_no: 1,
+      type: "tool_completed",
+    })
+    expect(merged.at(-1)?.turn_id).toBe("other")
+  })
+
   it("falls back to payload.name for a legacy capability name", () => {
     const activity = mapLegacyConversationActivity(
       legacyCapabilityUsedEvent({

@@ -670,7 +670,7 @@ export class HarnessDriver implements NativeDriver {
       const part: Part = {
         ...(previous?.type === 'tool_call' && previous),
         type: 'tool_call', id: event.toolCallId, title: event.toolName,
-        kind, status: event.type === 'tool-call' ? 'in_progress' : event.isError ? 'failed' : 'completed',
+        kind, status: event.type === 'tool-call' ? 'in_progress' : event.outcome === 'completed' ? 'completed' : 'failed',
         ...(rawInput !== undefined && { raw_input: JSON.parse(redact(JSON.stringify(rawInput))) as unknown }),
         ...(output && { output: output.slice(0, 24_000), _meta: { toolOutputFormat: 'text' } }),
       }
@@ -710,7 +710,7 @@ export class HarnessDriver implements NativeDriver {
         ? 'running'
         : this.devServerStops.has(id)
           ? previous?.status ?? 'running'
-          : event.isError ? 'failed' : 'completed',
+          : event.outcome === 'completed' ? 'completed' : 'failed',
     )
     if (!value) return
     this.devServers.set(id, value)

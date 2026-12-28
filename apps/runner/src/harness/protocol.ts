@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 import {
   aiHarnessKindSchema,
-  harnessToolActivityKindSchema,
+  harnessToolActivitySchema,
+  harnessToolItemPrefix,
+  harnessToolOutcomeSchema,
+  modelGatewayFailureCodeSchema,
   modelContextWindowSchema,
   modelIdentifierSchema,
   reasoningEffortSchema,
@@ -14,9 +18,25 @@ export const maxHarnessStateBytes = 16 * 1024 * 1024;
 export const harnessNativeHistoryFile = "native-history";
 export const maxHarnessTextCharacters = 1_000_000;
 export const maxHarnessDeltaCharacters = 16 * 1024;
-/** Bounds tool activity per turn so a looping agent cannot flood the event log. */
-export const maxHarnessToolEvents = 2_000;
 const maxFrameBytes = maxHarnessStateBytes + 1024;
+
+/** Keep IDs round-trippable through the outbox and safe as durable JSON object keys. */
+export function toolCallKey(id: string): string {
+  if (id.length <= 160 - harnessToolItemPrefix.length &&
+    /^[a-zA-Z0-9_.:-]+$/u.test(id) && !Object.hasOwn(Object.prototype, id)) return id;
+  return "id-" + createHash("sha256").update(id).digest("hex");
+}
+
+/** Both streaming paths keep surrogate pairs together in every independently rendered chunk. */
+export function* harnessTextChunks(text: string): Generator<string> {
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + maxHarnessDeltaCharacters, text.length);
+    const boundary = text.charCodeAt(end);
+    if (boundary >= 0xdc00 && boundary <= 0xdfff) end -= 1;
+    yield text.slice(start, end);
+    start = end;
+  }
+}
 
 export const harnessResumeStateSchema = z.strictObject({
   type: z.literal("resume-session"),
@@ -106,8 +126,8 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("tool"),
     toolCallId: z.string().min(1).max(200),
-    status: z.enum(["started", "completed", "failed"]),
-    kind: harnessToolActivityKindSchema,
+    status: harnessToolOutcomeSchema.or(z.literal("started")),
+    kind: harnessToolActivitySchema,
   }),
   z.strictObject({
     type: z.literal("complete"),
@@ -115,7 +135,7 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
     historyOnDisk: z.literal(true).optional(),
   }),
   z.strictObject({ type: z.literal("compaction-not-needed") }),
-  z.strictObject({ type: z.literal("failed") }),
+  z.strictObject({ type: z.literal("failed"), errorCode: modelGatewayFailureCodeSchema.optional() }),
 ]);
 
 export type HarnessChildInput = z.infer<typeof harnessChildInputSchema>;

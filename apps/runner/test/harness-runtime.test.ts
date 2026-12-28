@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
+import { toolActivityKind } from "@linksense/ai-adapter/harness-events";
 import {
   conversationFormRequestedSchema,
-  harnessToolActivityKind,
   type AiHarnessKind,
   type RunnerHarnessTurnEvent,
 } from "@linksense/shared";
@@ -665,11 +665,19 @@ it("refuses a linked history file and restores the last successful checkpoint", 
 });
 
 it.each([
+  ["shell", "command"],
+  ["file_read", "read"],
+  ["web_search", "search"],
+  ["mcp__linksense_core__register_artifact", "artifact"],
+  ["generate_image", "image"],
+  ["mcp__linksense_core__search_knowledge_base", "knowledge"],
+  ["browser_use", "browser"],
+  ["mcp__other__generate_image", "other"],
+  ["custom_shell_search", "other"],
   ["apply_patch", "write"],
   ["edit", "write"],
   ["grep", "search"],
   ["glob", "search"],
-  ["shell", "command"],
   ["webSearch", "search"],
   ["webFetch", "read"],
   ["Bash", "command"],
@@ -678,12 +686,93 @@ it.each([
   ["unknown", "other"],
   ["constructor", "other"],
 ] as const)("classifies native %s calls as %s without exposing tool arguments", (tool, kind) => {
-  expect(harnessToolActivityKind(tool)).toBe(kind);
+  expect(toolActivityKind(tool)).toBe(kind);
 });
 
 it("prefers a known canonical tool kind and falls back to the native name", () => {
-  expect(harnessToolActivityKind("Read", "shell")).toBe("command");
-  expect(harnessToolActivityKind("Read", "unknown")).toBe("read");
+  expect(toolActivityKind("Read", "shell")).toBe("command");
+  expect(toolActivityKind("file_read", "shell")).toBe("command");
+  expect(toolActivityKind("Read", "unknown")).toBe("read");
+});
+
+it("keeps a single active Codex prompt alive past three minutes until native completion", async () => {
+  const { input, runtime, outbox, children } = await fixture({ harness: "codex" });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  const prompted = deferred<void>();
+  const send = child.send;
+  child.send = async (frame) => {
+    await send(frame);
+    if (frame.type === "prompt") prompted.resolve();
+  };
+  const closed = vi.fn();
+  void child.closed.then(closed);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    child.emit({ type: "ready" });
+    await prompted.promise;
+    await vi.advanceTimersByTimeAsync(179_000);
+    child.emit({ type: "tool", toolCallId: "one", kind: "command", status: "started" });
+    child.emit({ type: "text", delta: "Still running" });
+    await vi.advanceTimersByTimeAsync(181_000);
+    expect(closed).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+  child.emit({ type: "tool", toolCallId: "one", kind: "command", status: "completed" });
+  child.emit({
+    type: "complete",
+    resumeFrom: {
+      type: "resume-session", harnessId: "codex", specificationVersion: "harness-v2",
+      data: { runId: "codex-run", data: { cursor: 1 } },
+    },
+  });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect(children).toHaveLength(1);
+  expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]);
+  const terminal = (await outbox.list(input.conversationId))
+    .filter(({ event }) => "harness" in event && event.eventType === "conversation.status.changed");
+  expect(terminal).toMatchObject([{ event: { payload: { turn_status: "completed" } } }]);
+});
+
+it("forwards only a recognized model error from the child and never replays the failed prompt", async () => {
+  const { input, runtime, outbox, children } = await fixture();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+  child.emit({ type: "failed", errorCode: "model_provider_timeout" });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect(children).toHaveLength(1);
+  expect((await outbox.list(input.conversationId)).map(row => row.event)).toMatchObject([
+    { eventType: "conversation.status.changed", payload: { turn_status: "failed", error_code: "model_provider_timeout" } },
+  ]);
+});
+
+it("keeps tool failures and denials distinct without failing a recovered turn", async () => {
+  const { input, runtime, outbox, children } = await fixture();
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+  for (const status of ["failed", "denied"] as const) {
+    child.emit({ type: "tool", toolCallId: status, kind: "write", status });
+  }
+  child.emit({ type: "text", delta: "Recovered" });
+  child.emit({
+    type: "complete",
+    resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {} },
+  });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  const events = (await outbox.list(input.conversationId)).map(row => row.event);
+  expect(events.filter(e => "harness" in e && e.eventType === "conversation.tool.completed")).toMatchObject([
+    { payload: { activity: "write", outcome: "failed" } },
+    { payload: { activity: "write", outcome: "denied" } },
+  ]);
+  expect(events.at(-1)).toMatchObject({ payload: { turn_status: "completed" } });
 });
 
 it("reports harness tool calls as sanitized activity events and completes the turn", async () => {

@@ -26,6 +26,43 @@ afterEach(async () => {
 });
 
 describe("durable AI SDK turn projection", () => {
+  it("chunks a large restored answer on character boundaries and does not emit its prefix twice", async () => {
+    const { sink, delivered } = await fixture();
+    const options = { conversationId, harness: "codex" as const, runtimeGeneration, turnId, sink };
+    const text = "x".repeat(16_383) + "🚲中文" + "y".repeat(1_000_000);
+    const projector = await DurableTurnProjector.open(options);
+    await projector.pushText(text);
+    await sink.flushConversation(conversationId, 5_000);
+    const restarted = await DurableTurnProjector.open(options);
+    await restarted.pushText(text + "!");
+    await sink.flushConversation(conversationId, 5_000);
+    const chunks = delivered.flatMap(batch => batch.events).flatMap(({ event }) =>
+      event.eventType === "conversation.message.delta" ? [event.payload.delta] : []);
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(chunks.every(chunk => chunk.length <= 16_384 && !/[\uD800-\uDBFF]$/u.test(chunk))).toBe(true);
+    expect(chunks.at(-1)).toBe("!");
+    expect(chunks.join("")).toBe(text + "!");
+  });
+
+  it("keeps long tool ids distinct across restarts and handles reserved object keys", async () => {
+    const { sink, delivered } = await fixture();
+    const options = { conversationId, harness: "codex" as const, runtimeGeneration, turnId, sink };
+    const ids = ["a".repeat(200) + "1", "a".repeat(200) + "2", "__proto__", "constructor"];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const projector = await DurableTurnProjector.open(options);
+      for (const id of ids) {
+        await projector.toolStarted(id, "apply_patch");
+        await projector.toolCompleted(id, "apply_patch");
+      }
+      await sink.flushConversation(conversationId, 2_000);
+    }
+    const items = delivered.flatMap(batch => batch.events).flatMap(({ event }) =>
+      event.eventType === "conversation.tool.completed" ? [event.payload.item_id] : []);
+    expect(items).toHaveLength(ids.length);
+    expect(new Set(items).size).toBe(ids.length);
+    expect(items.every(id => id.length <= 160)).toBe(true);
+  });
+
   it("projects only the unconfirmed suffix after restart and keeps tool, usage and terminal events idempotent", async () => {
     const { sink, delivered } = await fixture();
     const options = {
