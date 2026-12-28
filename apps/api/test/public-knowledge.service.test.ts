@@ -6,6 +6,7 @@ import type {
 import { PublicKnowledgeService } from "../src/modules/public-knowledge/service.js";
 import {
   genericModelReasoningProfile,
+  type PublicKnowledgeRunnerResult,
   publicKnowledgeSettingsSchema,
 } from "@linksense/shared";
 import { encryptJson, sha256 } from "../src/lib/crypto.js";
@@ -287,7 +288,7 @@ function fixture(modelsOverride?: ModelRuntimeSettingsReader) {
     ),
   } as unknown as PrismaClient;
   const runner = {
-    runPublicKnowledgeTurn: vi.fn(async () => ({
+    runPublicKnowledgeTurn: vi.fn(async (): Promise<PublicKnowledgeRunnerResult> => ({
       threadId: "native-thread-a",
       turnId: "native-turn-a",
       status: "completed" as const,
@@ -326,6 +327,7 @@ function fixture(modelsOverride?: ModelRuntimeSettingsReader) {
         revision: 1,
         baseUrl: "https://models.example/v1",
         protocolMode: "native_responses" as const,
+        maxOutputTokens: 32000,
         apiKey: "private-model-credential",
       },
     })),
@@ -556,6 +558,21 @@ describe("public knowledge authorization and execution", () => {
     ).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
     expect(f.runner.readPublicKnowledgeResult).not.toHaveBeenCalled();
   });
+  it("retains the public output limit, channel budget and partial text", async () => {
+    const f = fixture();
+    f.runner.runPublicKnowledgeTurn.mockResolvedValueOnce({
+      threadId: "native-thread-a", turnId: "native-turn-a", status: "failed",
+      outputText: "Partial answer", errorCode: "AI_HARNESS_OUTPUT_LIMIT",
+    });
+    const result = await f.askAndRun({ input_text: "Product details", request_id: id(31) });
+    expect(result).toMatchObject({
+      status: "failed", output_text: "Partial answer", error_code: "AI_HARNESS_OUTPUT_LIMIT",
+    });
+    expect(f.runner.runPublicKnowledgeTurn).toHaveBeenCalledWith(expect.objectContaining({
+      provider: expect.objectContaining({ maxOutputTokens: 32000 }),
+    }));
+  });
+
   it("sends only selected website evidence and preserves conversation thread binding", async () => {
     const f = fixture();
     f.conversation.codexThreadId = "native-thread-a";

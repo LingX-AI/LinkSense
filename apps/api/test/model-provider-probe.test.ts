@@ -12,6 +12,28 @@ const channel: ResolvedProviderProbe = {
 
 
 describe("model provider discovery and connection probe", () => {
+  it("separates channel output limits from the model context window and ignores missing limits", () => {
+    const direct = parseModelDiscovery({ data: [
+      { id: "a", max_output_tokens: 12288, context_length: 131072 },
+      { id: "b", max_completion_tokens: 65536, context_window: 262144 },
+      { id: "c", max_output_tokens: 0, context_length: 8192 },
+    ] }, channel)
+    expect(direct.models).toMatchObject([
+      { id: "a", max_output_tokens: 12288, context_window: 131072 },
+      { id: "b", max_output_tokens: 65536, context_window: 262144 },
+      { id: "c", context_window: 8192 },
+    ])
+    expect(direct.models[2]).not.toHaveProperty("max_output_tokens")
+    const google = parseModelDiscovery({ models: [32768, null, 0].map((outputTokenLimit, index) => ({
+      name: "models/model-" + index, inputTokenLimit: 262144, outputTokenLimit,
+      supportedGenerationMethods: ["generateContent"],
+    })) }, { provider: "google", discovery_protocol: "native" })
+    expect(google.models).toHaveLength(3)
+    expect(google.models[0]).toMatchObject({ max_output_tokens: 32768, context_window: 262144 })
+    expect(google.models[1]).not.toHaveProperty("max_output_tokens")
+    expect(google.models[2]).not.toHaveProperty("max_output_tokens")
+  })
+
   it.each(["chat_completions_bridge", "native_responses", "responses_tool_compat"] as const)("adapts /v1 in the default %s task SDK transport", async (protocolMode) => {
     const endpoint = protocolMode === "chat_completions_bridge" ? "chat/completions" : "responses"
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>

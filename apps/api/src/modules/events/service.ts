@@ -5,6 +5,8 @@ import { z } from "zod";
 
 import {
   AI_HARNESS_TURN_FAILED,
+  AI_HARNESS_NO_OUTPUT,
+  AI_HARNESS_OUTPUT_LIMIT,
   DEFAULT_AI_HARNESS,
   aiHarnessKindSchema,
   conversationFormRecommendationDelayMs,
@@ -429,8 +431,17 @@ export class ConversationEventService {
       let continueGoal = false;
       let payload: Prisma.InputJsonObject;
       let automationOutcome: CompletedAutomationOutcome = "not_automation";
-      if (input.eventType === "conversation.message.delta") {
+      if (input.eventType === "conversation.harness.activity") {
+        const activity = input.payload;
+        // Commentary is visible process text, never a final assistant message
+        // or a candidate for plan approval, automation or goal continuation.
+        payload = activity.kind === "plan" ? activity : {
+          ...activity,
+          text: (await this.projectCompletedAssistantMessage(turn, activity.text)).contentText,
+        };
+      } else if (input.eventType === "conversation.message.delta") {
         payload = {
+          item_id: input.payload.item_id,
           schema_version: 1,
           message_id: stableStreamingMessageId(turn.id),
           role: "assistant",
@@ -451,7 +462,7 @@ export class ConversationEventService {
           turnId: turn.id,
           projection: await this.projectCompletedAssistantMessage(turn, input.payload.text),
         });
-        if (turn.collaborationMode === "plan" && input.payload.text.trim()) {
+        if (!input.payload.partial && turn.collaborationMode === "plan" && input.payload.text.trim()) {
           await upsertPlanReview(tx, conversationId, turn, message.id, null);
         }
         payload = {
@@ -459,6 +470,7 @@ export class ConversationEventService {
           message_id: message.id,
           role: "assistant",
           item_id: input.payload.item_id,
+          ...(input.payload.partial ? { partial: true } : {}),
         };
       } else if (
         input.eventType === "conversation.tool.started" ||
@@ -486,13 +498,20 @@ export class ConversationEventService {
           action: activityAction[input.payload.activity],
           safe_summary: activityAction[input.payload.activity],
           tool_activity: input.payload.activity,
+          ...(input.eventType === "conversation.tool.started" && input.payload.step
+            ? { tool_step: input.payload.step } : {}),
           ...(input.eventType === "conversation.tool.started" && input.payload.preview
             ? { tool_preview: input.payload.preview } : {}),
           ...(input.eventType === "conversation.tool.completed" && input.payload.outcome
             ? { tool_outcome: input.payload.outcome } : {}),
         };
       } else {
-        const status = input.payload.turn_status;
+        // A successful write-tool event is not proof of a usable result. The
+        // registration transaction is the authority for file-only replies.
+        const fileOnly = input.payload.error_code === AI_HARNESS_NO_OUTPUT &&
+          turn.collaborationMode !== "plan" && turn.taskKind !== "goal" &&
+          await hasRegisteredTurnArtifact(tx, conversationId, turn.id);
+        const status = fileOnly ? "completed" : input.payload.turn_status;
         const projected = await this.persistTerminalTurn(
           tx,
           conversationId,
@@ -514,7 +533,10 @@ export class ConversationEventService {
           turn_status: status,
           conversation_execution_status: status,
           ...(input.payload.compaction_outcome ? { compaction_outcome: input.payload.compaction_outcome } : {}),
-          ...(input.payload.error_code ? { error_code: input.payload.error_code } : {}),
+          ...(!fileOnly && input.payload.error_code ? { error_code: input.payload.error_code } : {}),
+          ...(input.payload.finish_reason ? { finish_reason: input.payload.finish_reason } : {}),
+          ...(input.payload.error_code === AI_HARNESS_OUTPUT_LIMIT && input.payload.can_continue
+            ? { can_continue: true } : {}),
         };
       }
       const sequenceNo = await nextConversationEventSequence(tx, conversationId);
@@ -562,7 +584,7 @@ export class ConversationEventService {
       await this.runTerminalPostActions(conversationId, input.turnId, ownerId);
       if (result.continueGoal) await this.conversations.continueManagedGoal(ownerId, conversationId, input.turnId);
     }
-    if (terminalStatus === "completed" && result.becameTerminal) {
+    if (result.becameTerminal && asObject(result.event.payloadJson).turn_status === "completed") {
       this.titleRefresh?.schedule(conversationId);
     }
     return { accepted: true, event };
@@ -2173,16 +2195,7 @@ export class ConversationEventService {
         },
         select: { contentText: true },
       }),
-      tx.conversationFile.findFirst({
-        where: {
-          conversationId,
-          turnId: turn.id,
-          kind: "artifact",
-          status: "registered",
-          downloadable: true,
-        },
-        select: { id: true },
-      }),
+      hasRegisteredTurnArtifact(tx, conversationId, turn.id),
     ]);
     const hasDisplayableResult =
       assistantMessages.some(
@@ -3473,6 +3486,15 @@ async function terminalPlanReviewResolution(
     return { status: "cancelled", resolvedAt: terminalAt };
   }
   return { status: "pending", resolvedAt: null };
+}
+
+async function hasRegisteredTurnArtifact(
+  tx: Prisma.TransactionClient, conversationId: string, turnId: string,
+): Promise<boolean> {
+  return Boolean(await tx.conversationFile.findFirst({
+    where: { conversationId, turnId, kind: "artifact", status: "registered", downloadable: true },
+    select: { id: true },
+  }));
 }
 
 function terminalStatusFromEvent(

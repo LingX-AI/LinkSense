@@ -62,6 +62,15 @@ function catalogFetcher(payload: unknown = catalogPayload) {
 }
 
 describe("models.dev model catalog", () => {
+  it("separates model output capacity from context size and omits unknown capacities", async () => {
+    const catalog = createModelsDevModelCatalog(async () => Response.json(catalogPayload))
+    const limits = await catalog.resolveOutputLimits("deepseek", [
+      { id: "deepseek-flash", display_name: "Flash" },
+      { id: "unknown", display_name: "Unknown" },
+    ])
+    expect([...limits]).toEqual([["deepseek-flash", 393_216]])
+  })
+
   it("parses provider models and their capabilities", () => {
     const catalog = parseModelsDevCatalog(catalogPayload)
     expect(catalog?.get("deepseek")).toMatchObject([

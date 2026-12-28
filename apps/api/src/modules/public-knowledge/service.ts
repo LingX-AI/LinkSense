@@ -1042,6 +1042,9 @@ export class PublicKnowledgeService {
             : {
                 supportsImageInput: runtime.provider.supportsImageInput,
               }),
+          ...(runtime.provider.maxOutputTokens
+            ? { maxOutputTokens: runtime.provider.maxOutputTokens }
+            : {}),
           ...(runtime.provider.modelContextWindow
             ? { modelContextWindow: runtime.provider.modelContextWindow }
             : {}),
@@ -1100,7 +1103,7 @@ export class PublicKnowledgeService {
           outputText: result.outputText,
           codexTurnId: result.turnId,
           status: result.status,
-          errorCode: result.status === "failed" ? "RUNNER_UNAVAILABLE" : null,
+          errorCode: result.status === "failed" ? result.errorCode ?? "RUNNER_UNAVAILABLE" : null,
           completedAt: this.now(),
         },
       });
