@@ -2295,7 +2295,7 @@ button.attach-chip:is(:hover, :focus-visible) {
 .md-inline-file:hover {
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-code));
 }
-.workbench-panel[hidden] {
+.workbench-panel[hidden], .cloud-file-panel[hidden] {
   display: none;
 }
 .workbench-tabbar::-webkit-scrollbar { height: 4px; }

@@ -104,6 +104,7 @@ import {
   artifactTab,
   browserWorkbenchTab,
   browserWorkbenchTabKey,
+  changeWorkbenchTab,
   closeWorkbenchTab,
   openWorkbenchTab,
   projectFileTab,
@@ -2057,10 +2058,9 @@ export function App() {
     browser.deactivate()
     changeOrigin.current = trigger
     const revision = ++previewRequestSequence.current
-    setWorkbench(current => openWorkbenchTab(current, {
-      kind: 'changes', taskId, key: `${taskId}:changes`, label: t('changeReview.title'),
-      messageId, path, revision,
-    }))
+    setWorkbench(current => openWorkbenchTab(current, changeWorkbenchTab({
+      taskId, label: t('changeReview.title'), messageId, path, revision,
+    })))
   }
   const openSideChat = (source: SideChatSource) => {
     if (!taskId || (agent !== 'codex' && agent !== 'claude')) return
@@ -2589,15 +2589,14 @@ export function App() {
         {taskId && (
           <Tooltip label={t('workspace.reviewTitle')}>
             <SessionReview key={taskId} source="local" taskId={taskId} title={mainTitle} messages={messages}
-              reviewScope={`local:${taskId}`} host={reviewHost} previewOpen={workbenchOpen}
+              host={reviewHost} previewOpen={workbenchOpen}
               projectPath={projectPath} projectName={project?.name} agentName={preferredName}
               modelName={sessionModel?.value === 'default' ? t('chat.model.defaultModel') : sessionModel?.name}
               onOpenChanges={(path, trigger) => openChanges(undefined, path, trigger)}
               onOpen={file => {
                 if (file.kind === 'artifact') void previewArtifact(file.reference)
                 if (file.kind === 'file') void previewProjectFile({ path: file.path })
-              }}
-              onAddReview={editingMessage ? undefined : addLocalReview} />
+              }} />
           </Tooltip>
         )}
         <Tooltip label={t('inAppBrowser.title')}>
@@ -2854,7 +2853,6 @@ export function App() {
                       if ((composerDrafts.current.get(taskId)?.quotes?.length ?? 0) < quoteCount)
                         setLocalQuote({ taskId, quote })
                     } : undefined}
-                    onAddReview={editingMessage ? undefined : addLocalReview}
                     empty={draft ? <TaskWelcome /> : null}
                   />
                 }

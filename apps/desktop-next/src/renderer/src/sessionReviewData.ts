@@ -57,12 +57,16 @@ function reviewMessage(message: Message, source: ExecutionLocation) {
   return result
 }
 
-export function sessionReview(messages: readonly Message[], taskId: string, source: ExecutionLocation) {
+export function sessionReview(messages: readonly Message[], taskId: string, source: ExecutionLocation, messageId?: string) {
   const files = new Map<string, ReviewFile>()
   const tools: ReviewTool[] = []
   const edits: RecordedEdit[] = []
-  for (const message of messages) {
-    if (message.role !== 'assistant' || message.task_id !== taskId) continue
+  for (const row of messages) {
+    if (row.role !== 'assistant' || row.task_id !== taskId) continue
+    const message = messageId === undefined || row.id === messageId ? row : row.revisions?.find(
+      revision => revision.id === messageId && revision.role === 'assistant' && revision.task_id === taskId,
+    )
+    if (!message) continue
     const review = reviewMessage(message, source)
     for (const tool of review.tools) tools.push(tool)
     for (const edit of review.edits) edits.push(edit)

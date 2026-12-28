@@ -142,12 +142,10 @@ interface Props {
   cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   onOpenCitation?: (citation: PublicKnowledgeCitation) => void
-  onAddReview?: (request: string) => void
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
   onManageModels?: () => void
-  reviewScope?: string
   extraActions?: ReactNode
   revealActions?: boolean
 }
@@ -269,12 +267,10 @@ export function MessageItem({
   cloudMentionFiles,
   onOpenCloudFile,
   onOpenCitation,
-  onAddReview,
   onOpenChanges,
   onSideChat,
   onOpenUrl,
   onManageModels,
-  reviewScope,
   extraActions,
   revealActions = false,
 }: Props) {
@@ -440,7 +436,7 @@ export function MessageItem({
   const cloudArtifacts = cloudFilesFromParts(parts, 'cloud.artifact')
   const richOutputFiles = cloudArtifacts.length ? cloudArtifacts : EMPTY_CLOUD_FILES
   const cloudImageArtifacts = cloudArtifacts.filter(file => file.mime_type?.startsWith('image/') || /\.(?:png|jpe?g|gif|webp|svg)$/iu.test(file.filename))
-  const changes = streaming ? [] : changeGroups(messageFileEdits(message))
+  const changes = streaming || !onOpenChanges ? [] : changeGroups(messageFileEdits(message))
   const changedPaths = changes.flatMap(({ edits }) =>
     edits.flatMap(edit => edit.previousPath ? [edit.path, edit.previousPath] : [edit.path]))
   const visibleArtifacts = withoutChangedFileOutputs(artifacts, changedPaths)
@@ -483,11 +479,8 @@ export function MessageItem({
             />
           )
         })}
-        {!streaming && !hideChanges && changes.length > 0 && <MessageChanges files={changes} project={projectPath}
-          openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
-          onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview}
-          onOpenChanges={!viewingRevision && onOpenChanges ? (path, trigger) => onOpenChanges(message.id, path, trigger) : undefined}
-          reviewScope={reviewScope} />}
+        {!hideChanges && changes.length > 0 && onOpenChanges && <MessageChanges files={changes} project={projectPath}
+          onOpenChanges={(path, trigger) => onOpenChanges(message.id, path, trigger)} />}
         {visibleArtifacts.length > 0 && (
           <div
             className="message-artifacts w-[min(100%,420px)] grid grid-cols-[minmax(0,1fr)] gap-2"

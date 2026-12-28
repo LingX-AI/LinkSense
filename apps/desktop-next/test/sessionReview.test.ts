@@ -43,6 +43,20 @@ test('streamed text reuses earlier reviews, while edited history and source chan
   assert.equal(sessionReview([changed, reply], 'one', 'local').files[0].name, 'b.ts')
 })
 
+test('opening file changes for a previous reply shows only that version in the selected task', () => {
+  const previous = assistant('previous', [
+    change('old', [{ path: 'old.ts', operation: 'add', after: 'previous reply\n' }]),
+  ])
+  const current = {
+    ...assistant('current', [change('new', [{ path: 'new.ts', operation: 'add', after: 'current reply\n' }])]),
+    revisions: [previous, assistant('foreign', previous.parts, 'other')],
+  }
+
+  assert.deepEqual(sessionReview([current], 'one', 'local').changes.map(file => file.path), ['new.ts'])
+  assert.deepEqual(sessionReview([current], 'one', 'local', 'previous').changes.map(file => file.path), ['old.ts'])
+  assert.deepEqual(sessionReview([current], 'one', 'local', 'foreign').changes, [])
+})
+
 test('failed, unmatched, raw or invented changes cannot become a review preview', () => {
   const result = sessionReview([assistant('a', [
     { type: 'text', text: 'Wrote private.ts' }, edit('x', 'different.ts'),

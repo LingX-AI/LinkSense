@@ -25,6 +25,10 @@ export type ChangeWorkbenchTab = WorkbenchTabBase & {
   revision: number
 }
 
+export function changeWorkbenchTab(tab: Omit<ChangeWorkbenchTab, 'kind' | 'key'>): ChangeWorkbenchTab {
+  return { ...tab, kind: 'changes', key: `${tab.taskId}:changes` }
+}
+
 export type SideChatWorkbenchTab = WorkbenchTabBase & { kind: 'side-chat'; target: SideChatTarget }
 export type BrowserWorkbenchTab = WorkbenchTabBase & { kind: 'browser' }
 export type LocalWorkbenchTab = WorkbenchTab | ChangeWorkbenchTab | SideChatWorkbenchTab | BrowserWorkbenchTab

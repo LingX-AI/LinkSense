@@ -79,14 +79,12 @@ interface Props {
   cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   onOpenCitation?: (citation: PublicKnowledgeCitation) => void
-  onAddReview?: (request: string) => void
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onQuote?: (quote: DraftQuote) => void
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
   onManageModels?: () => void
   /** Stable key for remembering reviewed files in change dialogs. */
-  reviewScope?: string
   /** Shown instead of the list while there are no messages. */
   empty: ReactNode
 }
@@ -123,13 +121,11 @@ export function Thread({
   cloudMentionFiles,
   onOpenCloudFile,
   onOpenCitation,
-  onAddReview,
   onOpenChanges,
   onQuote,
   onSideChat,
   onOpenUrl,
   onManageModels,
-  reviewScope,
   empty,
 }: Props) {
   const { t } = useTranslation()
@@ -498,8 +494,6 @@ export function Thread({
                         waiting={waiting && m.status === 'streaming'}
                         hideMessageActions={hideMessageActions}
                         cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
-                        reviewScope={reviewScope}
-                        onAddReview={onAddReview}
                         revealActions={keyboardNavigation}
                         {...actions}
                       />
@@ -522,8 +516,6 @@ export function Thread({
                         waiting={waiting && m.status === 'streaming'}
                         hideMessageActions={hideMessageActions}
                         cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
-                        reviewScope={reviewScope}
-                        onAddReview={onAddReview}
                         revealActions={keyboardNavigation}
                         {...actions}
                       />

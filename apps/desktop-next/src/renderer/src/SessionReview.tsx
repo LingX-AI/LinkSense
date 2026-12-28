@@ -6,8 +6,7 @@ import { useTranslation } from 'react-i18next'
 import type { Message } from '../../shared/protocol'
 import type { ExecutionLocation } from './taskStart'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
-import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
-import type { ChangedFile } from './fileChanges'
+import { ChangeCounts, ChangedFileButton } from './ChangeReview'
 import { ProjectDirectory } from './ProjectDirectory'
 import { sessionUsage, type SessionCloudTurns, type SessionTokenTotals } from './sessionUsage'
 import { formatWorkDuration } from './messagePresentation'
@@ -25,14 +24,11 @@ interface Props {
   modelName?: string | null
   messages: Message[]
   onOpen: (file: ReviewFile) => void
-  onOpenChanges?: (path?: string, trigger?: HTMLButtonElement) => void
-  onAddReview?: (request: string) => void
-  reviewScope?: string
+  onOpenChanges: (path: string | undefined, trigger: HTMLButtonElement) => void
   tokenUsage?: SessionTokenTotals
   cloudTurns?: SessionCloudTurns
 }
 
-type DiffSelection = { files: ChangedFile[]; path?: string; openable: ReadonlySet<string> }
 const sections = ['environment', 'usage', 'outputs', 'changes'] as const
 type ReviewSectionId = typeof sections[number]
 type ReviewLayout = { dockOpen: boolean; folded: ReviewSectionId[] }
@@ -90,12 +86,11 @@ function SessionEnvironment({ source, projectPath, projectName, agentName, model
   )
 }
 
-function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
-  onDiff: (selection: DiffSelection, trigger?: HTMLButtonElement) => void
+function ReviewBody({ folded, onToggle, ...props }: Props & {
   folded: ReviewSectionId[]
   onToggle: (section: ReviewSectionId) => void
 }) {
-  const { messages, source, taskId, projectPath, onOpen, tokenUsage, cloudTurns } = props
+  const { messages, source, taskId, projectPath, onOpen, onOpenChanges, tokenUsage, cloudTurns } = props
   const { t, i18n } = useTranslation()
   const current = useDeferredValue(messages)
   const usage = useMemo(() => sessionUsage(current, tokenUsage, cloudTurns), [current, tokenUsage, cloudTurns])
@@ -113,13 +108,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
     ? Number(usage.cachedInputTokens) * 100 / Number(usage.inputTokens)
     : null
   const hasUsage = usage.durationMs !== null || totalTokens !== null || usage.requests > 0
-  const { files, changes, openable } = useMemo(() => {
-    const result = sessionReview(current, taskId, source)
-    return {
-      ...result,
-      openable: new Set(result.files.flatMap(file => file.kind === 'file' ? [file.path] : [])),
-    }
-  }, [current, taskId, source])
+  const { files, changes } = useMemo(() => sessionReview(current, taskId, source), [current, taskId, source])
   const [fileLimit, setFileLimit] = useState(24)
   const [changeLimit, setChangeLimit] = useState(24)
   const section = (id: ReviewSectionId) => ({ open: !folded.includes(id), onToggle: () => onToggle(id) })
@@ -199,14 +188,14 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
       </ReviewSection>}
       {changes.length > 0 && <ReviewSection label={t('sessionDetails.changes')} summary={changes.length} {...section('changes')}>
         <IconButton bare type="button" className="session-entry session-change-summary"
-          onClick={event => onDiff({ files: changes, openable }, event.currentTarget)}>
+          onClick={event => onOpenChanges(undefined, event.currentTarget)}>
           <bdi>{t('changeReview.title')}</bdi>
           <ChangeCounts files={changes} showPartial />
         </IconButton>
         <div className="session-change-list">
           {changes.slice(0, changeLimit).map(file => (
             <ChangedFileButton key={file.path} file={file} project={projectPath}
-              onClick={trigger => onDiff({ files: changes, path: file.path, openable }, trigger)} />
+              onClick={trigger => onOpenChanges(file.path, trigger)} />
           ))}
         </div>
         {changeLimit < changes.length && <Button bare type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</Button>}
@@ -226,7 +215,6 @@ export function SessionReview(props: Props) {
   const layoutKey = `linksense:session-details:${source}:${taskId}`
   const [layout, setLayout] = useState(() => readReviewLayout(layoutKey))
   const { dockOpen, folded } = layout
-  const [diff, setDiff] = useState<DiffSelection | null>(null)
   const composing = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
@@ -287,13 +275,12 @@ export function SessionReview(props: Props) {
       ) : (
         <ReviewBody {...props} onOpen={onOpen} folded={folded} onToggle={id => updateLayout({
           ...layout, folded: folded.includes(id) ? folded.filter(value => value !== id) : [...folded, id],
-        })} onDiff={(selection, trigger) => {
+        })} onOpenChanges={(path, origin) => {
           if (!dock) {
             composing.current = true
             setOpen(false)
           }
-          if (onOpenChanges) onOpenChanges(selection.path, trigger)
-          else setDiff(selection)
+          onOpenChanges(path, dock ? origin : trigger.current ?? origin)
         }} />
       )}
     </>
@@ -333,14 +320,6 @@ export function SessionReview(props: Props) {
           </PopoverContent>
         </Popover>
       )}
-      {diff && <ChangeReviewDialog files={diff.files} initialPath={diff.path} openable={diff.openable} project={project}
-        reviewScope={props.reviewScope ?? `${source}:${taskId}`}
-        onOpenFile={path => props.onOpen({ kind: 'file', key: 'file:' + path, name: path, path })}
-        onAddReview={props.onAddReview}
-        onClose={returnFocus => {
-          setDiff(null)
-          if (returnFocus && !dock) trigger.current?.focus({ preventScroll: true })
-        }} />}
     </>
   )
 }

@@ -299,6 +299,18 @@ try {
       '@@ -1,3 +1,4 @@\n // Project fixture\n-export const value = 3\n+export const value = 7\n+export const ready = true\n export const label = "Example"\n' },
     { path: join(projectRoot, 'src', 'unused.ts'), kind: { type: 'delete' }, diff: 'export const unused = true\n' },
   ]
+  const promptId = 'project-edit-prompt'
+  const timestamp = new Date().toISOString()
+  insert.run(promptId, projectTask.id, 'user', 'codex',
+    JSON.stringify([{ type: 'text', text: 'Update the project entry point.' }]), 'done', timestamp)
+  db.prepare(`INSERT INTO message_versions (id,task_id,user_message_id,role,agent,parts,status,created_at,archived_at)
+    VALUES (?, ?, ?, 'assistant', 'codex', ?, 'done', ?, ?)`).run('previous-project-changes', projectTask.id, promptId,
+    JSON.stringify([
+      { type: 'text', text: 'Previous project edit.' },
+      { type: 'event', kind: 'file.change', data: { schema_version: 1, tool_call_id: 'previous-edit', files: [
+        { path: join(projectRoot, 'src', 'previous.ts'), operation: 'add', after: 'export const fromPrevious = true\n' },
+      ] } },
+    ]), timestamp, timestamp)
   insert.run('project-changes', projectTask.id, 'assistant', 'codex', JSON.stringify([
     { type: 'tool_call', id: 'project-edit', title: 'fileChange', kind: 'edit', status: 'completed',
       raw_output: { type: 'fileChange', status: 'completed', changes: projectChanges } },
@@ -523,6 +535,15 @@ try {
   await changeDialog.getByRole('button', { name: 'Close File changes', exact: true }).click()
   await changeDialog.waitFor({ state: 'hidden' })
   assert.equal(await summary.evaluate(element => document.activeElement === element), true)
+  const projectReply = page.locator('[data-message-id="project-changes"]')
+  await projectReply.getByRole('button', { name: 'Previous version', exact: true }).click()
+  await projectReply.locator('.change-summary').click()
+  await changeDialog.getByText('export const fromPrevious = true', { exact: true }).waitFor()
+  assert.equal(await changeDialog.getByRole('button', { name: /main\.ts/ }).count(), 0)
+  assert.equal(await page.getByRole('dialog', { name: 'File changes', exact: true }).count(), 0)
+  await changeDialog.getByRole('button', { name: 'Close File changes', exact: true }).click()
+  await changeDialog.waitFor({ state: 'hidden' })
+  await projectReply.getByRole('button', { name: 'Next version', exact: true }).click()
   await summary.click()
   await changeDialog.getByRole('button', { name: /main\.ts/ }).click()
   const oldLineComment = changeDialog.locator('tr[data-kind=delete]').getByRole('button', { name: /comment on old line/i })

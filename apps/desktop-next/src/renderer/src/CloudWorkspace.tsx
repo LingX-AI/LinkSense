@@ -83,11 +83,13 @@ import {
 } from './cloudResources'
 import { CloudFilePanel } from './CloudFilePanel'
 import { createCloudWorkspaceFilesCache } from './cloudFilePresentation'
-import { cloudFileReference, openCloudFileTab, restoreCloudFileTabs, type CloudFileTab } from './cloudFileTabs'
+import { cloudFileReference, openCloudFileTab, restoreCloudFileTabs, type CloudPreviewTab } from './cloudFileTabs'
 import {
   activateWorkbenchTab,
+  changeWorkbenchTab,
   closeWorkbenchTab,
   emptyWorkbenchState,
+  openWorkbenchTab,
   selectedTabForTask,
   setWorkbenchVisibility,
   type WorkbenchState,
@@ -141,7 +143,7 @@ interface CloudTaskView {
   quotes?: DraftQuote[]
   resources?: CloudResource[]
   localAttachments: CloudAttachmentDraft[]
-  previewTabs?: WorkbenchState<CloudFileTab>
+  previewTabs?: WorkbenchState<CloudPreviewTab>
 }
 
 type CloudFileInspection = { file: LinkSenseCloudFile } & (
@@ -240,7 +242,7 @@ export function CloudWorkspace({
   const queueActionInFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [streamState, setStreamState] = useState<LinkSenseCloudStreamState | null>(null)
-  const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
+  const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudPreviewTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
   const annotationScope = cloudDesktopBrowserScope(cloudAccount(connection), selectedId)
@@ -275,6 +277,8 @@ export function CloudWorkspace({
   }, [readAnnotationUploads])
   const browser = useInAppBrowser()
   const previewToggleRef = useRef<HTMLButtonElement>(null)
+  const changeOrigin = useRef<HTMLButtonElement | null>(null)
+  const changeRevision = useRef(0)
   const composerInput = useRef<HTMLElement>(null)
   const addReviewDraft = useCallback((request: string) => {
     const input = composerInput.current
@@ -320,10 +324,10 @@ export function CloudWorkspace({
     ? draftKey('cloud', selectedId, connectionScope) : null
   const localAttachments = useMemo(() => attachments.filter(item => !item.fileId), [attachments])
   useDraftStorage(storageKey, draft, localAttachments, undefined, undefined, quotes, mentions)
-  const activeFileTab = connectionScope && previousScope.current === connectionScope
+  const selectedPreviewTab = connectionScope && previousScope.current === connectionScope
     ? selectedTabForTask(previewTabs, selectedId) : null
-  const previewFile = activeFileTab?.file ?? null
-  const previewOpen = previewFile !== null && selectedId !== null && !previewTabs.hiddenByTask?.[selectedId]
+  const previewFile = selectedPreviewTab && 'file' in selectedPreviewTab ? selectedPreviewTab.file : null
+  const previewOpen = selectedPreviewTab !== null && !previewTabs.hiddenByTask?.[selectedPreviewTab.taskId]
   const cloudFileCache = useRef(createCloudWorkspaceFilesCache()).current
   const cloudMentionFiles = useMemo(
     () => selectedId ? cloudFileCache.files(selectedId, transcript.messages) : undefined,
@@ -705,6 +709,16 @@ export function CloudWorkspace({
     setPreviewTabs(current => openCloudFileTab(current, file, failedPreviewFile))
   }, [browser.deactivate, failedPreviewFile])
 
+  const openCloudChanges = (messageId: string | undefined, path: string | undefined, trigger: HTMLButtonElement) => {
+    if (!selectedId) return
+    browser.deactivate()
+    changeOrigin.current = trigger
+    const revision = ++changeRevision.current
+    setPreviewTabs(current => openWorkbenchTab(current, changeWorkbenchTab({
+      taskId: selectedId, label: t('changeReview.title'), messageId, path, revision,
+    })))
+  }
+
   useEffect(() => {
     if (!previewFile) return
     const reference = cloudFileReference(previewFile)
@@ -916,6 +930,22 @@ export function CloudWorkspace({
     if (!previewOpen) browser.deactivate()
     setPreviewTabs(current => setWorkbenchVisibility(current, selectedId, !previewOpen))
     if (previewOpen) previewToggleRef.current?.focus()
+  }
+
+  const closeCloudPreviewTab = (key: string) => {
+    if (selectedPreviewTab?.key === key && previewTabs.tabs.length === 1) {
+      const origin = 'file' in selectedPreviewTab ? null : changeOrigin.current
+      requestAnimationFrame(() => {
+        if (origin?.isConnected) origin.focus({ preventScroll: true })
+        if (document.activeElement !== origin) composerInput.current?.focus({ preventScroll: true })
+      })
+    }
+    setPreviewTabs(current => closeWorkbenchTab(current, key))
+  }
+
+  const requestPreviewRevision = (request: string) => {
+    toggleCloudPreview()
+    addReviewDraft(request)
   }
 
   const steer = useCallback(async (turnId: string): Promise<boolean> => {
@@ -1585,12 +1615,12 @@ export function CloudWorkspace({
               {visible && selectedId && connectionScope && !detailLoading && !missingSnapshot && !cloudBlocker && (
                 <Tooltip label={t('workspace.reviewTitle')}>
                   <SessionReview key={reviewScope} source="cloud" taskId={selectedId} title={title} messages={transcript.messages}
-                    reviewScope={reviewScope} tokenUsage={sessionStats?.tokens ?? null} cloudTurns={cloudTurns}
+                    tokenUsage={sessionStats?.tokens ?? null} cloudTurns={cloudTurns}
                     host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat) || browserActive}
                     projectName={sessionProject} agentName={cloudAgentName[harness]}
                     modelName={sessionModel?.display_name ?? sessionModelId}
                     onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
-                    onAddReview={composerBlocker ? undefined : addReviewDraft} />
+                    onOpenChanges={(path, trigger) => openCloudChanges(undefined, path, trigger)} />
                 </Tooltip>
               )}
               <Tooltip label={t('inAppBrowser.title')}>
@@ -1604,7 +1634,7 @@ export function CloudWorkspace({
                   <Globe size={17} aria-hidden="true" />
                 </IconButton>
               </Tooltip>
-              {activeFileTab && !browserActive && (
+              {selectedPreviewTab && !browserActive && (
                 <Tooltip label={t('filePreview.cloudAria')}>
                   <IconButton
                     type="button"
@@ -1706,7 +1736,6 @@ export function CloudWorkspace({
                       compacting={cloudContextCompacting(transcript)}
                       activeCloudTurnId={transcript.activeTurnId}
                       outputTokensByMessage={outputTokensByMessage}
-                      reviewScope={reviewScope}
                       agents={[]}
                       busy={transcript.busy}
                       permission={null}
@@ -1723,7 +1752,7 @@ export function CloudWorkspace({
                       cloudMentionFiles={cloudMentionFiles}
                       onOpenCloudFile={openCloudFile}
                       onOpenCitation={openCitation}
-                      onAddReview={composerBlocker || !selectedId ? undefined : addReviewDraft}
+                      onOpenChanges={openCloudChanges}
                       hideMessageActions
                       footerContent={attentionContent}
                       empty={<TaskWelcome />}
@@ -1801,22 +1830,23 @@ export function CloudWorkspace({
             cloudMessages={transcript.messages} hidden={previewOpen}
             cloudMentionFiles={cloudMentionFiles} onOpenCloudFile={openCloudFile}
             onBringToMain={bringSideChatToMain} onClose={() => setSideChat(null)} />}
-          {visible && !browserActive && previewOpen && previewFile && (
+          {selectedPreviewTab && (
             <CloudFilePanel
-              file={previewFile}
+              active={selectedPreviewTab}
               tabs={previewTabs.tabs}
+              messages={transcript.messages}
+              reviewScope={reviewScope}
+              hidden={!visible || browserActive || !previewOpen}
               preview={currentPreview?.preview ?? null}
               loading={currentPreview === null}
               error={currentPreview?.error ?? null}
               onHide={toggleCloudPreview}
-              onRequestRevision={request => {
-                toggleCloudPreview()
-                addReviewDraft(request)
-              }}
+              onRequestRevision={requestPreviewRevision}
+              onAddReview={composerBlocker ? undefined : requestPreviewRevision}
               onSelectTab={key => setPreviewTabs(current => activateWorkbenchTab(current, key))}
-              onCloseTab={key => setPreviewTabs(current => closeWorkbenchTab(current, key))}
-              onSave={() => saveCloudFile(previewFile)}
-              onRetry={() => openCloudFile(previewFile)}
+              onCloseTab={closeCloudPreviewTab}
+              onSave={saveCloudFile}
+              onRetry={openCloudFile}
             />
           )}
         </div>

@@ -1,13 +1,16 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, List, MessageSquare, Plus, WrapText, X } from 'lucide-react'
+import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, List, MessageSquare, Plus, WrapText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import type { Message } from '../../shared/protocol'
 import { artifactName } from './artifactPresentation'
 import { changeStats, visibleReviewDiffHunks, type ChangedFile, type RecordedEdit } from './fileChanges'
 import { diffLineLabel, diffReviewRequest, feedbackLimit, type DiffComment } from './previewRevision'
 import { adjacentPath, nextUnreviewedPath, readReviewedFiles, reviewFileId, setFileReviewed } from './reviewProgress'
+import { sessionReview } from './sessionReviewData'
+import type { ExecutionLocation } from './taskStart'
 import { composerShortcut } from './useComposer'
+import type { ChangeWorkbenchTab } from './workbenchTabs'
 import './changeReview.css'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { Button, IconButton } from '@/components/ui/button'
 import { CodeBlock, CodeBlockCopyButton } from '@/components/ui/code-block'
@@ -88,37 +91,25 @@ export function ChangedFileButton({ file, project, selected, reviewed = false, c
   )
 }
 
-export function MessageChanges({ files, project, openable, onOpenFile, onAddReview, onOpenChanges, reviewScope }: {
+export function MessageChanges({ files, project, onOpenChanges }: {
   files: ChangedFile[]
   project?: string | null
-  openable: ReadonlySet<string>
-  onOpenFile?: (path: string) => void
-  onAddReview?: (request: string) => void
-  onOpenChanges?: (path: string | undefined, trigger: HTMLButtonElement) => void
-  reviewScope?: string
+  onOpenChanges: (path: string | undefined, trigger: HTMLButtonElement) => void
 }) {
   const { t } = useTranslation()
-  const [reviewFiles, setReviewFiles] = useState<ChangedFile[] | null>(null)
-  if (!files.length) return null
   return (
     <div className="message-change-review">
       <IconButton bare type="button" className="change-summary"
-        aria-haspopup={onOpenChanges ? undefined : 'dialog'} onClick={event => {
-          if (onOpenChanges) onOpenChanges(undefined, event.currentTarget)
-          else setReviewFiles(files)
-        }}>
+        onClick={event => onOpenChanges(undefined, event.currentTarget)}>
         <span className="change-summary-icon"><FileDiff size={16} aria-hidden="true" /></span>
         <span className="change-summary-title">{t('changeReview.files', { count: files.length })}</span>
         <ChangeCounts files={files} showPartial />
         <ChevronRight size={15} className="change-summary-arrow" aria-hidden="true" />
       </IconButton>
-      {onOpenChanges && <div className="message-change-files">
+      <div className="message-change-files">
         {files.slice(0, 5).map(file => <ChangedFileButton key={file.path} file={file} project={project}
           onClick={trigger => onOpenChanges(file.path, trigger)} />)}
-      </div>}
-      {reviewFiles && <ChangeReviewDialog files={reviewFiles} project={project} openable={openable}
-        onOpenFile={onOpenFile} onAddReview={onAddReview} reviewScope={reviewScope}
-        onClose={() => setReviewFiles(null)} />}
+      </div>
     </div>
   )
 }
@@ -130,54 +121,28 @@ interface ReviewProps {
   openable: ReadonlySet<string>
   onOpenFile?: (path: string) => void
   onAddReview?: (request: string) => void
-  /** Stable key for remembering reviewed files across dialog opens. */
+  /** Stable key for remembering reviewed files across tab opens. */
   reviewScope?: string
 }
 
-export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
-  onClose: (returnFocus: boolean) => void
+export function ChangeReviewTab({ tab, messages, source, ...props }: Pick<ReviewProps,
+  'project' | 'onOpenFile' | 'onAddReview' | 'reviewScope'> & {
+  tab: ChangeWorkbenchTab
+  messages: Message[]
+  source: ExecutionLocation
 }) {
-  const titleId = useId()
-  const transferred = useRef(false)
-  const returnFocus = useRef<HTMLElement | null>(null)
-  // Keep the window dimensions steady while moving between files.
-  const [compact] = useState(() => props.files.length <= 5 && props.files.every(file => file.edits.every(item =>
-    (item.diff?.hunks.reduce((lines, hunk) => lines + hunk.lines.length + 1, 0) ?? 0) <= 16)))
-  useLayoutEffect(() => {
-    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  }, [])
-  const finish = (restore: boolean) => {
-    const target = returnFocus.current
-    returnFocus.current = null
-    onClose(restore)
-    if (restore && target?.isConnected) target.focus({ preventScroll: true })
-  }
-  return (
-    <Dialog open onOpenChange={next => { if (!next) finish(!transferred.current) }}>
-      <DialogContent
-        bare
-        showCloseButton={false}
-        aria-labelledby={titleId}
-        overlayClassName="bg-[rgb(12_26_55_/_25%)] dark:bg-[rgb(0_0_0_/_58%)]"
-        className="change-dialog z-50 fixed inset-0"
-        data-compact={compact || undefined}
-      >
-        <ChangeReviewContent {...props} titleId={titleId} onClose={() => finish(!transferred.current)}
-          onOpenFile={props.onOpenFile && (path => { finish(!transferred.current); props.onOpenFile?.(path) })}
-          onAddReview={props.onAddReview && (request => {
-            transferred.current = true
-            finish(false)
-            props.onAddReview?.(request)
-          })} />
-      </DialogContent>
-    </Dialog>
-  )
+  const { t } = useTranslation()
+  const current = useDeferredValue(messages)
+  const { changes, openable } = useMemo(() => {
+    const review = sessionReview(current, tab.taskId, source, tab.messageId)
+    return { changes: review.changes, openable: new Set(review.files.flatMap(file => file.kind === 'file' ? [file.path] : [])) }
+  }, [current, tab.messageId, tab.taskId, source])
+  return changes.length ? <ChangeReviewContent {...props} files={changes} openable={openable}
+    initialPath={tab.path} key={tab.revision} />
+    : <p className="preview-empty">{t('changeReview.unavailable')}</p>
 }
 
-export function ChangeReviewContent({ files, initialPath, project, openable, onOpenFile, onAddReview, reviewScope, titleId, onClose }: ReviewProps & {
-  titleId?: string
-  onClose?: () => void
-}) {
+function ChangeReviewContent({ files, initialPath, project, openable, onOpenFile, onAddReview, reviewScope }: ReviewProps) {
   const { t } = useTranslation()
   const contentRef = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState(() => initialPath ??
@@ -216,12 +181,11 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
   const editIndex = selected ? Math.max(0, selected.edits.length - editOffset - 1) : 0
   const edit = selected?.edits[editIndex]
   const selectedReviewed = selected ? reviewed.has(fileIds.get(selected.path) ?? '') : false
-  const docked = !onClose
   useLayoutEffect(() => {
-    if (docked && !document.activeElement?.closest('.workbench-header')) {
+    if (!document.activeElement?.closest('.workbench-header')) {
       contentRef.current?.focus({ preventScroll: true })
     }
-  }, [docked])
+  }, [])
 
   if (!selected || !edit) return null
   const fileTitle = displayPath(edit.path, project)
@@ -265,7 +229,7 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
   }
 
   return (
-    <div className="change-review-content" ref={contentRef} tabIndex={onClose ? undefined : -1}
+    <div className="change-review-content" ref={contentRef} tabIndex={-1}
       onKeyDown={event => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
         if (event.key === 'Escape' && editing) {
@@ -287,18 +251,15 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
       }}>
       <header className="change-dialog-header">
         <FileDiff size={17} aria-hidden="true" />
-        <h2 id={titleId}>{t('changeReview.title')}</h2>
+        <h2>{t('changeReview.title')}</h2>
         <span className="change-dialog-file-count">{t('changeReview.files', { count: files.length })}</span>
         {reviewedCount > 0 && <span className="change-review-progress" role="status">
           {t('changeReview.reviewProgress', { reviewed: reviewedCount, total: files.length })}
         </span>}
         <ChangeCounts files={files} showPartial />
-        {!onClose && <IconButton size="small" type="button" className="change-toggle-files"
+        <IconButton size="small" type="button" className="change-toggle-files"
           aria-label={t('changeReview.fileList')} aria-pressed={showFiles}
-          onClick={() => setShowFiles(value => !value)}><List size={16} aria-hidden="true" /></IconButton>}
-        {onClose && <IconButton type="button" aria-label={t('changeReview.close')} onClick={onClose}>
-          <X size={17} aria-hidden="true" />
-        </IconButton>}
+          onClick={() => setShowFiles(value => !value)}><List size={16} aria-hidden="true" /></IconButton>
       </header>
       <div className="change-dialog-body" data-hide-files={!showFiles || undefined}>
         {showFiles && <nav className="change-dialog-files" aria-label={t('changeReview.fileList')}>

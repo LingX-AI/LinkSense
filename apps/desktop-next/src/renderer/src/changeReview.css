@@ -100,24 +100,6 @@
 .change-file-label .change-file-folder { color: var(--text-secondary); font-size: 10.5px; font-weight: 400; }
 .session-change-list { display: grid; gap: 2px; }
 
-.change-dialog {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  width: min(1096px, calc(100vw - 48px));
-  height: min(730px, calc(100dvh - 64px));
-  max-width: none;
-  max-height: none;
-  margin: auto;
-  padding: 0;
-  overflow: hidden;
-  color: var(--text);
-  background: var(--bg-elevated);
-  border: 1px solid var(--desktop-edge);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow);
-}
 .change-review-content {
   display: grid;
   flex: 1;
@@ -125,26 +107,22 @@
   min-height: 0;
   grid-template-rows: auto minmax(0, 1fr);
 }
-.change-dialog[data-compact=true] { width: min(864px, calc(100vw - 48px)); height: min(425px, calc(100dvh - 64px)); }
 .change-dialog-header {
   display: flex;
   align-items: center;
   min-width: 0;
   gap: 9px;
-  min-height: 47px;
-  padding-inline: 13px 8px;
+  min-height: 38px;
+  padding-inline: 10px 6px;
   border-bottom: 1px solid var(--desktop-divider);
 }
 .change-dialog-header > svg { flex: none; color: var(--brand); }
-.change-dialog-header h2 { margin: 0; font-size: 14px; font-weight: 650; }
+.change-dialog-header h2 { margin: 0; font-size: 12px; font-weight: 650; }
 .change-dialog-file-count, .change-review-progress { color: var(--text-secondary); font-size: 11.5px; white-space: nowrap; }
 .change-review-progress { font-variant-numeric: tabular-nums; }
 .change-dialog-header > [data-slot="icon-button"] { margin-inline-start: auto; }
-.change-dialog-body { display: grid; grid-template-columns: minmax(185px, 25%) minmax(0, 1fr); min-height: 0; }
+.change-dialog-body { display: grid; grid-template-columns: minmax(148px, 32%) minmax(0, 1fr); min-height: 0; }
 .change-workbench { container-type: inline-size; }
-.change-workbench .change-dialog-header { padding-inline: 10px 6px; min-height: 38px; }
-.change-workbench h2 { font-size: 12px; }
-.change-workbench .change-dialog-body { grid-template-columns: minmax(148px, 32%) minmax(0, 1fr); }
 .change-workbench .change-dialog-body[data-hide-files=true] { grid-template-columns: minmax(0, 1fr); }
 .change-toggle-files[aria-pressed=true] { background: var(--bg-selected); }
 @container (max-width: 475px) {
@@ -293,10 +271,8 @@
 .change-comment-actions { justify-content: end; }
 .change-comment-remove { margin-inline-end: auto; }
 .change-comment-footer { justify-content: space-between; color: var(--text-secondary); }
-.change-dialog button:focus-visible, .change-summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.change-review-content button:focus-visible, .change-summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 @media (max-width: 800px) {
-  .change-dialog { width: calc(100vw - 28px); height: min(730px, calc(100dvh - 36px)); }
-  .change-dialog-body { grid-template-columns: minmax(166px, 26%) minmax(0, 1fr); }
   .change-line-col { width: 34px; }
 }
 @media (pointer: coarse) {

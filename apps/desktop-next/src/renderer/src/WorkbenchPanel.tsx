@@ -1,4 +1,4 @@
-import { useDeferredValue, useId, useMemo } from 'react'
+import { useId } from 'react'
 import { PREVIEW_PANE_CLASS, PREVIEW_TOPBAR_CLASS, WORKBENCH_DOC_ACTIONS_CLASS, WORKBENCH_DOC_NAME_CLASS, WORKBENCH_DOC_TOOLBAR_CLASS, WORKBENCH_OPEN_CLASS, WORKBENCH_PANELS_CLASS, WORKBENCH_PANEL_CLASS } from './workbenchClasses'
 import { useTranslation } from 'react-i18next'
 import { ArtifactPanel } from './ArtifactPanel'
@@ -6,14 +6,13 @@ import { ExternalLinkIcon, FolderOpenIcon, GlobeIcon, XIcon } from 'lucide-react
 import { ProjectFilePanel } from './ProjectFilePanel'
 import { PreviewFileIcon, PreviewTabs } from './PreviewTabs'
 import { PreviewRevisionActions } from './PreviewRevisionActions'
-import type { ChangeWorkbenchTab, LocalWorkbenchTab, WorkbenchTab } from './workbenchTabs'
+import type { LocalWorkbenchTab, WorkbenchTab } from './workbenchTabs'
 import { cloudFileSize } from './cloudAttachments'
-import { ChangeReviewContent } from './ChangeReview'
+import { ChangeReviewTab } from './ChangeReview'
 import { SideChatPanel } from './SideChatPanel'
 import { BrowserPanel } from './BrowserWorkspace'
 import type { AvailableCommand, Message } from '../../shared/protocol'
 import type { DesktopCommand } from './commandPresentation'
-import { sessionReview } from './sessionReviewData'
 import { ErrorBoundary } from './ErrorBoundary'
 import { Button, IconButton } from '@/components/ui/button'
 import { motion } from 'motion/react'
@@ -37,21 +36,6 @@ interface Props {
   onSendToMain?: (text: string) => Promise<boolean>
   commands?: AvailableCommand[]
   onCommand?: (command: DesktopCommand, argument: string) => boolean
-}
-
-function ChangesTab({ tab, messages, projectPath, onOpenChangedFile, onRequestRevision }: Pick<Props,
-  'messages' | 'projectPath' | 'onOpenChangedFile' | 'onRequestRevision'> & { tab: ChangeWorkbenchTab }) {
-  const { t } = useTranslation()
-  const current = useDeferredValue(messages)
-  const { changes, openable } = useMemo(() => {
-    const rows = tab.messageId ? current.filter(row => row.id === tab.messageId) : current
-    const review = sessionReview(rows, tab.taskId, 'local')
-    return { changes: review.changes, openable: new Set(review.files.flatMap(file => file.kind === 'file' ? [file.path] : [])) }
-  }, [current, tab.messageId, tab.taskId])
-  return changes.length ? <ChangeReviewContent files={changes} openable={openable} project={projectPath}
-    initialPath={tab.path} key={tab.revision} reviewScope={`local:${tab.taskId}`}
-    onOpenFile={onOpenChangedFile} onAddReview={onRequestRevision} />
-    : <p className="preview-empty">{t('changeReview.unavailable')}</p>
 }
 
 export function WorkbenchPanel({
@@ -186,8 +170,8 @@ export function WorkbenchPanel({
                     onBringToMain={onBringToMain} onSendToMain={onSendToMain}
                     commands={commands} onCommand={onCommand} onClose={() => onClose(tab.key)} />
                 ) : tab.kind === 'changes' ? (
-                  <ChangesTab tab={tab} messages={messages} projectPath={projectPath}
-                    onOpenChangedFile={onOpenChangedFile} onRequestRevision={onRequestRevision} />
+                  <ChangeReviewTab tab={tab} messages={messages} source="local" project={projectPath}
+                    reviewScope={`local:${tab.taskId}`} onOpenFile={onOpenChangedFile} onAddReview={onRequestRevision} />
                 ) : tab.kind === 'artifact' ? (
                   <>
                     <ArtifactPanel artifact={tab.preview} onOpen={() => onOpen(tab)} />
