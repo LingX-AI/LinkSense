@@ -3931,6 +3931,8 @@ export const enUS = {
         name: "{{productName}} Core MCP",
         description:
           "Provides document conversion, artifact registration, image generation, knowledge retrieval, and Skill creation through one built-in MCP.",
+        descriptionWithoutKnowledge:
+          "Provides document conversion, artifact registration, image generation, and Skill creation through one built-in MCP.",
       },
       fileService: {
         name: "{{productName}} File Service",

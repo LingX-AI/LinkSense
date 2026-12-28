@@ -1469,6 +1469,9 @@ function installApiMock(options?: {
           },
         })
       }
+      if (path === "/api/v1/mcp-servers" && method === "GET") {
+        return json({ success: true, data: { items: [] } })
+      }
       if (path === "/api/v1/capabilities") {
         if (method === "POST") {
           return capabilityPreviewResponse()
@@ -1612,6 +1615,9 @@ function installApiMock(options?: {
             errors: [],
           },
         })
+      }
+      if (path === "/api/v1/admin/knowledge-bases" && options?.knowledge?.enabled) {
+        return json({ success: true, data: { items: [], next_cursor: null } })
       }
       if (path === "/api/v1/admin/users") {
         const userGroupId = url.searchParams.get("user_group_id")

@@ -11,6 +11,46 @@ describe("LinkSense application", () => {
     // Exercise the real page; do not replace the lazy route with a mock.
     await import("@/pages/admin-pages")
   })
+
+  it.each(["/admin/knowledge-bases", "/admin/knowledge-sources"])(
+    "explains the Core edition limit at %s without requesting knowledge administration data",
+    async (path) => {
+      const { requests } = installApiMock({ knowledge: { enabled: false } })
+      renderApp(path)
+
+      expect(await screen.findByText("Core 版不包含知识库")).toBeVisible()
+      const navigation = screen.getByRole("navigation", { name: "管理" })
+      expect(within(navigation).queryByRole("link", { name: "知识库" })).not.toBeInTheDocument()
+      expect(requests.filter(({ path }) => path.startsWith("/api/v1/admin/knowledge-"))).toEqual([])
+    }
+  )
+
+  it("loads the knowledge governance list and navigation in Full", async () => {
+    const { requests } = installApiMock({ knowledge: { enabled: true } })
+    renderApp("/admin/knowledge-bases")
+
+    expect(await screen.findByText("没有匹配的知识库")).toBeVisible()
+    const navigation = screen.getByRole("navigation", { name: "管理" })
+    expect(within(navigation).getByRole("link", { name: "知识库" }))
+      .toHaveAttribute("href", "/admin/knowledge-bases")
+    expect(requests).toContainEqual(expect.objectContaining({
+      method: "GET",
+      path: "/api/v1/admin/knowledge-bases",
+    }))
+  })
+
+  it.each([false, true])(
+    "describes MCP knowledge retrieval only when enabled (%s)",
+    async (enabled) => {
+      installApiMock({ knowledge: { enabled } })
+      renderApp("/capabilities?section=mcp")
+
+      const coreMcp = await screen.findByRole("article", { name: "LinkSense Core MCP" })
+      expect(coreMcp).toHaveTextContent("文档转换")
+      expect(coreMcp.textContent?.includes("知识库检索")).toBe(enabled)
+    }
+  )
+
   it.each([
     ["zh-CN", "操作"],
     ["en-US", "Actions"],

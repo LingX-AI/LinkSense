@@ -1139,7 +1139,7 @@ test("release Compose does not receive or render Agent environment selectors", a
   }
 })
 
-test("Core and Full releases disable the managed browser in both API and Runner", () => {
+test("Core and Full releases share edition and managed browser settings across API and Runner", () => {
   for (const edition of ["core", "full"]) {
     const { services } = JSON.parse(
       execFileSync("docker", composeArguments(edition, ["config", "--format", "json"]), {
@@ -1148,6 +1148,7 @@ test("Core and Full releases disable the managed browser in both API and Runner"
       })
     )
     for (const service of ["api", "runner"]) {
+      assert.equal(services[service].environment.LINKSENSE_EDITION, edition, `${edition} ${service}`)
       assert.equal(services[service].environment.LINKSENSE_MANAGED_BROWSER_ENABLED, "false", `${edition} ${service}`)
     }
   }

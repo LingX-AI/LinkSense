@@ -219,6 +219,7 @@ services:
       CODEX_BIN: codex
       LINKSENSE_CLAUDE_BIN: /opt/linksense/agents/claude/claude
       LINKSENSE_RUNNER_MODE: controller
+      LINKSENSE_EDITION: ${LINKSENSE_EDITION}
       LINKSENSE_AGENT_PACKAGES: "true"
       LINKSENSE_CODEX_APP_SERVER_LISTEN: stdio://
       LINKSENSE_USER_DATA_ROOT: /srv/linksense/users

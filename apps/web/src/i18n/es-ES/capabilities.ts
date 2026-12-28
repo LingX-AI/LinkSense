@@ -34,6 +34,8 @@ export const capabilityMessages = {
         name: "MCP principal de {{productName}}",
         description:
           "Ofrece conversión de documentos, registro de archivos de salida, generación de imágenes, búsqueda de conocimiento y creación de Skills mediante un único MCP integrado.",
+        descriptionWithoutKnowledge:
+          "Ofrece conversión de documentos, registro de archivos de salida, generación de imágenes y creación de Skills mediante un único MCP integrado.",
       },
       fileService: {
         name: "Servicio de archivos de {{productName}}",

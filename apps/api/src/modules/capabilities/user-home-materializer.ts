@@ -24,7 +24,10 @@ import {
   capabilityPackageNameSchema,
   type CapabilitySnapshot,
   type BuiltInSkillName,
+  BUILT_IN_BROWSER_SKILL_NAME,
+  BUILT_IN_KNOWLEDGE_BASE_SKILL_NAME,
   builtInSkillNames,
+  isBuiltInCapabilityEnabled,
   browserUseToolName,
   coreMcpServerKey,
   isWindowsHostDevelopment,
@@ -72,12 +75,10 @@ export const PLUGIN_STDIO_LAUNCHER_COMMAND = "linksense-plugin-stdio"
 export const BUILT_IN_CAPABILITY_RUNTIME_REVISION =
   "010e0223c6e377d498250759f03ab93eea5bf45147dd35d0d5142156d0639869"
 
-const BUILT_IN_BROWSER_SKILL_NAME = "linksense-browser"
 const BUILT_IN_BROWSER_USE_SKILL_NAME = "linksense-local-browser"
 const BUILT_IN_DOCUMENT_READER_SKILL_NAME = "linksense-document-reader"
 const BUILT_IN_FILE_SERVICE_SKILL_NAME = "linksense-file-service"
 const BUILT_IN_IMAGE_GENERATION_SKILL_NAME = "linksense-image-generation"
-const BUILT_IN_KNOWLEDGE_BASE_SKILL_NAME = "linksense-knowledge-base"
 const CAPABILITY_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
@@ -183,6 +184,7 @@ export class UserHomeCapabilityMaterializer {
   constructor(options: {
     userDataRoot: string
     managedBrowserEnabled?: boolean
+    knowledgeEnabled?: boolean
     publicationGuard?: UserHomeCapabilityPublicationGuard
     snapshotPruneGuard?: UserHomeCapabilityPublicationGuard
     instrumentation?: UserHomeCapabilityMaterializerInstrumentation
@@ -193,8 +195,8 @@ export class UserHomeCapabilityMaterializer {
       )
     }
     this.#userDataRoot = path.resolve(options.userDataRoot)
-    this.#enabledBuiltInSkillNames = enabledBuiltInSkillNames(
-      options.managedBrowserEnabled ?? true,
+    this.#enabledBuiltInSkillNames = builtInSkillNames.filter((name) =>
+      isBuiltInCapabilityEnabled(name, options),
     )
     this.#publicationGuard =
       options.publicationGuard ?? (async () => true)
@@ -599,7 +601,9 @@ export class UserHomeCapabilityMaterializer {
         ...(this.#enabledBuiltInSkillNames.includes(BUILT_IN_BROWSER_SKILL_NAME)
           ? [writeBuiltInBrowserSkill(skillsRoot)]
           : []),
-        writeBuiltInKnowledgeBaseSkill(skillsRoot),
+        ...(this.#enabledBuiltInSkillNames.includes(BUILT_IN_KNOWLEDGE_BASE_SKILL_NAME)
+          ? [writeBuiltInKnowledgeBaseSkill(skillsRoot)]
+          : []),
         writeBuiltInLinksenseDocs(skillsRoot),
         writeBuiltInSkillCreator(skillsRoot),
         writeBuiltInApplicationBuilder(skillsRoot, publicSiteName),
@@ -878,14 +882,6 @@ async function calculateCapabilitySourceDigest(
     )
   }
   return hash.digest("hex")
-}
-
-function enabledBuiltInSkillNames(
-  managedBrowserEnabled: boolean,
-): readonly BuiltInSkillName[] {
-  return managedBrowserEnabled
-    ? builtInSkillNames
-    : builtInSkillNames.filter((name) => name !== BUILT_IN_BROWSER_SKILL_NAME)
 }
 
 function verificationFromStaged(

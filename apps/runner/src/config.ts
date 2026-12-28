@@ -2,6 +2,7 @@ import path from "node:path"
 
 import {
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
+  linkSenseEditionSchema,
 } from "@linksense/shared"
 import { z } from "zod"
 
@@ -85,6 +86,7 @@ const runnerConfigSchema = z
     LINKSENSE_RUNNER_MODE: z
       .enum(["controller", "worker", "standalone"])
       .default("standalone"),
+    LINKSENSE_EDITION: linkSenseEditionSchema.default("full"),
     LINKSENSE_WORKER_PROVIDER: z
       .enum(["docker", "local-process"])
       .default("docker"),

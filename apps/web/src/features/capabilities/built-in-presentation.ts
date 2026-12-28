@@ -58,10 +58,15 @@ export function capabilityPresentation(
 
 export function coreMcpPresentation(
   t: TFunction,
-  productName: string
+  productName: string,
+  knowledgeEnabled: boolean
 ): { name: string; description: string } {
   return {
     name: t("capability.builtIns.coreMcp.name", { productName }),
-    description: t("capability.builtIns.coreMcp.description", { productName }),
+    description: t(
+      knowledgeEnabled
+        ? "capability.builtIns.coreMcp.description"
+        : "capability.builtIns.coreMcp.descriptionWithoutKnowledge"
+    ),
   }
 }

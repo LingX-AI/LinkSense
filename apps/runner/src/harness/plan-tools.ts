@@ -17,6 +17,7 @@ export const harnessPlanModules: readonly CoreMcpModuleDefinition[] = [
 export const harnessPlanServices: ReadonlySet<CoreToolService> = new Set(["currentUser", "knowledge", "webSearch"]);
 
 const planEnvironment = new Set([
+  "LINKSENSE_EDITION",
   "LINKSENSE_CONVERSATION_ID", "LINKSENSE_CURRENT_USER_ENDPOINT", "LINKSENSE_CURRENT_USER_TOKEN",
   "LINKSENSE_CONVERSATION_REFERENCES_ENDPOINT", "LINKSENSE_KNOWLEDGE_SEARCH_ENDPOINT",
   "LINKSENSE_KNOWLEDGE_SERVICE_TOKEN", "LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS",

@@ -128,6 +128,16 @@ describe("service worker storage and authentication", () => {
     expect(new Set([ownerWorkerSecret(ownerId, secret), ownerWorkerSecret(ownerId, secret, session), ownerWorkerSecret(ownerId, secret, otherSession)]).size).toBe(3)
     expect(() => buildWorkerContainerSpec(config, ownerId, "unused", undefined, {}, false, "../../home")).toThrow()
   })
+
+  it("passes the edition to Docker workers and distinguishes different edition contracts", () => {
+    const core = createConfig({ LINKSENSE_EDITION: "core" })
+    const full = createConfig({ LINKSENSE_EDITION: "full" })
+    for (const [config, edition] of [[core, "core"], [full, "full"]] as const) {
+      expect(buildWorkerContainerSpec(config, ownerId, ownerStorageKey(ownerId, secret)).Env)
+        .toContain(`LINKSENSE_EDITION=${edition}`)
+    }
+    expect(workerContractKey(core)).not.toBe(workerContractKey(full))
+  })
 })
 describe("controller user-directory cleanup", () => {
   it("retries a transient bind-mount release failure with bounded delays", async () => {

@@ -3,6 +3,8 @@ import { z } from "zod";
 export const uuidSchema = z.string().uuid();
 export const timestampSchema = z.string().datetime({ offset: true });
 export const nonEmptyTextSchema = z.string().trim().min(1);
+export const linkSenseEditionSchema = z.enum(["core", "full"]);
+export type LinkSenseEdition = z.infer<typeof linkSenseEditionSchema>;
 
 export const supportedLocales = [
   "zh-CN",

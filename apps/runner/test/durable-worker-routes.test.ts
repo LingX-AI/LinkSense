@@ -371,7 +371,7 @@ describe("worker durable harness HTTP routes", () => {
     }
   });
 
-  it("serves stateless core MCP requests for an active durable turn and rejects inactive turns", async () => {
+  it.each(["core", "full"] as const)("serves the %s tool catalog only for active durable turns", async (edition) => {
     const worker = await createWorker();
     const headers = {
       authorization: `Bearer ${workerSecret}`,
@@ -418,6 +418,7 @@ describe("worker durable harness HTTP routes", () => {
       expect(wrongMethod.status).toBe(405);
 
       worker.durableCoreToolEnvironment.mockReturnValue({
+        LINKSENSE_EDITION: edition,
         LINKSENSE_CONVERSATION_ID: conversationId,
         LINKSENSE_COLLABORATION_MODE: "plan",
         LINKSENSE_CORE_TOOL_PROFILE: "harness",
@@ -443,6 +444,22 @@ describe("worker durable harness HTTP routes", () => {
           serverInfo: { name: "linksense_core" },
         },
       });
+      const rpc = async (method: string, params?: Record<string, unknown>) => {
+        const response = await fetch(mcpUrl, {
+          method: "POST",
+          headers: rpcHeaders,
+          body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+        });
+        return response.json();
+      };
+      const listed = await rpc("tools/list");
+      expect(listed.result.tools).toContainEqual(expect.objectContaining({ name: "search_web" }));
+      expect(listed.result.tools.some((tool: { name: string }) => tool.name === "search_knowledge_base"))
+        .toBe(edition === "full");
+      if (edition === "core") {
+        expect(await rpc("tools/call", { name: "search_knowledge_base", arguments: { query: "handbook" } }))
+          .toMatchObject({ error: { message: expect.stringContaining("Core MCP tool is unavailable: search_knowledge_base") } });
+      }
     } finally {
       await worker.server.close();
     }

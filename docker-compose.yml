@@ -197,6 +197,7 @@ services:
       CODEX_BIN: ${CODEX_BIN:-codex}
       LINKSENSE_CLAUDE_BIN: /opt/linksense/agents/claude/claude
       LINKSENSE_RUNNER_MODE: controller
+      LINKSENSE_EDITION: ${LINKSENSE_EDITION:-core}
       LINKSENSE_CODEX_APP_SERVER_LISTEN: stdio://
       LINKSENSE_USER_DATA_ROOT: "${LINKSENSE_USER_DATA_ROOT:-${PWD}/.data/users}"
       LINKSENSE_PYTHON_BASE_SITE_PACKAGES: /opt/linksense/runtime/python/lib/python3.12/site-packages

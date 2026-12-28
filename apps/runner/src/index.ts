@@ -402,6 +402,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   )
   const modelGateway = new ModelGateway({
     logger,
+    edition: config.LINKSENSE_EDITION,
     sensitiveDataRelay: (ownerId, request, signal) =>
       eventSink.authorizeSensitiveData(ownerId, request, signal),
     onMemoryUsage: async (capture) => {
@@ -450,6 +451,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     personalStdioLauncherCommand: process.execPath,
     personalStdioLauncherArgs: [...process.execArgv, personalStdioLauncher],
     mcpEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-file-service`,
+    edition: config.LINKSENSE_EDITION,
     imageGenerationMcpEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-image-generation`,
     knowledgeMcpEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-knowledge-service`,
     skillCreatorMcpEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-skill-creator`,

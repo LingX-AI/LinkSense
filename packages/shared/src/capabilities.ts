@@ -9,15 +9,17 @@ import {
 } from "./common.js";
 
 export const PUBLIC_SITE_SKILL_NAME = "linksense-public-site";
+export const BUILT_IN_BROWSER_SKILL_NAME = "linksense-browser";
+export const BUILT_IN_KNOWLEDGE_BASE_SKILL_NAME = "linksense-knowledge-base";
 
 export const builtInSkillNames = [
-  "linksense-browser",
+  BUILT_IN_BROWSER_SKILL_NAME,
   "linksense-local-browser",
   "linksense-document-reader",
   "linksense-docs",
   "linksense-file-service",
   "linksense-image-generation",
-  "linksense-knowledge-base",
+  BUILT_IN_KNOWLEDGE_BASE_SKILL_NAME,
   "linksense-skill-creator",
   "linksense-interactive-app-builder",
   PUBLIC_SITE_SKILL_NAME,
@@ -65,6 +67,14 @@ export type BuiltInCapabilityKey =
   (typeof builtInCapabilityDefinitions)[number]["key"];
 export type BuiltInCapabilityId =
   `builtin:capability:${BuiltInCapabilityKey}`;
+
+export function isBuiltInCapabilityEnabled(
+  key: BuiltInCapabilityKey,
+  options: { managedBrowserEnabled?: boolean; knowledgeEnabled?: boolean },
+): boolean {
+  return (key !== BUILT_IN_BROWSER_SKILL_NAME || options.managedBrowserEnabled !== false) &&
+    (key !== BUILT_IN_KNOWLEDGE_BASE_SKILL_NAME || options.knowledgeEnabled !== false);
+}
 
 export function builtInCapabilityId(
   key: BuiltInCapabilityKey,

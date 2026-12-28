@@ -406,6 +406,8 @@ export const pluginResources = {
         name: "MCP principal {{productName}}",
         description:
           "Fournit la conversion de documents, l’enregistrement de fichiers, la génération d’images, la recherche de connaissances et la création de compétences via un MCP intégré.",
+        descriptionWithoutKnowledge:
+          "Fournit la conversion de documents, l’enregistrement de fichiers, la génération d’images et la création de compétences via un MCP intégré.",
       },
       fileService: {
         name: "Service de fichiers {{productName}}",
