@@ -5,6 +5,7 @@ const isolatedTests = [
   "test/system-maintenance-jobs.test.ts",
   "test/bot-channels-clients.test.ts",
   "test/user-home-capability-materializer.test.ts",
+  "test/knowledge-processing-pipeline.test.ts",
   "test/knowledge-source-runtime.test.ts",
   "test/managed-task-title.test.ts",
   "test/object-storage.test.ts",

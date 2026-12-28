@@ -2748,15 +2748,11 @@ export const enUS = {
       browser: "Use browser",
       other: "Platform tool",
       workspace: "Workspace activity",
-      running: "In progress",
-      completed: "Completed",
       ended: "Ended",
       stopped: "Unfinished",
       failed: "Failed",
       denied: "Permission denied",
       single: "{{tool}} · {{status}}",
-      group: "{{count}} actions · {{status}} · {{tools}}",
-      issues: "Unsuccessful actions: {{count}}",
     },
     nativeActivities: {
       automationRunning: "Managing automations",
@@ -3934,6 +3930,8 @@ export const enUS = {
         name: "{{productName}} Core MCP",
         description:
           "Provides document conversion, artifact registration, image generation, knowledge retrieval, and Skill creation through one built-in MCP.",
+        descriptionWithoutKnowledge:
+          "Provides document conversion, artifact registration, image generation, and Skill creation through one built-in MCP.",
       },
       fileService: {
         name: "{{productName}} File Service",

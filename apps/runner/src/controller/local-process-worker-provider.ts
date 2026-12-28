@@ -387,6 +387,7 @@ function localWorkerEnvironment(
     CODEX_HOME: path.join(paths.control, "supervisor-codex"),
     CODEX_BIN: config.CODEX_BIN,
     LINKSENSE_RUNNER_MODE: "worker",
+    LINKSENSE_EDITION: config.LINKSENSE_EDITION,
     LINKSENSE_WORKER_PROVIDER: "local-process",
     LINKSENSE_MANAGED_BROWSER_ENABLED: "false",
     LINKSENSE_WORKER_OWNER_ID: ownerId,

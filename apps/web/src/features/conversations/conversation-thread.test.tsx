@@ -4599,12 +4599,12 @@ describe("conversation turn responses", () => {
       expect(screen.queryByText("正在使用平台工具")).toBeNull()
       expect(screen.queryByText("工具调用已完成")).toBeNull()
       const toggle = screen.getByRole("button", {
-        name: /展开.*平台工具.*已结束/,
+        name: "展开“调用了一个工具”的详情",
       })
       await userEvent.click(toggle)
       expect(toggle).toHaveAttribute("aria-expanded", "true")
-      expect(screen.getByText("平台工具")).toBeVisible()
-      expect(screen.getByText("已结束")).toBeVisible()
+      expect(screen.getByText("平台工具 · 已结束")).toBeVisible()
+      expect(screen.queryByText("平台工具 · 已完成")).toBeNull()
     }
   )
 
@@ -4664,6 +4664,80 @@ describe("conversation turn responses", () => {
     expect(screen.queryByText("private provider response")).toBeNull()
   })
 
+  it.each(["live", "history"])("renders %s harness calls through the same Codex summary and disclosure", async (source) => {
+    const tools = [
+      ["read", { type: "commandExecution", commandActions: [{ type: "read", path: "notes.md" }] }],
+      ["command", { type: "commandExecution", command: "pnpm test", commandActions: [] }],
+      ["command", { type: "commandExecution", command: "pnpm build", commandActions: [] }],
+      ["write", { type: "fileChange", changes: [{ kind: { type: "add" }, path: "report.html" }] }],
+      ["search", { type: "webSearch", query: "test search" }],
+    ] as const
+    const events = tools.flatMap(([tool_activity, preview], index) =>
+      ["started", "completed"].map((stage, offset) => ({
+        type: "conversation.tool." + stage, turn_id: "turn-1", id: "tool-" + index + "-" + stage,
+        sequence_no: 2 * index + 1 + offset,
+        created_at: "2026-07-11T08:00:01.000Z",
+        payload: {
+          item_id: "harness-tool:" + index, action: "working_in_workspace", tool_activity,
+          ...(offset ? { tool_outcome: "completed" } : { tool_preview: preview }),
+        },
+      }))
+    )
+    const activities = source === "live"
+      ? events.map(event => mapLegacyConversationActivity(event, event.id))
+      : conversationDetailSchema.parse({
+        conversation: completedConversation,
+        activities: events.map(({ payload, ...event }) => ({ ...event, ...payload })),
+      }).activities
+    render(<ConversationThread conversation={{...completedConversation, activities}} onDownload={vi.fn()} />)
+    await userEvent.click(screen.getByRole("button", {name: "展开中间过程"}))
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    const title = "编辑了一个文件 读取文件 运行了多个命令 已搜索网页"
+    expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(1)
+    expect(summary.querySelector('[data-native-activity-icon="file-edit"]')).not.toBeNull()
+    const toggle = within(summary).getByRole("button", {name: "展开“" + title + "”的详情"})
+    expect(screen.queryByText("pnpm test")).toBeNull()
+    await userEvent.click(toggle)
+    for (const detail of ["notes.md", "pnpm test", "pnpm build", "report.html", "test search"]) {
+      expect(within(summary).getByText(detail)).toBeVisible()
+    }
+    expect(within(summary).queryByText(/次操作|毫秒|08:00:01/)).toBeNull()
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded","false")
+  })
+
+  it("shows only the active command while the 21-call group retains prior results and stays expandable", async () => {
+    const turn = {
+      id: "turn-1",
+      status: "running" as const,
+      started_at: "2026-07-11T08:00:00.000Z",
+    }
+    const activities = Array.from({ length: 21 }, (_, index) => mapLegacyConversationActivity({
+      id: String(index), type: index === 20 ? "conversation.tool.started" : "conversation.tool.completed",
+      sequence_no: index + 1, turn_id: turn.id, created_at: "2026-07-11T08:00:01.000Z",
+      payload: {
+        item_id: "harness-tool:" + index, tool_activity: "command",
+        ...(index === 20
+          ? { tool_preview: { type: "commandExecution", command: "pnpm test", commandActions: [] } }
+          : { tool_outcome: index === 2 ? "failed" : "completed" }),
+      },
+    }, String(index)))
+    render(<ConversationThread conversation={{
+      ...completedConversation,
+      messages: [completedConversation.messages![0]!],
+      turns: [turn], running_turn: turn, activities,
+    }} onDownload={vi.fn()} />)
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(1)
+    expect(summary.querySelector('[data-native-activity-icon="test"]')).toBeVisible()
+    const toggle = within(summary).getByRole("button",{name:"展开“正在运行一个命令”的详情"})
+    expect(toggle).toHaveAccessibleDescription("pnpm test")
+    await userEvent.click(toggle)
+    expect(within(summary).getByText("运行命令 · 失败")).toBeVisible()
+    expect(within(summary).getByText("pnpm test",{selector:"code"})).toBeVisible()
+    expect(within(summary).queryByText(/次操作|毫秒|未成功/)).toBeNull()
+  })
+
   it("groups eight harness operations while thinking, preserves outcomes and keeps the group open on replay", async () => {
     const runningTurn = {
       id: "turn-1",
@@ -4715,17 +4789,16 @@ describe("conversation turn responses", () => {
       <ConversationThread conversation={conversation} onDownload={vi.fn()} />
     )
     const toggle = screen.getByRole("button", {
-      name: /展开.*8 次操作.*2 次未成功.*更新文件和运行命令/,
+      name: "展开“正在思考”的详情",
     })
     expect(screen.queryByText("工具调用已完成")).toBeNull()
     expect(screen.getByText("正在思考")).toBeVisible()
     await userEvent.click(toggle)
-    expect(screen.getAllByText("运行命令")).toHaveLength(7)
-    expect(screen.getByText("更新文件")).toBeVisible()
-    expect(screen.getByText("未获授权")).toBeVisible()
-    expect(screen.getByText("失败")).toBeVisible()
-    expect(screen.getAllByText("2s")).toHaveLength(7)
-    expect(screen.getByText(/250\s*毫秒/)).toBeVisible()
+    expect(screen.getAllByText("运行了一个命令")).toHaveLength(6)
+    expect(screen.getByText("更新文件 · 失败")).toBeVisible()
+    expect(screen.getByText("运行命令 · 未获授权")).toBeVisible()
+    expect(screen.queryByText(/次操作|未成功|毫秒|08:00:01/)).toBeNull()
+    expect(screen.queryByText("2s")).toBeNull()
     expect(screen.queryByText("private tool result")).toBeNull()
     rerender(
       <ConversationThread
@@ -4737,7 +4810,8 @@ describe("conversation turn responses", () => {
       />
     )
     expect(toggle).toHaveAttribute("aria-expanded", "true")
-    expect(screen.getByText("失败")).toBeVisible()
+    expect(screen.getByText("更新文件 · 失败")).toBeVisible()
+    expect(screen.getAllByText("运行了一个命令")).toHaveLength(6)
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute("aria-expanded", "false")
   })
@@ -4757,15 +4831,11 @@ describe("conversation turn responses", () => {
         "browser",
         "other",
         "workspace",
-        "completed",
         "ended",
         "failed",
         "denied",
-        "running",
         "stopped",
         "single",
-        "group",
-        "issues",
       ]
       for (const key of keys) {
         expect(

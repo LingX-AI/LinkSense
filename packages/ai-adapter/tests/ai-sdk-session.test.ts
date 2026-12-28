@@ -230,16 +230,24 @@ it("delivers steering after a running AI SDK tool call", async () => {
       gatewayToken: randomBytes(32).toString("base64url"),
       reasoningEffort: "max",
     })).session;
+    const preview = { type: "commandExecution" as const, command: "sleep 0.5", commandActions: [] };
+    const projectToolPreview = vi.fn(() => preview);
     const turn = session.stream({
       prompt: "run the tool",
       emit: (part) => { parts.push(part); },
+      projectToolPreview,
     });
     if (!session.steer) throw new Error("AI SDK steering is unavailable");
     await vi.waitFor(() => expect(parts).toContainEqual(expect.objectContaining({
       type: "tool-call",
       toolName: "bash",
       canonicalKind: "shell",
+      preview,
     })));
+    expect(projectToolPreview).toHaveBeenCalledWith(expect.objectContaining({ input: { command: "sleep 0.5" } }));
+    const toolCall = parts.find((part) => part.type === "tool-call");
+    expect(toolCall).not.toHaveProperty("input");
+    expect(toolCall).not.toHaveProperty("toolMetadata");
     await session.steer("new input during inference");
     await turn;
     expect(JSON.stringify(mockModel.doStreamCalls[1]?.prompt)).toContain("new input during inference");

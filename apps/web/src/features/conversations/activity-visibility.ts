@@ -1,4 +1,4 @@
-import type { NativeCodexItem } from "@/api/contracts"
+import type { ActivityDisplayItem } from "@/features/conversations/native-activity-view-model"
 
 const hiddenConversationActivityTypes = new Set([
   "conversation.capability.attached",
@@ -9,6 +9,6 @@ export function shouldDisplayConversationActivity(type: string): boolean {
   return !hiddenConversationActivityTypes.has(type)
 }
 
-export function shouldDisplayNativeActivity(item: NativeCodexItem): boolean {
+export function shouldDisplayNativeActivity(item: ActivityDisplayItem): boolean {
   return item.type !== "reasoning"
 }

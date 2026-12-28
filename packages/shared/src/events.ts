@@ -215,7 +215,7 @@ const titleUpdatedEventSchema = z.strictObject({
   }),
 });
 
-/** Only these categories and final outcomes may cross the harness boundary. */
+/** Categories also describe calls whose SDK did not supply a safe preview. */
 export const harnessToolActivitySchema = z.enum([
   "command", "read", "write", "search", "knowledge", "artifact", "image", "browser", "other",
 ]);
@@ -225,6 +225,7 @@ export type HarnessToolOutcome = z.infer<typeof harnessToolOutcomeSchema>;
 export const harnessToolFieldsSchema = z.object({
   tool_activity: harnessToolActivitySchema.optional(),
   tool_outcome: harnessToolOutcomeSchema.optional(),
+  tool_preview: z.lazy(() => harnessToolPreviewSchema).optional(),
 });
 export const harnessToolItemPrefix = "harness-tool:";
 export const maxHarnessToolEvents = 2_000;
@@ -246,8 +247,9 @@ function progressEventSchema(
       capability_name: z.string().min(1).max(240).optional(),
       safe_summary: safeSummarySchema,
       ...harnessToolFieldsSchema.shape,
-    }).refine(({ tool_activity, tool_outcome }) =>
+    }).refine(({ tool_activity, tool_outcome, tool_preview }) =>
       (tool_activity === undefined || eventType === "conversation.tool.started" || eventType === "conversation.tool.completed") &&
+      (tool_preview === undefined || (tool_activity !== undefined && eventType === "conversation.tool.started")) &&
       (tool_outcome === undefined || (tool_activity !== undefined && eventType === "conversation.tool.completed")),
     ),
   });
@@ -561,7 +563,7 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.tool.started"),
     visibility: z.literal("user_visible"),
-    payload: runnerHarnessToolPayloadSchema,
+    payload: runnerHarnessToolPayloadSchema.extend({ preview: z.lazy(() => harnessToolPreviewSchema).optional() }),
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.tool.completed"),
@@ -1358,6 +1360,21 @@ const runnerCodexWebSearchItemSchema = z.strictObject({
   query: runnerCodexQueryPreviewSchema.optional(),
   action: runnerCodexWebSearchActionSchema.nullable(),
 });
+
+// Share the exact preview validation with native items. The Harness event
+// owns identity and lifecycle. Neither model input nor tool output is public.
+export const harnessToolPreviewSchema = z.discriminatedUnion("type", [
+  runnerCodexCommandExecutionItemSchema.pick({ type: true, command: true, commandActions: true }),
+  runnerCodexFileChangeItemSchema.pick({ type: true, changes: true }),
+  runnerCodexWebSearchItemSchema.pick({ type: true, query: true }),
+  z.strictObject({
+    type: z.literal("mcpToolCall"),
+    server: runnerCodexIdentityPreviewSchema,
+    tool: runnerCodexIdentityPreviewSchema,
+  }),
+  z.strictObject({ type: z.literal("imageView"), path: runnerCodexPathPreviewSchema }),
+]);
+export type HarnessToolPreview = z.infer<typeof harnessToolPreviewSchema>;
 
 const runnerCodexImageViewItemSchema = z.strictObject({
   type: z.literal("imageView"),

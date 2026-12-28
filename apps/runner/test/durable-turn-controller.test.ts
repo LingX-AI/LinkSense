@@ -333,7 +333,7 @@ it("keeps final tool outcomes, ignoring preliminary results and duplicate calls"
   const readStream = async () => ({
     fullStream: {
       async *[Symbol.asyncIterator]() {
-        const call = { toolCallId: "call-1", toolName: "grep" };
+        const call = { toolCallId: "call-1", toolName: "grep", input: { pattern: "cart", extra: "private" } };
         yield { type: "tool-call", ...call };
         yield { type: "tool-result", ...call, preliminary: true };
         yield { type: "tool-error", ...call, error: new Error("private") };
@@ -352,7 +352,9 @@ it("keeps final tool outcomes, ignoring preliminary results and duplicate calls"
     expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
     await terminalDelivered;
     expect(deliveredEvents.filter(e => typeof e.eventType === "string" && e.eventType.startsWith("conversation.tool."))).toMatchObject([
-      { eventType: "conversation.tool.started", payload: { activity: "search" } },
+      { eventType: "conversation.tool.started", payload: { activity: "search", preview: {
+        type: "commandExecution", commandActions: [{ type: "search", query: "cart" }],
+      } } },
       { eventType: "conversation.tool.completed", payload: { activity: "search", outcome: "failed" } },
       { eventType: "conversation.tool.completed", payload: { activity: "command", outcome: "denied" } },
       { eventType: "conversation.tool.completed", payload: { activity: "command", outcome: "failed" } },

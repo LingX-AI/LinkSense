@@ -7,6 +7,10 @@ import {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import { codexPlanToolNames, harnessPlanToolNames } from "../harness/plan-tools.js";
+import {
+  knowledgeCoreMcpModule,
+  knowledgeDownloadCoreMcpModule,
+} from "../mcp/core-services/knowledge-service.js";
 import { ClaudeMessage, claudeError, claudeMessagesRequest, claudeRequestDiagnostics } from "./claude-messages.js";
 import { UpstreamLatency } from "./latency.js";
 
@@ -25,6 +29,7 @@ import WebSocket, {
 import { z } from "zod";
 
 import type {
+  LinkSenseEdition,
   MemoryGenerationOperation,
   MemoryExtractionRuntime,
   ReasoningEffort,
@@ -40,6 +45,7 @@ import type {
 import {
   CONTEXT_LENGTH_EXCEEDED,
   PRIVACY_MASKING_ACTIVITY_HINT_LIMIT,
+  coreMcpServerKey,
   createModelProviderFetch,
   isContextLengthExceededError,
   isModelProviderEndpointMissing,
@@ -125,8 +131,36 @@ const CONTEXT_LENGTH_EXCEEDED_MESSAGE =
 
 type JsonObject = Record<string, unknown>;
 
-function restrictHarnessPlanTools(body: JsonObject, harness: ModelGatewayLeaseInput["harness"]): void {
-  const allowed = harness === "codex" ? codexPlanToolNames : harnessPlanToolNames;
+const codexKnowledgeToolNames = new Set(
+  [...knowledgeCoreMcpModule.toolNames, ...knowledgeDownloadCoreMcpModule.toolNames]
+    .map(name => `mcp_${coreMcpServerKey}__${name}`),
+);
+
+function omitCodexKnowledgeTools(tools: unknown[]): unknown[] {
+  return tools.filter(tool => !(
+    isRecord(tool) && tool.type === "function" && typeof tool.name === "string" &&
+    codexKnowledgeToolNames.has(tool.name)
+  ));
+}
+
+function restrictHarnessTools(
+  body: JsonObject,
+  lease: ModelGatewayLeaseInput,
+  edition: LinkSenseEdition | undefined,
+): void {
+  if (edition === "core" && lease.harness === "codex") {
+    // Codex restores the original dynamic declarations when resuming a thread.
+    if (Array.isArray(body.tools)) body.tools = omitCodexKnowledgeTools(body.tools);
+    if (Array.isArray(body.input)) {
+      body.input = body.input.map((item: unknown) =>
+        isRecord(item) && item.type === "additional_tools" && Array.isArray(item.tools)
+          ? { ...item, tools: omitCodexKnowledgeTools(item.tools) }
+          : item,
+      );
+    }
+  }
+  if (lease.toolPolicy !== "harness-plan") return;
+  const allowed = lease.harness === "codex" ? codexPlanToolNames : harnessPlanToolNames;
   const tools = Array.isArray(body.tools) ? body.tools.filter((tool: unknown) =>
     isRecord(tool) && tool.type === "function" && typeof tool.name === "string" &&
     allowed.has(tool.name)) : [];
@@ -289,6 +323,7 @@ type ModelGatewayRequestAbort = {
 
 type ModelGatewayOptions = {
   logger: Logger;
+  edition?: LinkSenseEdition;
   requestBodyLimit?: number;
   incomingRequestBodyLimit?: number;
   webSocketQueueLimit?: number;
@@ -1198,7 +1233,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       source.client_metadata,
     );
     source = extractionRequestBody(source, authorizedLease, operation);
-    if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(source, authorizedLease.harness);
+    restrictHarnessTools(source, authorizedLease, this.options.edition);
     if (authorizedLease.toolPolicy === "none") {
       source.tools = [];
       source.tool_choice = "none";
@@ -1514,7 +1549,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
         throw new GatewayHttpError(400, "model_provider_invalid_request");
       }
-      if (!claude && authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body, authorizedLease.harness);
+      if (!claude) restrictHarnessTools(body, authorizedLease, this.options.edition);
       if (authorizedLease.toolPolicy === "none") {
         if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&
           body.input.some(item => !isRecord(item) ||

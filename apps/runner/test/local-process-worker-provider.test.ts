@@ -95,7 +95,7 @@ describe("LocalProcessWorkerProvider", () => {
 
   it("starts a Windows host probe without POSIX ownership and reopens an existing task safely", async () => {
     const paths = await createOwnerPaths()
-    const config = createConfig(paths.root)
+    const config = { ...createConfig(paths.root), LINKSENSE_EDITION: "core" as const }
     const logger = pino({ level: "silent" })
     const disconnect = vi.fn()
     const spawnWorker = vi.fn<NonNullable<LocalProcessWorkerProviderOptions["spawnWorker"]>>(() => {
@@ -131,6 +131,7 @@ describe("LocalProcessWorkerProvider", () => {
       expect(disconnect).toHaveBeenCalledOnce()
       const options = spawnWorker.mock.calls[0]?.[2]
       expect(options).toMatchObject({ detached: false, env: { TEMP: paths.root, SystemRoot: "C:\\Windows", USERPROFILE: options?.env.HOME } })
+      expect(options?.env.LINKSENSE_EDITION).toBe("core")
       expect(options?.env).not.toHaveProperty("DATABASE_URL")
       const id = "01900000-0000-7000-8000-000000000011"
       const prepare = () => manager.request(ownerId, `/conversations/${id}/runtime`, "PUT")

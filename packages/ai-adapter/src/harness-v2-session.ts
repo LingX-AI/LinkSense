@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type { HarnessV2, HarnessV2Skill } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
 import type { ModelMessage, ToolApprovalResponse, ToolSet } from "@ai-sdk/provider-utils";
-import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type HarnessToolOutcome } from "@linksense/shared";
+import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
@@ -142,7 +142,7 @@ export type HarnessTurnEvent =
   | { type: "stream-start" }
   | { type: "text-delta"; id: string; delta: string }
   | { type: "reasoning-delta"; id: string; delta: string }
-  | ({ type: "tool-call"; canonicalKind?: string } & HarnessToolApproval)
+  | ({ type: "tool-call"; canonicalKind?: string; preview?: HarnessToolPreview } & HarnessToolApproval)
   | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; outcome: HarnessToolOutcome; output?: unknown }
   | { type: "file-change"; toolCallId: string; files: WorkspaceFileChange[] }
   | { type: "compaction"; toolCallId: string }
@@ -160,7 +160,12 @@ export type HarnessTurnEvent =
 
 export type HarnessTurn = {
   isResume: boolean;
-  stream(input: { prompt: HarnessPrompt; abortSignal?: AbortSignal; emit(part: HarnessTurnEvent): void }): Promise<void>;
+  stream(input: {
+    prompt: HarnessPrompt;
+    abortSignal?: AbortSignal;
+    emit(part: HarnessTurnEvent): void;
+    projectToolPreview?(tool: HarnessToolApproval & { toolMetadata?: unknown }): HarnessToolPreview | undefined;
+  }): Promise<void>;
   steer?: (text: string) => Promise<void>;
   exportCheckpoint(): Promise<{
     type: "resume-session";
@@ -335,7 +340,7 @@ export async function openHarnessV2Session(options: {
             await agent.steer({ session, prompt: text });
           },
         } : {}),
-        async stream({ prompt, abortSignal, emit }) {
+        async stream({ prompt, abortSignal, emit, projectToolPreview }) {
           if (state !== "idle" || !prompt) throw new Error("Expected one non-empty prompt");
           const signal = abortSignal ? AbortSignal.any([input.signal, abortSignal]) : input.signal;
           signal.throwIfAborted();
@@ -366,12 +371,15 @@ export async function openHarnessV2Session(options: {
                   case "text-delta":
                     if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
                     break;
-                  case "tool-call":
+                  case "tool-call": {
+                    const preview = projectToolPreview?.(part);
                     emit({
                       type: part.type, ...toolIdentity(part),
                       ...(input.host && { input: part.input }),
+                      ...(preview && { preview }),
                     });
                     break;
+                  }
                   case "tool-result":
                   case "tool-error":
                   case "tool-output-denied": {

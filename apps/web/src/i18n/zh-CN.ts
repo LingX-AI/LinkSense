@@ -2549,15 +2549,11 @@ export const zhCN = {
       browser: "操作浏览器",
       other: "平台工具",
       workspace: "处理工作区内容",
-      running: "进行中",
-      completed: "已完成",
       ended: "已结束",
       stopped: "未完成",
       failed: "失败",
       denied: "未获授权",
       single: "{{tool}} · {{status}}",
-      group: "{{count}} 次操作 · {{status}} · {{tools}}",
-      issues: "{{count}} 次未成功",
     },
     nativeActivities: {
       automationRunning: "正在处理自动化任务",
@@ -3659,6 +3655,8 @@ export const zhCN = {
         name: "{{productName}} Core MCP",
         description:
           "统一提供文档转换、文件产物登记、图片生成、知识库检索与 Skill 创建能力。",
+        descriptionWithoutKnowledge:
+          "统一提供文档转换、文件产物登记、图片生成与 Skill 创建能力。",
       },
       fileService: {
         name: "{{productName}} 文件服务",

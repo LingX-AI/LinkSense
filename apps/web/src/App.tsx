@@ -14,6 +14,7 @@ import {
 } from "react-router-dom"
 
 import {
+  AdminKnowledgeRoute,
   AdminRoute,
   BootstrapGate,
   ProtectedRoute,
@@ -408,17 +409,19 @@ export function App() {
                   path="/admin/capabilities"
                   element={<AdminCapabilityManagementPage />}
                 />
-                <Route
-                  path="/admin/knowledge-bases"
-                  element={<AdminKnowledgeBasePage />}
-                />
+                <Route element={<AdminKnowledgeRoute />}>
+                  <Route
+                    path="/admin/knowledge-bases"
+                    element={<AdminKnowledgeBasePage />}
+                  />
+                  <Route
+                    path="/admin/knowledge-sources"
+                    element={<AdminKnowledgeSourcePage />}
+                  />
+                </Route>
                 <Route
                   path="/admin/organization-memory"
                   element={<AdminOrganizationMemoryPage />}
-                />
-                <Route
-                  path="/admin/knowledge-sources"
-                  element={<AdminKnowledgeSourcePage />}
                 />
                 <Route
                   path="/admin/audit"

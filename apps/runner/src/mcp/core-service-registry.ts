@@ -102,12 +102,16 @@ export function createCoreMcpRegistry(
     fetch: input.fetch ?? globalThis.fetch,
   }
   const harness = environment.LINKSENSE_CORE_TOOL_PROFILE === "harness"
-  const definitions = mode === "plan" && harness
+  const knowledgeEnabled = environment.LINKSENSE_EDITION !== "core"
+  const definitions = (mode === "plan" && harness
     ? harnessPlanModules
-    : [...coreMcpModuleRegistry, ...(input.extraModules ?? [])].filter((definition) =>
-        definition.modes.includes(mode) &&
-        (!harness || definition !== webSiteCoreMcpModule || environment.LINKSENSE_WEB_SITE_TOKEN)
-      )
+    : [...coreMcpModuleRegistry, ...(input.extraModules ?? [])]
+  ).filter((definition) =>
+    definition.modes.includes(mode) &&
+    (!harness || definition !== webSiteCoreMcpModule || environment.LINKSENSE_WEB_SITE_TOKEN) &&
+    (knowledgeEnabled ||
+      (definition !== knowledgeCoreMcpModule && definition !== knowledgeDownloadCoreMcpModule)),
+  )
   const unavailable = new Set(input.unavailableToolNames ?? [])
   const modules = definitions.map((definition) => definition.create(context))
   const toolsByName = new Map<string, CoreMcpToolModule>()

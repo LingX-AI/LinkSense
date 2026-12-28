@@ -16,6 +16,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import {
   modelImageOmittedPlaceholder,
   modelGatewayErrorMessages,
+  type LinkSenseEdition,
   type RunnerHarnessUsage,
   type RunnerMemoryUsageCapture,
 } from "@linksense/shared";
@@ -310,6 +311,80 @@ describe("ModelGateway", () => {
     expect(received[0]).toMatchObject({ tools: [], tool_choice: "none" });
     expect(received[0]).not.toHaveProperty("parallel_tool_calls");
     expect(received[1]).toMatchObject({ tools, tool_choice: "auto", parallel_tool_calls: true });
+  });
+
+  it.each([
+    ["core", "native_responses"],
+    ["core", "responses_tool_compat"],
+    ["full", "native_responses"],
+    ["full", "responses_tool_compat"],
+  ] as const)("filters saved Codex tool declarations for %s over HTTP and WebSocket in %s", async (edition, protocolMode) => {
+    const received: JsonObject[] = [];
+    const completed = { id: "resumed-response", status: "completed", output: [] };
+    const upstream = await startWebSocketUpstream({
+      async onHttpRequest(request, response) {
+        received.push(await readJson(request));
+        writeJson(response, 200, completed);
+      },
+      onConnection(socket) {
+        socket.on("message", (data) => {
+          received.push(parseWebSocketJson(data.toString()));
+          socket.send(JSON.stringify({ type: "response.completed", response: completed }));
+        });
+      },
+    });
+    const gateway = await startGateway({ edition });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      harness: "codex",
+      toolPolicy: "harness-builtin",
+      conversationId: "resumed-codex",
+      revision: 1,
+      model: "model-a",
+      upstreamBaseUrl: upstream.baseUrl,
+      apiKey: "provider-key",
+      protocolMode,
+    });
+    const history = [
+      { role: "user", content: "Find the handbook" },
+      { type: "function_call", call_id: "old-call", name: "mcp_linksense_core__search_knowledge_base", arguments: "{}" },
+      { type: "function_call_output", call_id: "old-call", output: "Earlier result" },
+      { role: "user", content: "Continue with that result" },
+    ];
+    const savedToolNames = [
+      "mcp_linksense_core__search_web",
+      "mcp_personal__search_knowledge_base",
+      "mcp_linksense_core__search_knowledge_base",
+      "mcp_linksense_core__list_knowledge_documents",
+      "mcp_linksense_core__get_knowledge_document_markdown",
+      "mcp_linksense_core__get_knowledge_document_download_url",
+    ];
+    const tools = savedToolNames.map(name => ({
+      type: "function", name, parameters: { type: "object", properties: {} },
+    }));
+    const expectedTools = edition === "core" ? tools.slice(0, 2) : tools;
+    const request = { model: "model-a", tool_choice: "auto" };
+    const response = await requestGateway(gateway, lease.token, { ...request, input: history, tools });
+    expect(response.status).toBe(200);
+    await response.text();
+
+    const { socket } = await connectGatewayWebSocket(gateway, lease.token);
+    try {
+      const event = nextWebSocketJson(socket);
+      socket.send(JSON.stringify({
+        ...request,
+        type: "response.create",
+        input: [{ type: "additional_tools", id: "at_resumed", role: "developer", tools }, ...history],
+      }));
+      expect(await event).toMatchObject({ type: "response.completed" });
+    } finally {
+      await closeWebSocket(socket);
+    }
+    expect(received).toHaveLength(2);
+    expect(received[0]).toMatchObject({ ...request, input: history, tools: expectedTools });
+    expect(received[1]).toMatchObject(protocolMode === "native_responses"
+      ? { ...request, input: [{ type: "additional_tools", id: "at_resumed", role: "developer", tools: expectedTools }, ...history] }
+      : { ...request, input: history, tools: expectedTools });
   });
 
   it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)("filters both native and MCP tools on a %s planning lease, even if a client sends writes", async (protocolMode) => {
@@ -3915,6 +3990,7 @@ describe("ModelGateway", () => {
 
 async function startGateway(
   options: {
+    edition?: LinkSenseEdition;
     fetch?: typeof fetch;
     logger?: Logger;
     requestBodyLimit?: number;

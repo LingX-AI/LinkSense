@@ -513,6 +513,30 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     )
   })
 
+  it("replaces a pre-upgrade Core snapshot containing the knowledge Skill", async () => {
+    const root = await temporaryDirectory()
+    const options = { userDataRoot: join(root, "users"), managedBrowserEnabled: false }
+    const source = await createSkillSource(join(root, "sources"), "existing-workflow", "# Existing workflow")
+    const input = {
+      ownerId: OWNER_ID,
+      conversationId: TASK_ID,
+      capabilities: [{ ...skillCapability(source), name: "existing-workflow" }],
+    }
+    const preUpgrade = await new UserHomeCapabilityMaterializer(options).reconcile(input)
+    expect(await readdir(preUpgrade.skillsRoot)).toContain("linksense-knowledge-base")
+
+    const core = new UserHomeCapabilityMaterializer({ ...options, knowledgeEnabled: false })
+    const upgraded = await core.resolvePublishedRuntimeWithinPublicationStartFence(input)
+    expect(upgraded.generation).not.toBe(preUpgrade.generation)
+    expect(await readdir(upgraded.skillsRoot)).not.toContain("linksense-knowledge-base")
+    expect(await readFile(join(upgraded.skillsRoot, "existing-workflow", "SKILL.md"), "utf8")).toContain("# Existing workflow")
+    expect((await core.resolvePublishedRuntimeWithinPublicationStartFence(input)).generation).toBe(upgraded.generation)
+
+    const full = new UserHomeCapabilityMaterializer({ ...options, knowledgeEnabled: true })
+    const restored = await full.resolvePublishedRuntimeWithinPublicationStartFence(input)
+    expect(await readdir(restored.skillsRoot)).toContain("linksense-knowledge-base")
+  })
+
   it("rebuilds an existing task snapshot when only the built-in publication revision changes", async () => {
     const root = await temporaryDirectory()
     const onStage = vi.fn()

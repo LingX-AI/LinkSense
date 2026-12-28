@@ -69,6 +69,25 @@ describe("harness turn events", () => {
     expect(runnerEventBatchSchema.parse(batch)).toEqual(batch);
   });
 
+  it.each(AI_HARNESS_KINDS)("accepts only bounded tool previews for %s without raw inputs or unredacted paths", (harness) => {
+    const tool = { ...base, harness, eventType: "conversation.tool.started" };
+    const payload = { schema_version: 1, item_id: "harness-tool:one", activity: "command" };
+    const preview = { type: "commandExecution", command: "pnpm test", commandActions: [] };
+    const event = { ...tool, payload: { ...payload, preview } };
+    expect(runnerHarnessTurnEventSchema.parse(event)).toEqual(event);
+    for (const invalid of [
+      { ...preview, command: "cat /private/projects/profile" },
+      { ...preview, command: "echo token=unredacted-value" },
+      { ...preview, command: "x".repeat(2001) },
+      { ...preview, aggregatedOutput: "private" },
+      { type: "fileChange", changes: [{ kind: { type: "add" }, path: "../private" }] },
+      { type: "mcpToolCall", server: "docs", tool: "list", arguments: {} },
+      { type: "agentMessage", text: "not an allowed preview" },
+    ]) {
+      expect(runnerHarnessTurnEventSchema.safeParse({ ...tool, payload: { ...payload, preview: invalid } }).success).toBe(false);
+    }
+  });
+
   it("allows only sanitized terminal tool outcomes and reads stored events without one", () => {
     const tool = { ...base, harness: "codex", eventType: "conversation.tool.completed" };
     const payload = { schema_version: 1, item_id: "harness-tool:one", activity: "command" };

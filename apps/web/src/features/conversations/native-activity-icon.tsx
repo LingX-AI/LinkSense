@@ -34,7 +34,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
-import type { NativeCodexItem } from "@/api/contracts"
+import type { ActivityDisplayItem } from "@/features/conversations/native-activity-view-model"
 import {
   ContextCompactedIcon,
   ContextCompactionIcon,
@@ -87,9 +87,9 @@ export function NativeActivityIcon({
   method,
   activityItems,
 }: {
-  item: NativeCodexItem
+  item: ActivityDisplayItem
   method: NativeLifecycleMethod
-  activityItems?: readonly NativeCodexItem[]
+  activityItems?: readonly ActivityDisplayItem[]
 }) {
   const kind = resolveNativeActivityIconKind(item, activityItems)
   const Icon =

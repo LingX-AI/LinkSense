@@ -12,6 +12,12 @@ import {
 } from "../src/mcp/core-service-registry.js"
 
 const conversationId = "01900000-0000-7000-8000-000000000001"
+const knowledgeTools = [
+  "search_knowledge_base",
+  "list_knowledge_documents",
+  "get_knowledge_document_markdown",
+  "get_knowledge_document_download_url",
+]
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
@@ -30,7 +36,21 @@ describe("Core MCP module registry", () => {
     })).rejects.toThrow("unavailable")
   })
 
-  it("declares Codex's default catalog in Plan while refusing writes and hiding the user form", async () => {
+  it.each(["default", "plan"] as const)("omits and refuses knowledge tools in Core %s mode", async (mode) => {
+    const registry = createCoreMcpRegistry({
+      mode,
+      environment: { ...defaultEnvironment(), LINKSENSE_EDITION: "core" },
+    })
+    expect(registry.tools.map(tool => tool.name)).toContain("search_web")
+    for (const toolName of knowledgeTools) {
+      expect(registry.tools.map(tool => tool.name)).not.toContain(toolName)
+      await expect(registry.callTool({
+        toolName, argumentsValue: {}, signal: new AbortController().signal,
+      })).rejects.toThrow(`Core MCP tool is unavailable: ${toolName}`)
+    }
+  })
+
+  it.each(["core", "full"] as const)("declares Codex's %s catalog in Plan while refusing writes and hiding the user form", async (edition) => {
     const client = new Client({ name: "core-catalog-fixture", version: "1" })
     const environment = coreToolEnvironment({
       conversationId,
@@ -38,6 +58,7 @@ describe("Core MCP module registry", () => {
       endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
       tokens: issueCoreToolTokens(),
       knowledgeSearchTimeoutMs: 1_000,
+      edition,
     })
     try {
       await client.connect(new StdioClientTransport({
@@ -53,11 +74,17 @@ describe("Core MCP module registry", () => {
       }))
       const { tools } = await client.listTools()
       expect(tools.map(tool => tool.name).sort()).toEqual(
-        coreMcpToolNamesFor("default").filter(name => name !== "request_user_form").sort(),
+        coreMcpToolNamesFor("default").filter(name =>
+          name !== "request_user_form" && (edition === "full" || !knowledgeTools.includes(name))
+        ).sort(),
       )
       await expect(client.callTool({ name: "register_artifact", arguments: {
         workspace_relative_path: "note.txt", display_name: "note.txt",
       } })).rejects.toThrow("Core MCP tool is unavailable: register_artifact")
+      if (edition === "core") {
+        await expect(client.callTool({ name: "search_knowledge_base", arguments: { query: "handbook" } }))
+          .rejects.toThrow("Core MCP tool is unavailable: search_knowledge_base")
+      }
     } finally {
       await client.close()
     }

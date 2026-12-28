@@ -2,7 +2,7 @@ import { useState } from "react"
 import { FilePenLineIcon, SearchIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
-import type { ConversationFile, NativeCodexItem } from "@/api/contracts"
+import type { ConversationFile } from "@/api/contracts"
 import {
   ImagePreviewDialog,
   type ImagePreviewItem,
@@ -16,6 +16,8 @@ import {
   buildNativeToolGroupViewModel,
   type NativeCommandActivity,
   type NativeActivityViewModel,
+  type ActivityDisplayItem,
+  translateToolResult,
   type NativeLifecycleMethod,
   type NativeToolActivity,
 } from "@/features/conversations/native-activity-view-model"
@@ -164,7 +166,11 @@ export function NativeActivityDetails({
             <div className="contents" key={`${row.labelKey}-${index}`}>
               <dt>{t(row.labelKey)}</dt>
               <dd>
-                {row.kind === "duration" ? (
+                {row.kind === "toolResult" ? (
+                  <span className={row.result.state === "ended" ? undefined : "text-destructive"}>
+                    {translateToolResult(row.result, t, row.target)}
+                  </span>
+                ) : row.kind === "duration" ? (
                   formatDuration(row.value, locale)
                 ) : row.kind === "translation" ? (
                   translatedValue(t, row.valueKey, row.fallback)
@@ -339,6 +345,7 @@ export function NativeSubAgentActivityItem({
 
 export function NativeActivityItem({
   item,
+  result,
   method,
   capabilityName,
   activityGroup,
@@ -354,7 +361,8 @@ export function NativeActivityItem({
   stopped = false,
   onPreviewImage,
 }: {
-  item: NativeCodexItem
+  item: ActivityDisplayItem
+  result?: NativeToolActivity["result"]
   method: NativeLifecycleMethod
   capabilityName?: string
   activityGroup?: NativeToolActivity[]
@@ -392,7 +400,7 @@ export function NativeActivityItem({
         stopped && item.type !== "contextCompaction"
           ? "item/completed"
           : method,
-        { stopped, artifactIdsByChange }
+        { stopped, artifactIdsByChange, result }
       )
   const summary = translateNativeActivitySummary(model, t)
   const running =

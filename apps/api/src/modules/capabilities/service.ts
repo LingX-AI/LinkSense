@@ -6,6 +6,7 @@ import {
   builtInCapabilityDefinitions,
   builtInCapabilityId,
   capabilityRiskSummarySchema,
+  isBuiltInCapabilityEnabled,
   skillEditDetailSchema,
   skillEditInputSchema,
   skillRevisionSchema,
@@ -67,6 +68,7 @@ export interface CapabilityServiceOptions {
   materializeUserHomes?: MaterializeUserHomes;
   validateClawHubInstall?: ValidateClawHubInstall;
   managedBrowserEnabled?: boolean;
+  knowledgeEnabled?: boolean;
   now?: () => Date;
 }
 
@@ -151,7 +153,7 @@ export class CapabilityService {
   readonly #validateClawHubInstall: ValidateClawHubInstall | undefined;
   readonly #now: () => Date;
   readonly #previews: CapabilityPreviewRepository;
-  readonly #managedBrowserEnabled: boolean;
+  readonly #builtInDefinitions: typeof builtInCapabilityDefinitions;
 
   constructor(options: CapabilityServiceOptions) {
     this.#store = options.store;
@@ -161,7 +163,9 @@ export class CapabilityService {
     this.#packageCleanup = options.packageCleanup;
     this.#materializeUserHomes = options.materializeUserHomes;
     this.#validateClawHubInstall = options.validateClawHubInstall;
-    this.#managedBrowserEnabled = options.managedBrowserEnabled ?? true;
+    this.#builtInDefinitions = builtInCapabilityDefinitions.filter((definition) =>
+      isBuiltInCapabilityEnabled(definition.key, options),
+    );
     this.#now = options.now ?? (() => new Date());
     this.#previews = new CapabilityPreviewRepository(
       this.#capabilityRoot,
@@ -196,7 +200,7 @@ export class CapabilityService {
           ),
         ),
     );
-    return [...builtInCapabilityViews(this.#managedBrowserEnabled), ...personal];
+    return [...builtInCapabilityViews(this.#builtInDefinitions), ...personal];
   }
 
   async listManaged(actor: RequestActor): Promise<CapabilityView[]> {
@@ -220,7 +224,7 @@ export class CapabilityService {
           ),
         ),
     );
-    return [...builtInCapabilityViews(this.#managedBrowserEnabled), ...personal];
+    return [...builtInCapabilityViews(this.#builtInDefinitions), ...personal];
   }
 
   async get(
@@ -1436,39 +1440,34 @@ function capabilityView(
 }
 
 function builtInCapabilityViews(
-  managedBrowserEnabled: boolean,
+  definitions: typeof builtInCapabilityDefinitions,
 ): CapabilityView[] {
-  return builtInCapabilityDefinitions
-    .filter(
-      (definition) =>
-        managedBrowserEnabled || definition.key !== "linksense-browser",
-    )
-    .map((definition) => ({
-      id: builtInCapabilityId(definition.key),
-      type: definition.type,
-      name: definition.slug,
-      display_name: null,
-      slug: definition.slug,
-      description: null,
-      source_type: "builtin",
-      builtin_key: definition.key,
-      is_builtin: true,
-      marketplace_listing_id: null,
-      marketplace_release_id: null,
-      status: "active",
-      has_logo: false,
-      logo_url: null,
-      manifest: null,
-      risk_summary: null,
-      preference_status: "enabled",
-      can_manage: false,
-      can_govern: false,
-      can_select: false,
-      can_delete: false,
-      is_owner: false,
-      created_at: null,
-      updated_at: null,
-    }));
+  return definitions.map((definition) => ({
+    id: builtInCapabilityId(definition.key),
+    type: definition.type,
+    name: definition.slug,
+    display_name: null,
+    slug: definition.slug,
+    description: null,
+    source_type: "builtin",
+    builtin_key: definition.key,
+    is_builtin: true,
+    marketplace_listing_id: null,
+    marketplace_release_id: null,
+    status: "active",
+    has_logo: false,
+    logo_url: null,
+    manifest: null,
+    risk_summary: null,
+    preference_status: "enabled",
+    can_manage: false,
+    can_govern: false,
+    can_select: false,
+    can_delete: false,
+    is_owner: false,
+    created_at: null,
+    updated_at: null,
+  }));
 }
 
 function requireLogoStore(

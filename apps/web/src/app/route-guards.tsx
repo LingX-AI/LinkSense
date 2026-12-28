@@ -8,7 +8,7 @@ import {
 import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/app/auth-state"
-import { useBootstrap } from "@/app/bootstrap-state"
+import { useBootstrap, useKnowledgeEnabled } from "@/app/bootstrap-state"
 import { rememberExternalLoginReturn } from "@/app/external-login-destination"
 import { hasMaintenanceAdminEntry } from "@/app/maintenance-admin-entry"
 import { useProductName } from "@/app/product-branding"
@@ -17,6 +17,8 @@ import {
   AccountAccessLayout,
 } from "@/components/auth/account-access-layout"
 import { LoadingState } from "@/components/feedback/page-state"
+import { StatusBanner } from "@/components/feedback/status-banner"
+import { PageLayout } from "@/components/shell/page-layout"
 import { Button } from "@/components/ui/button"
 import { MaintenancePage } from "@/pages/maintenance-page"
 import { MaintenanceIndicator } from "@/components/shell/maintenance-indicator"
@@ -175,6 +177,22 @@ export function AdminRoute() {
     return <Navigate to="/conversations/new" replace />
   }
   return <Outlet />
+}
+
+export function AdminKnowledgeRoute() {
+  const { t } = useTranslation()
+  const knowledgeEnabled = useKnowledgeEnabled()
+  if (knowledgeEnabled) return <Outlet />
+  return (
+    <PageLayout title={t("adminKnowledge.title")}>
+      <StatusBanner
+        variant="warning"
+        title={t("knowledge.searchCapability.notInstalledTitle")}
+      >
+        {t("knowledge.searchCapability.notInstalledDescription")}
+      </StatusBanner>
+    </PageLayout>
+  )
 }
 
 function AuthenticatedRedirect({ state }: { state: unknown }) {

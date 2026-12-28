@@ -3084,15 +3084,11 @@ export const ptBR = {
       browser: "Usar o navegador",
       other: "Ferramenta da plataforma",
       workspace: "Atividade no espaço de trabalho",
-      running: "Em andamento",
-      completed: "Concluída",
       ended: "Encerrada",
       stopped: "Incompleta",
       failed: "Falhou",
       denied: "Permissão negada",
       single: "{{tool}} · {{status}}",
-      group: "{{count}} ações · {{status}} · {{tools}}",
-      issues: "Ações sem sucesso: {{count}}",
     },
     nativeActivities: {
       automationRunning: "Gerenciando automações",
@@ -4289,6 +4285,8 @@ export const ptBR = {
         name: "MCP principal do {{productName}}",
         description:
           "Oferece conversão de documentos, registro de arquivos gerados, geração de imagens, consulta de conhecimento e criação de habilidades em um único MCP integrado.",
+        descriptionWithoutKnowledge:
+          "Oferece conversão de documentos, registro de arquivos gerados, geração de imagens e criação de habilidades em um único MCP integrado.",
       },
       fileService: {
         name: "Serviço de arquivos do {{productName}}",

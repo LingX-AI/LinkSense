@@ -13,6 +13,7 @@ import {
   type AiHarnessKind,
   type HarnessGoalOutcome,
   type HarnessToolOutcome,
+  type HarnessToolPreview,
   type ModelGatewayFailureCode,
   type RunnerHarnessTurnEvent,
   type RunnerHarnessUsage,
@@ -199,7 +200,7 @@ export class DurableTurnProjector {
     }
   }
 
-  async toolStarted(rawId: string, toolName: string): Promise<void> {
+  async toolStarted(rawId: string, toolName: string, preview?: HarnessToolPreview): Promise<void> {
     const toolCallId = toolCallKey(rawId);
     this.assertOpen();
     const existing = this.state.tools[toolCallId];
@@ -213,7 +214,7 @@ export class DurableTurnProjector {
       ...this.bindingEpochField(),
       eventType: "conversation.tool.started",
       visibility: "user_visible",
-      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity },
+      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity, ...(preview ? { preview } : {}) },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
     this.state.tools[toolCallId] = { activity, started: true, completed: false };

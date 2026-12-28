@@ -3029,15 +3029,11 @@ export const jaJP = {
       browser: "ブラウザーを操作",
       other: "プラットフォームツール",
       workspace: "ワークスペースでの操作",
-      running: "実行中",
-      completed: "完了",
       ended: "終了",
       stopped: "未完了",
       failed: "失敗",
       denied: "権限がありません",
       single: "{{tool}} · {{status}}",
-      group: "{{count}} 件の操作 · {{status}} · {{tools}}",
-      issues: "{{count}} 件が未完了",
     },
     nativeActivities: {
       automationRunning: "自動化タスクを処理しています",
@@ -4223,6 +4219,8 @@ export const jaJP = {
         name: "{{productName}} コア MCP",
         description:
           "1 つの組み込み MCP で、ドキュメント変換、成果物の登録、画像生成、ナレッジ検索、スキル作成を提供します。",
+        descriptionWithoutKnowledge:
+          "1 つの組み込み MCP で、ドキュメント変換、成果物の登録、画像生成、スキル作成を提供します。",
       },
       fileService: {
         name: "{{productName}} ファイルサービス",

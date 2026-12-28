@@ -422,6 +422,7 @@ export function createServices(input: {
   const capabilityMaterializer = new UserHomeCapabilityMaterializer({
     userDataRoot: input.config.userDataRoot,
     managedBrowserEnabled: input.config.managedBrowserEnabled,
+    knowledgeEnabled: input.config.knowledge.enabled,
     publicationGuard: createStartingTurnCapabilityPublicationGuard(input.prisma),
     snapshotPruneGuard: createRunningTurnCapabilityPublicationGuard(input.prisma),
   });
@@ -472,6 +473,7 @@ export function createServices(input: {
     }),
     capabilityRoot: input.config.capabilityRoot,
     managedBrowserEnabled: input.config.managedBrowserEnabled,
+    knowledgeEnabled: input.config.knowledge.enabled,
     logoStore: {
       put: (objectKey, bytes, contentType) =>
         input.storage.putObject(objectKey, bytes, {

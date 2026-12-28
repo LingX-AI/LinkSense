@@ -487,6 +487,8 @@ export class ConversationEventService {
           action: activityAction[input.payload.activity],
           safe_summary: activityAction[input.payload.activity],
           tool_activity: input.payload.activity,
+          ...(input.eventType === "conversation.tool.started" && input.payload.preview
+            ? { tool_preview: input.payload.preview } : {}),
           ...(input.eventType === "conversation.tool.completed" && input.payload.outcome
             ? { tool_outcome: input.payload.outcome } : {}),
         };

@@ -74,6 +74,7 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
+import { useKnowledgeEnabled } from "@/app/bootstrap-state"
 import { useProductName } from "@/app/product-branding"
 import {
   CapabilityLibraryItem,
@@ -2155,6 +2156,7 @@ function MarketplaceCatalogPanel({
 }) {
   const { t } = useTranslation()
   const productName = useProductName()
+  const knowledgeEnabled = useKnowledgeEnabled()
   const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -2385,7 +2387,7 @@ function MarketplaceCatalogPanel({
   const normalizedSearch = deferredSearch.toLocaleLowerCase()
   const capabilities = managed.data?.items ?? []
   const servers = mcpServers.data?.items ?? []
-  const coreMcp = coreMcpPresentation(t, productName)
+  const coreMcp = coreMcpPresentation(t, productName, knowledgeEnabled)
   const installedCoreMcpItems: InstalledCatalogItem[] =
     section === "mcp" &&
     (!normalizedSearch ||

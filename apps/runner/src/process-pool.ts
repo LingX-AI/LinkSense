@@ -1,6 +1,6 @@
 import { runBrowserPanel } from "./browser/panel-client.js";
 import { BrowserPanelError } from "./browser/session-control.js";
-import type { WebSearchRequest } from "@linksense/shared";
+import type { LinkSenseEdition, WebSearchRequest } from "@linksense/shared";
 import { WebSearchRequestError } from "./web-search-error.js";
 import {
   createHash,
@@ -997,6 +997,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
       personalStdioLauncherCommand?: string;
       personalStdioLauncherArgs?: string[];
       mcpEndpointBase: string;
+      edition?: LinkSenseEdition;
       imageGenerationMcpEndpointBase?: string;
       knowledgeMcpEndpointBase?: string;
       skillCreatorMcpEndpointBase?: string;
@@ -4977,6 +4978,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     return coreToolEnvironment({
       conversationId,
       collaborationMode,
+      edition: this.options.edition ?? "full",
       tokens,
       knowledgeSearchTimeoutMs: this.knowledgeSearchTimeoutMs,
       endpoints: coreToolEndpoints({

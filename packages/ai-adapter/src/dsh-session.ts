@@ -185,7 +185,7 @@ export async function openDshTurn(input: OpenDshSessionInput) {
   return {
     session: {
       steer: undefined,
-      async stream({ prompt, emit }: Parameters<HarnessTurn["stream"]>[0]) {
+      async stream({ prompt, emit, projectToolPreview }: Parameters<HarnessTurn["stream"]>[0]) {
         if (typeof prompt !== "string") throw unsupported("DSH accepts text prompts only");
         const turn = await session.doPromptTurn({
           prompt, model, tools: [], skills: [], abortSignal: input.signal,
@@ -194,9 +194,13 @@ export async function openDshTurn(input: OpenDshSessionInput) {
               case "stream-start":
               case "text-delta":
               case "reasoning-delta":
-              case "tool-call":
                 emit(part);
                 break;
+              case "tool-call": {
+                const preview = projectToolPreview?.(part);
+                emit({ ...part, ...(preview && { preview }) });
+                break;
+              }
               case "tool-result":
                 emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, outcome: part.isError ? "failed" : "completed" });
                 break;
