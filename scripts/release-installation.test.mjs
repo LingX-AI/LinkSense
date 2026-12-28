@@ -245,7 +245,7 @@ esac
   }
 })
 
-test("the generated Linux management launcher elevates before entering the protected install directory", async () => {
+test("the generated Linux management launcher elevates operations but handles help and syntax errors locally", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-launcher-"))
   try {
     const bin = path.join(directory, "bin")
@@ -334,6 +334,33 @@ activate_management_cli
     })
     assert.equal(rootResult.status, 0, rootResult.stderr)
     assert.match(await readFile(trace, "utf8"), /cli language=en-US args=status/u)
+
+    const assets = path.join(directory, "assets")
+    await mkdir(assets)
+    execFileSync(process.execPath, [path.join(root, "scripts/bundle-release-installers.mjs"), assets], {
+      env: { ...process.env, RELEASE_VERSION: "v0.3.16" },
+    })
+    await cp(path.join(assets, "linksense-cli.sh"), path.join(installDirectory, "bin", "linksense-cli.sh"))
+    execFileSync("/bin/sh", [harness])
+    await writeFile(trace, "")
+    const env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      LINKSENSE_CLI_LANGUAGE: "en-US",
+      LINKSENSE_TEST_TRACE: trace,
+      LINKSENSE_TEST_UID: "1000",
+    }
+    for (const [args, expected] of [
+      [["restart", "--help"], "Usage: linksense restart"],
+      [["uninstall", "--purge", "-h"], "Usage: linksense uninstall [--keep-data|--purge]"],
+    ]) {
+      const help = spawnSync("/bin/sh", [launcher, ...args], { encoding: "utf8", env })
+      assert.equal(help.status, 0, help.stderr)
+      assert.equal(help.stdout.trim(), expected)
+    }
+    const invalid = spawnSync("/bin/sh", [launcher, "status", "--bogus"], { encoding: "utf8", env })
+    assert.equal(invalid.status, 64, invalid.stderr)
+    assert.match(invalid.stderr, /Invalid command arguments: status/u)
+    assert.equal(await readFile(trace, "utf8"), "")
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

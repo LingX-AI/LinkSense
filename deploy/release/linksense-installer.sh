@@ -1657,6 +1657,11 @@ activate_management_cli() {
   {
     printf '%s\n' '#!/bin/sh' '# LinkSense managed launcher; updated by install, repair, and upgrade.'
     if [ "$HOST_OS" = Linux ]; then
+      installed_cli=$INSTALL_DIR/bin/linksense-cli.sh
+      if grep -qx '# BEGIN LinkSense CLI arguments' "$installed_cli"; then
+        sed -n '/^# BEGIN LinkSense CLI arguments$/,/^# END LinkSense CLI arguments$/p' "$installed_cli"
+        printf '%s\n' 'linksense_parse_arguments "$@" || exit "$?"'
+      fi
       printf '%s\n' \
         'cli_language=${LINKSENSE_CLI_LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en-US}}}}' \
         'if [ "$(id -u)" -eq 0 ]; then' \
