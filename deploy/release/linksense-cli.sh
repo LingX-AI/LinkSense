@@ -817,7 +817,9 @@ command_restart() {
     prepare_harness_world
     activate_release_services
   else
-    compose restart -t 60
+    # Compose start honors health and completion conditions for initialization jobs.
+    compose stop -t 60
+    compose start
   fi
   wait_until_ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
   say restarted "$PUBLIC_BASE_URL"
