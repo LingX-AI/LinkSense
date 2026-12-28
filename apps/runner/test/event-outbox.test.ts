@@ -33,6 +33,20 @@ afterEach(async () => {
 });
 
 describe("durable event batch append", () => {
+  it("only reopens matching delivery ids when appending behind a backlog", async () => {
+    const { outbox } = await fixture();
+    await outbox.appendBatch(conversationId, [delta("one"), delta("two"), delta("three")]);
+    const input = [{ deliveryId: conversationId, event: delta("four") }];
+    vi.mocked(fs.readFile).mockClear();
+    const entries = await outbox.appendBatchWithDeliveryIds(conversationId, input);
+    expect(fs.readFile).not.toHaveBeenCalled();
+    expect(await outbox.appendBatchWithDeliveryIds(conversationId, input)).toEqual(entries);
+    expect(fs.readFile).toHaveBeenCalledOnce();
+    await expect(outbox.appendBatchWithDeliveryIds(conversationId, [
+      { deliveryId: conversationId, event: delta("different") },
+    ])).rejects.toThrow("collision");
+  });
+
   it("reads a bounded batch concurrently while returning original event order", async () => {
     const { outbox } = await fixture();
     const expected = await outbox.appendBatch(conversationId, [delta("a"), delta("b"), delta("c")]);

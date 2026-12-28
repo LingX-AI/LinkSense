@@ -29,6 +29,7 @@ const providerKey = "fixture-provider-key";
 const privateWord = "cobaltfixture";
 const maskedWordPattern = /\{\{TERM_[0-9a-f]{16,32}\}\}/u;
 const inferenceSchema = z.object({
+  max_output_tokens: z.number().optional(),
   model: z.literal(model),
   reasoning: z.object({ effort: z.literal("max") }),
   // Pi advertises its builtin tools; the Worker, not the gateway policy,
@@ -77,7 +78,7 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
         : requests.length === 6 || requests.length === 7
           ? "Finished\n<goal_outcome>complete</goal_outcome>"
           : `Pi reply ${masked}`;
-      responsesStream(response, requests.length, holdOpen ? "partial" : reply, holdOpen, requests.length === 7);
+      responsesStream(response, requests.length, holdOpen ? "partial" : reply, holdOpen, [7, 12, 13].includes(requests.length));
     })().catch((error: unknown) => {
       errors.push(error);
       response.writeHead(400).end();
@@ -438,8 +439,38 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
     expect(next).not.toContain("Native Pi checkpoint");
     expect(next).toContain("Recent request");
     expect(next).toContain("Steer this turn");
+    for (const step of [12, 13, 14]) {
+      const turn = {
+        ...first, projectionTurnId: randomUUID(),
+        modelProvider: { ...first.modelProvider, maxOutputTokens: 32768, modelContextWindow: 131072 },
+        context: { ...first.context, userInput: "Manual continuation " + step + " " + privateWord },
+      };
+      expect((await worker.inject({ ...start, payload: turn })).statusCode).toBe(202);
+      await vi.waitFor(() => {
+        expect(errors).toEqual([]);
+        expect(events.filter(event => event.turnId === turn.projectionTurnId).at(-1))
+          .toMatchObject({ eventType: "conversation.status.changed", payload: step === 14
+            ? { turn_status: "completed" }
+            : { turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", can_continue: true } });
+      }, { timeout: 10_000 });
+      expect(requests).toHaveLength(step);
+      expect(requests.at(-1)?.max_output_tokens).toBe(32768);
+      const reply = events.find(event => event.turnId === turn.projectionTurnId && event.eventType === "conversation.message.completed");
+      if (step === 13) expect(reply).toBeUndefined();
+      if (step === 12) expect(reply).toMatchObject({ payload: { partial: true, text: "Pi reply " + privateWord } });
+    }
+    expect(JSON.stringify(requests[13]?.input)).toContain("Manual continuation 13");
     const release = await pool.reserveHarnessProcessSlot(1);
     await release();
+    // Receiving the terminal batch does not guarantee the local receipt has
+    // been written. If delivery cannot be joined, keep the workspace intact.
+    const stopDelivery = vi.spyOn(sink, "stopConversationDelivery")
+      .mockRejectedValueOnce(new Error("receipt still being written"));
+    const blockedRemoval = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers: headerless });
+    expect(blockedRemoval.statusCode).toBe(503);
+    expect(blockedRemoval.json()).toMatchObject({ cleanup_stage: "stop_runtime" });
+    expect(stopDelivery).toHaveBeenCalledWith(conversationId);
+    expect((await worker.inject({ method: "GET", url: `${url}/runtime`, headers: headerless })).statusCode).toBe(200);
     const removed = await worker.inject({ method: "DELETE", url: `${url}/runtime`, headers: headerless });
     expect(removed.statusCode).toBe(200);
     expect((await worker.inject({ method: "GET", url: `${url}/runtime`, headers: headerless })).statusCode).toBe(404);
@@ -464,6 +495,17 @@ function responsesStream(response: ServerResponse, sequenceId: number, text: str
   const location = { item_id: item.id, output_index: 0, content_index: 0 };
   const content = { type: "output_text", text: "", annotations: [] };
   send("response.created", { response: base });
+  if (sequenceId === 13) {
+    send("response.incomplete", {
+      response: {
+        ...base, status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+        output: [{ id: "r13", type: "reasoning", summary: [{ type: "summary_text", text: "No answer yet" }] }],
+        usage: { input_tokens: 11, output_tokens: 32768, total_tokens: 32779, output_tokens_details: { reasoning_tokens: 32768 } },
+      },
+    });
+    response.end();
+    return;
+  }
   send("response.output_item.added", { output_index: 0, item });
   send("response.content_part.added", { ...location, part: content });
   send("response.output_text.delta", { ...location, delta: "" });

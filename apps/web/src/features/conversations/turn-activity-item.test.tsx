@@ -55,11 +55,11 @@ describe("TurnActivityItem", () => {
     vi.useRealTimers()
   })
 
-  it.each([undefined, "active", "thinking"] as const)(
-    "keeps the disclosure arrow beside its tool title for progress %s",
-    (progress) => {
+  it.each([undefined, false, true] as const)(
+    "keeps the disclosure arrow beside its tool title when showing active items is %s",
+    (showActive) => {
       const { container } = render(
-        <TurnActivityItem source={completedTools} progress={progress} />
+        <TurnActivityItem source={completedTools} showActive={showActive} />
       )
       const trigger = screen.getByRole("button")
       expect(trigger).toHaveClass("w-fit", "max-w-full")
@@ -81,10 +81,10 @@ describe("TurnActivityItem", () => {
     ["item/completed", true, "上下文已压缩"],
     ["item/started", true, "上下文压缩未完成"],
   ] as const)(
-    "preserves compaction %s (stopped=%s) when given generic thinking progress",
+    "preserves compaction %s (stopped=%s) when a summary is available",
     (method, stopped, label) => {
       const { container, rerender } = render(
-        <TurnActivityItem source={completedTools} progress="thinking" />
+        <TurnActivityItem source={{ kind: "thinking" }} />
       )
       expect(screen.getByText("正在思考")).toBeVisible()
       rerender(
@@ -96,7 +96,7 @@ describe("TurnActivityItem", () => {
               { method, item: { id: "compact", type: "contextCompaction" } },
             ],
           }}
-          progress="thinking"
+
           reasoningSummary="分析下一步"
           stopped={stopped}
         />
@@ -118,7 +118,7 @@ describe("TurnActivityItem", () => {
 
   it("keeps the tool disclosure open and its actual details current when the tool finishes", () => {
     const { container, rerender } = render(
-      <TurnActivityItem source={runningTools} progress="active" />
+      <TurnActivityItem source={runningTools} showActive />
     )
     const label = screen.getByText("正在运行一个命令")
     const row = label.closest('[data-slot="marker"]')
@@ -135,60 +135,45 @@ describe("TurnActivityItem", () => {
   })
 
   it.each([undefined, "Comparing options"])(
-    "expands the tool list while displaying thinking summary %s and preserves the open state through tool updates",
+    "keeps command details directly accessible alongside an independent thinking summary %s",
     (reasoningSummary) => {
       const { container, rerender } = render(
-        <TurnActivityItem
-          source={completedTools}
-          progress="thinking"
-          reasoningSummary={reasoningSummary}
-        />
+        <>
+          <TurnActivityItem source={completedTools} />
+          <TurnActivityItem
+            source={{ kind: "thinking" }}
+            reasoningSummary={reasoningSummary}
+          />
+        </>
       )
       const label = screen.getByText(reasoningSummary ?? "正在思考")
-      const trigger = screen.getByRole("button")
+      const trigger = screen.getByRole("button", {
+        name: "展开“运行了一个命令”的详情",
+      })
+      expect(trigger).not.toContainElement(label)
       expect(trigger).toHaveAttribute("aria-expanded", "false")
-      expect(container.querySelector(".native-activity-chevron")).toHaveClass(
-        "opacity-0",
-        "group-hover:opacity-100",
-        "group-focus-visible:opacity-100",
-        "group-data-panel-open:opacity-100"
-      )
+      expect(
+        container.querySelector(
+          ".turn-thinking-activity .native-activity-chevron"
+        )
+      ).toBeNull()
       fireEvent.click(trigger)
-      expect(trigger).toHaveAttribute("aria-expanded", "true")
-      const list = container.querySelector('[data-slot="thinking-tool-list"]')!
-      expect(list).toBeVisible()
-      expect(
-        within(list as HTMLElement).getByText("运行了一个命令")
-      ).toBeVisible()
-      fireEvent.click(within(list as HTMLElement).getByRole("button"))
-      expect(within(list as HTMLElement).getByText("pnpm test")).toBeVisible()
-      rerender(<TurnActivityItem source={runningTools} progress="active" />)
-      act(() => vi.advanceTimersByTime(1_000))
-      expect(
-        container.querySelector(".native-activity-trigger")
-      ).toHaveAttribute("aria-expanded", "true")
-      expect(
-        within(screen.getByRole("list")).getByText("pnpm test")
-      ).toBeVisible()
+      const detail = within(screen.getByRole("list")).getByText("pnpm test")
+      expect(detail).toBeVisible()
       rerender(
-        <TurnActivityItem
-          source={completedTools}
-          progress="thinking"
-          reasoningSummary={reasoningSummary}
-        />
+        <>
+          <TurnActivityItem source={runningTools} showActive />
+        </>
       )
       act(() => vi.advanceTimersByTime(1_000))
-      expect(screen.getByText(reasoningSummary ?? "正在思考")).toBe(label)
-      expect(
-        container.querySelector('[data-slot="thinking-tool-list"]')
-      ).toBeVisible()
+      expect(trigger).toHaveAttribute("aria-expanded", "true")
+      expect(detail).toBeVisible()
+      expect(label).not.toBeInTheDocument()
     }
   )
 
   it("has no empty disclosure before any tool has run", () => {
-    render(
-      <TurnActivityItem source={{ kind: "thinking" }} progress="thinking" />
-    )
+    render(<TurnActivityItem source={{ kind: "thinking" }} />)
     expect(screen.getByText("正在思考")).toBeVisible()
     expect(screen.queryByRole("button")).toBeNull()
   })
@@ -209,16 +194,8 @@ describe("TurnActivityItem", () => {
       ],
     }
     const { container, rerender } = render(
-      <TurnActivityItem source={imageTools} progress="thinking" />
+      <TurnActivityItem source={imageTools} />
     )
-
-    fireEvent.click(screen.getByRole("button"))
-    const toolList = container.querySelector('[data-slot="thinking-tool-list"]')
-    expect(toolList).toBeVisible()
-    const thinkingDetails = toolList?.closest(".native-activity-details-inner")
-    expect(thinkingDetails).toHaveClass("pl-0")
-    expect(thinkingDetails).not.toHaveClass("pl-[22px]")
-
     fireEvent.click(
       screen.getByRole("button", { name: "展开“已查看图像”的详情" })
     )
@@ -241,10 +218,10 @@ describe("TurnActivityItem", () => {
 
   it("shows completed history immediately and prevents a delayed tool label from returning", () => {
     const { container, rerender } = render(
-      <TurnActivityItem source={completedTools} progress="thinking" />
+      <TurnActivityItem source={{ kind: "thinking" }} />
     )
     act(() => vi.advanceTimersByTime(100))
-    rerender(<TurnActivityItem source={runningTools} progress="active" />)
+    rerender(<TurnActivityItem source={runningTools} showActive />)
     rerender(<TurnActivityItem source={completedTools} stopped />)
     expect(screen.getByText("运行了一个命令")).toBeVisible()
     expect(container.querySelector(".shimmer")).toBeNull()
@@ -256,7 +233,7 @@ describe("TurnActivityItem", () => {
 
   it("shows a command preview in the collapsed row and keeps full details expandable", () => {
     const { container } = render(
-      <TurnActivityItem source={runningTools} progress="active" />
+      <TurnActivityItem source={runningTools} showActive />
     )
     const trigger = screen.getByRole("button")
     expect(trigger).toHaveTextContent("正在运行一个命令 pnpm test")
@@ -272,45 +249,31 @@ describe("TurnActivityItem", () => {
     )
   })
 
-  it("gives active tools priority over reasoning and switches the entire summary together", () => {
+  it("never lets a summary override an active or completed command", () => {
     const { container, rerender } = render(
       <TurnActivityItem
-        source={completedTools}
-        progress="thinking"
+        source={runningTools}
+        showActive
         reasoningSummary="Comparing options"
       />
     )
-    const label = screen.getByText("Comparing options")
-    expect(container.querySelector(".native-activity-preview")).toBeNull()
-    rerender(
-      <TurnActivityItem
-        source={runningTools}
-        progress="active"
-        reasoningSummary="Reviewing results"
-      />
-    )
-    expect(label).toHaveTextContent("Comparing options")
-    expect(container.querySelector(".native-activity-preview")).toBeNull()
-    act(() => vi.advanceTimersByTime(1_000))
-    expect(screen.getByText("正在运行一个命令")).toBe(label)
+    const label = screen.getByText("正在运行一个命令")
     expect(
       container.querySelector(".native-activity-preview")
     ).toHaveTextContent("pnpm test")
-    expect(screen.queryByText("Reviewing results")).toBeNull()
+    expect(screen.queryByText("Comparing options")).toBeNull()
     rerender(
       <TurnActivityItem
         source={completedTools}
-        progress="thinking"
         reasoningSummary="Reviewing results"
       />
     )
+    expect(screen.getByText("运行了一个命令")).toBe(label)
     expect(container.querySelector(".native-activity-preview")).toBeNull()
-    act(() => vi.advanceTimersByTime(1_000))
-    expect(screen.getByText("Reviewing results")).toBe(label)
-    expect(container.querySelector(".native-activity-preview")).toBeNull()
+    expect(screen.queryByText("Reviewing results")).toBeNull()
   })
 
-  it("hides legacy tool badges when the row is showing thinking or reasoning", () => {
+  it("keeps legacy badges on the tool row alongside reasoning", () => {
     const source: TurnActivitySource = {
       kind: "legacy",
       id: "files",
@@ -318,21 +281,19 @@ describe("TurnActivityItem", () => {
       running: false,
       capabilityName: "LinkSense File Service",
     }
-    const { container, rerender } = render(
-      <TurnActivityItem source={source} progress="thinking" />
-    )
-    expect(screen.getByText("正在思考")).toBeVisible()
-    expect(screen.queryByText("LinkSense File Service")).toBeNull()
-    rerender(
-      <TurnActivityItem
-        source={source}
-        progress="thinking"
-        reasoningSummary="Reviewing results"
-      />
+    const { container } = render(
+      <>
+        <TurnActivityItem source={source} />
+        <TurnActivityItem
+          source={{ kind: "thinking" }}
+          reasoningSummary="Reviewing results"
+        />
+      </>
     )
     expect(screen.getByText("Reviewing results")).toBeVisible()
-    expect(container.querySelector(".trace-chip")).toBeNull()
-    rerender(<TurnActivityItem source={source} stopped />)
+    expect(
+      container.querySelector(".turn-thinking-activity .trace-chip")
+    ).toBeNull()
     expect(screen.getByText("LinkSense File Service")).toBeVisible()
   })
 
@@ -345,13 +306,13 @@ describe("TurnActivityItem", () => {
     async (language, thinkingLabel, toolLabel) => {
       await i18n.changeLanguage(language)
       const { rerender } = render(
-        <TurnActivityItem source={{ kind: "thinking" }} progress="thinking" />
+        <TurnActivityItem source={{ kind: "thinking" }} />
       )
       const label = screen.getByText(thinkingLabel)
       rerender(
         <TurnActivityItem
           source={{ kind: "thinking" }}
-          progress="thinking"
+
           reasoningSummary="Comparing options"
         />
       )
@@ -359,12 +320,12 @@ describe("TurnActivityItem", () => {
       rerender(
         <TurnActivityItem
           source={{ kind: "thinking" }}
-          progress="thinking"
+
           reasoningSummary="  "
         />
       )
       expect(screen.getByText(thinkingLabel)).toBe(label)
-      rerender(<TurnActivityItem source={runningTools} progress="active" />)
+      rerender(<TurnActivityItem source={runningTools} showActive />)
       act(() => vi.advanceTimersByTime(1_000))
       expect(screen.getByText(toolLabel)).toBe(label)
       expect(screen.getByRole("button")).toHaveAccessibleName(

@@ -38,6 +38,7 @@ export const sessionConfigurationSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
+  maxOutputTokens: modelContextWindowSchema.optional(),
   reasoningEffort: reasoningEffortSchema,
   mcpServers: mcpServerSchema.optional(),
 });
@@ -53,14 +54,17 @@ export type SessionInput = Omit<Configuration, "readableAttachmentPaths" | "mcpS
 type V2Kind = Exclude<AiHarnessKind, "dsh">;
 export type HarnessTurnEvent =
   | { type: "stream-start" }
+  | { type: "finish-step" }
   | { type: "text-delta"; id: string; delta: string }
+  | { type: "reasoning-start" | "reasoning-end"; id: string }
+  | { type: "reasoning-delta"; id: string; delta: string }
   | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown; toolMetadata?: unknown }
   | { type: "tool-result"; toolCallId: string; toolName: string; outcome: HarnessToolOutcome }
-  | { type: "finish"; finishReason: FinishReason };
+  | { type: "finish"; finishReason: FinishReason; rawFinishReason?: string };
 
 export type HarnessTurn = {
   isResume: boolean;
-  stream(input: { prompt: string; abortSignal?: AbortSignal; emit(part: HarnessTurnEvent): void }): Promise<void>;
+  stream(input: { prompt: string; abortSignal?: AbortSignal; isOutputLimited?: () => boolean; emit(part: HarnessTurnEvent): void }): Promise<void>;
   steer?: (text: string) => Promise<void>;
   exportCheckpoint(): Promise<{
     type: "resume-session";
@@ -220,7 +224,7 @@ export async function openHarnessV2Session(options: {
             await agent.steer({ session, prompt: text });
           },
         } : {}),
-        async stream({ prompt, abortSignal, emit }) {
+        async stream({ prompt, abortSignal, emit, isOutputLimited }) {
           if (state !== "idle" || !prompt) throw new Error("Expected one non-empty prompt");
           const signal = abortSignal ? AbortSignal.any([input.signal, abortSignal]) : input.signal;
           signal.throwIfAborted();
@@ -230,9 +234,20 @@ export async function openHarnessV2Session(options: {
             const result = await agent.stream({ session, prompt, abortSignal: signal });
             emit({ type: "stream-start" });
             let finishReason: FinishReason | undefined;
+            let rawFinishReason: string | undefined;
             for await (const part of result.fullStream) {
               signal.throwIfAborted();
               switch (part.type) {
+                case "finish-step":
+                  emit({ type: "finish-step" });
+                  break;
+                case "reasoning-start":
+                case "reasoning-end":
+                  emit({ type: part.type, id: part.id });
+                  break;
+                case "reasoning-delta":
+                  if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
+                  break;
                 case "text-delta":
                   if (part.text) emit({ type: "text-delta", id: part.id, delta: part.text });
                   break;
@@ -258,12 +273,19 @@ export async function openHarnessV2Session(options: {
                   throw new Error("Harness turn aborted");
                 case "finish":
                   finishReason = part.finishReason;
+                  rawFinishReason = "rawFinishReason" in part && typeof part.rawFinishReason === "string" ? part.rawFinishReason : undefined;
                   break;
               }
             }
             signal.throwIfAborted();
             if (!finishReason || finishReason === "error") throw new Error("Incomplete harness turn");
-            emit({ type: "finish", finishReason });
+            emit({ type: "finish", finishReason, ...(rawFinishReason ? { rawFinishReason } : {}) });
+            state = "finished";
+          } catch (error) {
+            if (signal.aborted || !isOutputLimited?.()) throw error;
+            // Some native drivers reject on exhausted output. Only their
+            // own exportCheckpoint can establish a valid resume point.
+            emit({ type: "finish", finishReason: "error" });
             state = "finished";
           } finally {
             signal.removeEventListener("abort", cancel);

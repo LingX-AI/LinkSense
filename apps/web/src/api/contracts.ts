@@ -1,6 +1,8 @@
 import {
   INTERACTIVE_APPLICATION_FILE_SOURCE,
   aiHarnessKindSchema,
+  harnessActivitySchema,
+  type HarnessActivity,
   harnessToolFieldsSchema,
   diskUsageSchema,
   dockerResourceUsageSchema,
@@ -681,6 +683,23 @@ const conversationTimelineEventInputSchema = z.union([
 
 // API and SSE payloads are immutable snapshots. Readers share their validated
 // projection; weak keys release large tool/reasoning bodies with the snapshot.
+const harnessActivityCache = new WeakMap<
+  ConversationEvent,
+  HarnessActivity | null
+>()
+
+export function getHarnessActivity(
+  event: ConversationEvent
+): HarnessActivity | null {
+  if (event.type !== "conversation.harness.activity" || !event.turn_id)
+    return null
+  const cached = harnessActivityCache.get(event)
+  if (cached !== undefined) return cached
+  const activity = harnessActivitySchema.safeParse(event.payload).data ?? null
+  harnessActivityCache.set(event, activity)
+  return activity
+}
+
 const nativeCodexPayloadCache = new WeakMap<object, NativeCodexPayload | null>()
 
 export function getNativeCodexPayload(event: {

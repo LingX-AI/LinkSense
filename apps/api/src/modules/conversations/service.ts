@@ -1208,7 +1208,7 @@ export class ConversationService {
     const placement = runtimePlacementForWorkspace(input.ownerId, existing?.workspaceRelPath
       ?? projectWorkspaceRelativePath(input.ownerId, input.projectId ?? null));
     await this.preflight.ensureUserHome(input.ownerId, placement.serviceSessionId);
-    await this.runner.prepareRuntime(
+    const prepared = await this.runner.prepareRuntime(
       input.conversationId,
       input.ownerId,
       placement.workspacePath,
@@ -1216,6 +1216,12 @@ export class ConversationService {
     );
     assertCurrent();
     if (reservation && !(await this.redis.isConversationPrewarmCurrent(reservation))) return;
+    if (reservation && input.projectId) await this.assertPrewarmProject(input.ownerId, input.projectId);
+    // A cold PUT can prepare storage entirely in the Controller. Read it back
+    // through the owner's actual Worker while the user is still composing.
+    // No session, credentials, model call or turn slot is needed for this.
+    const ready = await this.runner.inspectRuntime(input.conversationId, input.ownerId, placement);
+    if (ready?.runtimeGeneration !== prepared.runtimeGeneration) throw new AppError("RUNNER_UNAVAILABLE");
   }
 
   async resolveHarnessSessionRecoveryRuntime(
@@ -1795,6 +1801,42 @@ export class ConversationService {
         ),
       ),
     );
+  }
+
+  private async projectAcceptedStart(
+    intent: TurnStartIntent,
+    operation: RunnerStartOperation | null,
+  ): Promise<TurnStartReceipt> {
+    assertMatchingStartOperation(intent, operation);
+    if (operation?.status !== "starting" && operation?.status !== "succeeded") {
+      throw new RunnerStartOperationUncertainError();
+    }
+    if (operation.status === "succeeded") {
+      // The durable controller already returned the authoritative result. The
+      // conversation lock still protects this projection, including a repeated
+      // submission whose first HTTP response was lost.
+      try {
+        const projection = await measureTaskStage("start_projection", async () => {
+          const succeeded = await this.recordSucceededStartIntent(intent, operation.result);
+          return this.publishStartProjection(succeeded, operation.result);
+        });
+        return startReceipt(projection.created.id, "running");
+      } catch (error) {
+        if (error instanceof AppError && error.code === "CONFLICT") throw error;
+        // The Runner has committed the turn. Keep the slot and recover the
+        // accepted operation if its business projection is temporarily down.
+        await this.audit.write({
+          actorId: null,
+          action: "codex_turn_projection_recovery_failed",
+          targetType: "conversation_turn",
+          targetId: intent.projectionTurnId,
+          result: "failed",
+          metadata: { reason_code: "TURN_PROJECTION_UNAVAILABLE" },
+        }).catch(() => undefined);
+      }
+    }
+    this.trackAcceptedStartRecovery(intent.projectionTurnId);
+    return startReceipt(intent.projectionTurnId, "starting");
   }
 
   private trackAcceptedStartRecovery(projectionTurnId: string, dispatch?: () => Promise<boolean>): boolean {
@@ -2701,26 +2743,29 @@ export class ConversationService {
           detailEvents,
           new Set(messages.map((message) => message.id)),
         );
-    const projectedEvents = detailEvents.map(projectStoredEvent);
     // Keep the main event window bounded. Only fetch older, scoped tool
     // activities when a long history can have split a start/result pair.
     const oldestRecent = events.at(-1);
     const harnessTurnIds = messageTurns
       .filter((turn) => turn.codexTurnId === null && turn.codexThreadId === null)
       .map((turn) => turn.id);
-    const activityEvents = events.length === CONVERSATION_DETAIL_EVENT_LIMIT && oldestRecent && harnessTurnIds.length
-      ? mergeConversationDetailEvents(detailEvents, await this.prisma.conversationEvent.findMany({
+    const olderActivities = events.length === CONVERSATION_DETAIL_EVENT_LIMIT && oldestRecent && harnessTurnIds.length
+      ? await this.prisma.conversationEvent.findMany({
           where: {
             conversationId,
             turnId: { in: harnessTurnIds },
             visibility: visibleEventScope.visibility,
             sequenceNo: { lt: oldestRecent.sequenceNo },
-            eventType: { in: ["conversation.tool.started", "conversation.tool.completed"] },
+            eventType: { in: ["conversation.tool.started", "conversation.tool.completed", "conversation.harness.activity"] },
           },
           orderBy: { sequenceNo: "desc" },
-          take: maxHarnessToolEvents - events.length,
-        }))
-      : detailEvents;
+          take: 2 * maxHarnessToolEvents - events.length,
+        })
+      : [];
+    const activityEvents = olderActivities.length ? mergeConversationDetailEvents(detailEvents, olderActivities) : detailEvents;
+    const projectedEvents = mergeConversationDetailEvents(
+      detailEvents, olderActivities.filter(event => event.eventType === "conversation.harness.activity"),
+    ).map(projectStoredEvent);
     return {
       conversation: {
         ...projectConversation(
@@ -8269,14 +8314,7 @@ export class ConversationService {
               projectionTurnId,
               ownerId,
             );
-            assertMatchingStartOperation(active, operation);
-            if (
-              operation?.status === "starting" ||
-              operation?.status === "succeeded"
-            ) {
-              this.trackAcceptedStartRecovery(projectionTurnId);
-              return startReceipt(projectionTurnId, "starting");
-            }
+            return await this.projectAcceptedStart(active, operation);
           }
           throw new RunnerStartOperationUncertainError();
         }
@@ -8544,7 +8582,7 @@ export class ConversationService {
         throw new RunnerStartOperationUncertainError();
       }
 
-      let runnerTurn: StartedRunnerTurn | undefined;
+      let runnerAccepted = false;
       if (checkedModelTransitionSource === undefined) {
         checkedModelTransitionSource =
           await this.modelTransitionSourceForIntent(
@@ -8578,14 +8616,14 @@ export class ConversationService {
         if (returnWhenAccepted) {
           assertUserRuntimeLeaseCurrent();
           bindTaskLatency({ conversationId, turnId: projectionTurnId });
-          await measureTaskStage("runner_accept", () => this.runner.acceptStartTurn(runnerStartInput, runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath)));
-          this.trackAcceptedStartRecovery(projectionTurnId);
-          return startReceipt(projectionTurnId, "starting");
+          const operation = await measureTaskStage("runner_accept", () => this.runner.acceptStartTurn(runnerStartInput, runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath)));
+          runnerAccepted = true;
+          return await this.projectAcceptedStart(startIntent, operation);
         }
 
         assertUserRuntimeLeaseCurrent();
         const startedTurn = await this.runner.startTurn(runnerStartInput);
-        runnerTurn = startedTurn;
+        runnerAccepted = true;
         startIntent = await this.recordSucceededStartIntent(
           startIntent,
           startedTurn,
@@ -8609,7 +8647,7 @@ export class ConversationService {
         return projectTurn(turn);
       } catch (error) {
         if (
-          !runnerTurn &&
+          !runnerAccepted &&
           !(error instanceof RunnerStartOperationUncertainError)
         ) {
           let releasing: TurnStartIntent;

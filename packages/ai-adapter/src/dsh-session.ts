@@ -1,3 +1,4 @@
+import { harnessModelLimits } from "./model-limits.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants } from "node:fs";
@@ -74,6 +75,7 @@ const settingsSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
+  maxOutputTokens: modelContextWindowSchema.optional(),
   reasoningEffort: reasoningEffortSchema,
   /** The owner's toolchain for DSH's builtin bash, read, write, and search tools. */
   toolEnvironment: z.strictObject({
@@ -142,6 +144,16 @@ export async function openDshTurn(input: OpenDshSessionInput) {
           prompt, model, tools: [], skills: [], abortSignal: input.signal,
           emit(part) {
             switch (part.type) {
+              case "finish-step":
+                emit({ type: "finish-step" });
+                break;
+              case "reasoning-start":
+              case "reasoning-end":
+                emit({ type: part.type, id: part.id });
+                break;
+              case "reasoning-delta":
+                emit({ type: part.type, id: part.id, delta: part.delta });
+                break;
               case "stream-start":
               case "text-delta":
               case "tool-call":
@@ -151,7 +163,8 @@ export async function openDshTurn(input: OpenDshSessionInput) {
                 emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, outcome: part.isError ? "failed" : "completed" });
                 break;
               case "finish":
-                emit({ type: "finish", finishReason: part.finishReason.unified });
+                emit({ type: "finish", finishReason: part.finishReason.unified,
+                  ...(part.finishReason.raw ? { rawFinishReason: part.finishReason.raw } : {}) });
                 break;
               case "error":
               case "tool-approval-request":
@@ -538,15 +551,14 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
 }
 
 function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
-  const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
+  const { model, gatewayBaseUrl, reasoningEffort } = settings;
   const { workspace } = settings;
   const plan = settings.collaborationMode === "plan";
   const reasoningEfforts = Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
     name: id,
-    contextWindow: contextWindow ?? 128_000,
-    maxTokens: 16_384,
+    ...harnessModelLimits(settings),
     input: ["text"],
     reasoningEfforts,
   }));

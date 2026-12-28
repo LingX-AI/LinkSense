@@ -1,3 +1,4 @@
+import { reusableTurn, type HarnessTurnResult } from "./turn-result.js";
 import { createHash } from "node:crypto";
 
 import { toolActivityKind } from "@linksense/ai-adapter/harness-events";
@@ -5,12 +6,15 @@ import { z } from "zod";
 
 import {
   AI_HARNESS_TURN_FAILED,
+  AI_HARNESS_OUTPUT_LIMIT,
+  AI_HARNESS_NO_OUTPUT,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   aiHarnessKindSchema,
   harnessToolActivitySchema,
   harnessToolItemPrefix,
   runnerHarnessUsageSchema,
   type AiHarnessKind,
+  type HarnessActivity,
   type HarnessGoalOutcome,
   type HarnessToolOutcome,
   type HarnessToolPreview,
@@ -23,7 +27,7 @@ import type {
   RunnerEventOutboxDeliveryInput,
   RunnerEventOutboxEntry,
 } from "../workspace/event-outbox.js";
-import { harnessTextChunks, toolCallKey } from "./protocol.js";
+import { harnessTextChunks, maxHarnessDeltaCharacters, toolCallKey } from "./protocol.js";
 
 const terminalStatusSchema = z.enum(["completed", "interrupted", "failed"]);
 type TerminalStatus = z.infer<typeof terminalStatusSchema>;
@@ -35,6 +39,7 @@ const durableProjectionStateSchema = z.strictObject({
   turnId: z.uuid(),
   submissionId: z.string().min(1).max(240).nullable(),
   confirmedText: z.string().max(10_000_000),
+  activityIndex: z.number().int().positive().optional(),
   accountedTextDeliveryIds: z.array(z.uuid()).max(100_000),
   tools: z.record(
     z.string(),
@@ -49,6 +54,7 @@ const durableProjectionStateSchema = z.strictObject({
     .strictObject({
       deliveryId: z.uuid(),
       status: terminalStatusSchema,
+      reusable: z.literal(true).optional(),
     })
     .nullable(),
   usageDeliveryIds: z.array(z.uuid()).max(10_000),
@@ -59,6 +65,7 @@ export interface DurableEventProjectionSink {
   publishBatchWithDeliveryIds(
     conversationId: string,
     deliveries: readonly RunnerEventOutboxDeliveryInput[],
+    persistWatermark?: () => Promise<void>,
   ): Promise<void>;
   readDurableProjection(
     conversationId: string,
@@ -81,6 +88,46 @@ export type DurableTurnProjectorOptions = {
   bindingLeaseEpoch?: number | undefined;
   sink: DurableEventProjectionSink;
 };
+
+/**
+ * Start writing on the first delta. While storage is busy only the latest
+ * cumulative prefix needs to wait: the projector derives its unconfirmed suffix.
+ * Backpressure bounds read-ahead to one chunk plus the current SDK part.
+ */
+export class DurableTextBuffer {
+  private fullText = "";
+  private submittedLength = 0;
+  private writing: Promise<void> | undefined;
+
+  constructor(
+    private readonly write: (prefix: string) => Promise<void>,
+    private readonly onFailure: () => void,
+  ) {}
+
+  append(delta: string): Promise<void> | undefined {
+    if (!delta) return;
+    this.fullText += delta;
+    if (!this.writing) {
+      this.writing = this.drain();
+      // A blocked reader must also wake on a failed write. Keep the original
+      // rejection for the next boundary so a failed draft cannot finish.
+      void this.writing.catch(this.onFailure);
+    }
+    if (this.fullText.length - this.submittedLength >= maxHarnessDeltaCharacters) return this.writing;
+  }
+
+  flush(): Promise<void> | undefined {
+    return this.writing;
+  }
+
+  private async drain(): Promise<void> {
+    while (this.submittedLength < this.fullText.length) {
+      this.submittedLength = this.fullText.length;
+      await this.write(this.fullText);
+    }
+    this.writing = undefined;
+  }
+}
 
 /** Stable RFC 4122-shaped UUID derived from a semantic durable projection key. */
 export function durableDeliveryId(key: string): string {
@@ -155,12 +202,16 @@ export class DurableTurnProjector {
     return this.state.terminal?.status ?? null;
   }
 
+  get reusable(): boolean {
+    return this.terminalStatus === "completed" || this.state.terminal?.reusable === true;
+  }
+
   snapshot(): DurableProjectionState {
     return durableProjectionStateSchema.parse(this.state);
   }
 
   /** Adds only the suffix beyond the already confirmed text prefix. */
-  async pushText(fullText: string): Promise<void> {
+  async pushText(fullText: string, itemId = this.state.turnId): Promise<void> {
     this.assertOpen();
     if (this.state.completedMessageDeliveryId || this.state.terminal) return;
     const confirmed = this.state.confirmedText;
@@ -186,21 +237,36 @@ export class DurableTurnProjector {
           ...this.bindingEpochField(),
           eventType: "conversation.message.delta",
           visibility: "user_visible",
-          payload: { schema_version: 1, item_id: this.state.turnId, delta },
+          payload: { schema_version: 1, item_id: itemId, delta },
         },
       });
       start = end;
       if (batch.length === RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT || end === fullText.length) {
         const deliveries = batch.splice(0);
-        await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, deliveries);
-        this.state.accountedTextDeliveryIds.push(...deliveries.map(entry => entry.deliveryId));
-        this.state.confirmedText = fullText.slice(0, end);
-        await this.persist();
+        await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, deliveries, async () => {
+          this.state.accountedTextDeliveryIds.push(...deliveries.map(entry => entry.deliveryId));
+          this.state.confirmedText = fullText.slice(0, end);
+          await this.persist();
+        });
       }
     }
   }
 
-  async toolStarted(rawId: string, toolName: string, preview?: HarnessToolPreview): Promise<void> {
+  async activity(payload: HarnessActivity): Promise<void> {
+    this.assertOpen();
+    if (this.state.terminal || this.state.completedMessageDeliveryId || payload.index <= (this.state.activityIndex ?? 0)) return;
+    const deliveryId = durableDeliveryId(`activity:${this.identity()}:${payload.index}`);
+    const event: RunnerHarnessTurnEvent = {
+      harness: this.options.harness, turnId: this.state.turnId,
+      runtimeGeneration: this.state.runtimeGeneration, ...this.bindingEpochField(),
+      eventType: "conversation.harness.activity", visibility: "user_collapsed", payload,
+    };
+    await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
+    this.state.activityIndex = payload.index;
+    await this.persist();
+  }
+
+  async toolStarted(rawId: string, toolName: string, preview?: HarnessToolPreview, step?: number): Promise<void> {
     const toolCallId = toolCallKey(rawId);
     this.assertOpen();
     const existing = this.state.tools[toolCallId];
@@ -214,7 +280,7 @@ export class DurableTurnProjector {
       ...this.bindingEpochField(),
       eventType: "conversation.tool.started",
       visibility: "user_visible",
-      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity, ...(preview ? { preview } : {}) },
+      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity, ...(step ? { step } : {}), ...(preview ? { preview } : {}) },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
     this.state.tools[toolCallId] = { activity, started: true, completed: false };
@@ -263,7 +329,7 @@ export class DurableTurnProjector {
   }
 
   /**
-   * Includes the final message (only for completed turns) and emits the terminal
+   * Includes the final or explicitly partial message and emits the terminal
    * status once. A turn that already reached a terminal state is never changed.
    */
   async complete(
@@ -271,19 +337,24 @@ export class DurableTurnProjector {
     status: TerminalStatus,
     options: {
       streamText?: boolean;
+      itemId?: string;
       goalOutcome?: HarnessGoalOutcome | undefined;
       modelFailure?: ModelGatewayFailureCode | undefined;
+      result?: HarnessTurnResult | undefined;
     } = {},
   ): Promise<boolean> {
     this.assertOpen();
     if (this.state.terminal) {
       return this.state.terminal.status === status;
     }
-    if (status === "completed" && finalText !== null && this.state.completedMessageDeliveryId === null) {
+    const result = options.result?.status === status ? options.result : undefined;
+    const partial = result?.failure === AI_HARNESS_OUTPUT_LIMIT;
+    if ((status === "completed" || partial || reusableTurn(result)) && finalText !== null && this.state.completedMessageDeliveryId === null) {
       // A retraction replaces the draft through message.completed. Only an
       // extension of the confirmed prefix can also be emitted as a delta.
-      if (options.streamText !== false && finalText.startsWith(this.state.confirmedText)) {
-        await this.pushText(finalText);
+      const segmented = options.itemId !== undefined && options.itemId !== this.state.turnId;
+      if (!segmented && options.streamText !== false && finalText.startsWith(this.state.confirmedText)) {
+        await this.pushText(finalText, options.itemId);
       }
       const deliveryId = durableDeliveryId(`message-completed:${this.identity()}:${this.state.turnId}`);
       const event: RunnerHarnessTurnEvent = {
@@ -293,11 +364,12 @@ export class DurableTurnProjector {
         ...this.bindingEpochField(),
         eventType: "conversation.message.completed",
         visibility: "user_visible",
-        payload: { schema_version: 1, item_id: this.state.turnId, text: finalText },
+        payload: { schema_version: 1, item_id: options.itemId ?? this.state.turnId, text: finalText, ...(partial ? { partial: true } : {}) },
       };
       await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
       this.state.completedMessageDeliveryId = deliveryId;
-      this.state.confirmedText = finalText;
+      // The replay cursor covers all streamed segments, including commentary.
+      if (!segmented) this.state.confirmedText = finalText;
       await this.persist();
     }
     const terminalDeliveryId = durableDeliveryId(`status:${this.identity()}:${status}`);
@@ -312,14 +384,16 @@ export class DurableTurnProjector {
         schema_version: 1,
         turn_status: status,
         ...(status === "completed" && options.goalOutcome ? { goal_outcome: options.goalOutcome } : {}),
-        ...(status === "failed" ? { error_code: options.modelFailure ?? AI_HARNESS_TURN_FAILED } : {}),
+        ...(result ? { finish_reason: result.reason } : {}),
+        ...(partial && reusableTurn(result) ? { can_continue: true } : {}),
+        ...(status === "failed" ? { error_code: result?.failure ?? options.modelFailure ?? AI_HARNESS_TURN_FAILED } : {}),
       },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{
       deliveryId: terminalDeliveryId,
       event: terminalEvent,
     }]);
-    this.state.terminal = { deliveryId: terminalDeliveryId, status };
+    this.state.terminal = { deliveryId: terminalDeliveryId, status, ...(reusableTurn(result) ? { reusable: true } : {}) };
     await this.persist();
     return true;
   }
@@ -352,6 +426,8 @@ export class DurableTurnProjector {
 
   private async reconcilePendingOutbox(): Promise<void> {
     const pending = await this.options.sink.listPendingEvents(this.options.conversationId);
+    if (!pending.length) return;
+    const accounted = new Set(this.state.accountedTextDeliveryIds);
     let changed = false;
     for (const entry of pending) {
       const event = entry.event;
@@ -363,8 +439,15 @@ export class DurableTurnProjector {
       ) continue;
       const deliveryId = entry.deliveryId.toLowerCase();
       switch (event.eventType) {
+        case "conversation.harness.activity":
+          if (event.payload.index > (this.state.activityIndex ?? 0)) {
+            this.state.activityIndex = event.payload.index;
+            changed = true;
+          }
+          break;
         case "conversation.message.delta":
-          if (!this.state.accountedTextDeliveryIds.includes(deliveryId)) {
+          if (!accounted.has(deliveryId)) {
+            accounted.add(deliveryId);
             this.state.confirmedText += event.payload.delta;
             this.state.accountedTextDeliveryIds.push(deliveryId);
             changed = true;
@@ -373,7 +456,7 @@ export class DurableTurnProjector {
         case "conversation.message.completed":
           if (this.state.completedMessageDeliveryId === null) {
             this.state.completedMessageDeliveryId = deliveryId;
-            this.state.confirmedText = event.payload.text;
+            if (event.payload.item_id === this.state.turnId) this.state.confirmedText = event.payload.text;
             changed = true;
           }
           break;
@@ -403,7 +486,10 @@ export class DurableTurnProjector {
         }
         case "conversation.status.changed":
           if (this.state.terminal === null) {
-            this.state.terminal = { deliveryId, status: event.payload.turn_status };
+            this.state.terminal = {
+              deliveryId, status: event.payload.turn_status,
+              ...(event.payload.can_continue || event.payload.error_code === AI_HARNESS_NO_OUTPUT ? { reusable: true } : {}),
+            };
             changed = true;
           }
           break;

@@ -1,11 +1,13 @@
+import { harnessLimitReasonSchema, type HarnessFinishReason } from "@linksense/shared";
 import { createWriteStream } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import { harnessModelFailure, toolActivityKind } from "@linksense/ai-adapter/harness-events";
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { coreMcpServerKey, maxHarnessToolEvents, type HarnessToolActivity, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
+import { coreMcpServerKey, maxHarnessToolEvents, type HarnessPlan, type HarnessToolActivity, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
 
+import { harnessPlan } from "./timeline.js";
 import { harnessToolPreview } from "./tool-preview.js";
 import {
   harnessChildInputSchema,
@@ -29,6 +31,7 @@ let acceptCommand: (command?: Command) => void = () => undefined;
 const commandReady = new Promise<Command | undefined>((resolve) => { acceptCommand = resolve; });
 let submitSteer: ((text: string) => PromiseLike<void>) | undefined;
 let streaming = false;
+let outputLimited = false;
 let promptEnded = false;
 const frames = readHarnessFrames(Readable.from(process.stdin));
 const abortOnSignal = () => controller.abort();
@@ -38,7 +41,7 @@ try {
   const first = harnessChildInputSchema.parse((await frames.next()).value);
   if (first.type !== "open") throw new Error("Unexpected first harness frame");
   const {
-    harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, toolEnvironment,
+    harness, contextWindow, maxOutputTokens, resumeFrom, bootstrapDir, startupProbe, toolEnvironment,
     readableAttachmentPaths, collaborationMode, goal, disableBuiltinTools, validateWorkDirSkills,
     instructions, modelAutoCompactTokenLimit, ...configuration
   } = first;
@@ -50,6 +53,10 @@ try {
       if (!started && (message.type === "prompt" || message.type === "compact")) {
         started = true;
         acceptCommand(message);
+        continue;
+      }
+      if (started && message.type === "output-limit") {
+        outputLimited = message.active;
         continue;
       }
       if (
@@ -94,6 +101,7 @@ try {
     ...(readableAttachmentPaths === undefined ? {} : { readableAttachmentPaths }),
     ...(startupProbe ? {} : { nativeHistoryPath: join(configuration.runtimeHome, harnessNativeHistoryFile) }),
     ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
     ...(resumeFrom === undefined ? {} : { resumeFrom }),
     signal,
   };
@@ -169,7 +177,7 @@ try {
       let pendingWrites = Promise.resolve();
       let pendingCharacters = 0;
       let textCharacters = 0;
-      let finished = false;
+      let finishReason: HarnessFinishReason | undefined;
       let failed = false;
       let toolEvents = 0;
       const reportTool = (
@@ -177,6 +185,7 @@ try {
         status: "started" | HarnessToolOutcome,
         kind: HarnessToolActivity,
         preview?: HarnessToolPreview,
+        plan?: HarnessPlan,
       ) => {
         if (++toolEvents > maxHarnessToolEvents) {
           failed = true;
@@ -184,7 +193,7 @@ try {
           return;
         }
         pendingWrites = pendingWrites.then(() => writeHarnessFrame(output, {
-          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind, ...(preview ? { preview } : {}),
+          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind, ...(preview ? { preview } : {}), ...(plan ? { plan } : {}),
         })).catch(() => {
           failed = true;
           controller.abort();
@@ -193,10 +202,17 @@ try {
       const emit = (part: HarnessTurnEvent) => {
         if (part.type === "stream-start") {
           streaming = true;
-        } else if (part.type === "text-delta" && !signal.aborted && !failed) {
+        } else if (part.type === "reasoning-start" || part.type === "reasoning-end" || part.type === "finish-step") {
+          pendingWrites = pendingWrites.then(() => writeHarnessFrame(output, part.type === "reasoning-start"
+            ? { type: "reasoning", delta: "", id: toolCallKey(part.id) }
+            : { type: part.type })).catch(() => {
+            failed = true;
+            controller.abort();
+          });
+        } else if ((part.type === "text-delta" || part.type === "reasoning-delta") && !signal.aborted && !failed) {
           const delta = part.delta;
           if (delta.length === 0) return;
-          textCharacters += delta.length;
+          if (part.type === "text-delta") textCharacters += delta.length;
           pendingCharacters += delta.length;
           if (textCharacters > maxHarnessTextCharacters || pendingCharacters > 256 * 1024) {
             failed = true;
@@ -205,7 +221,9 @@ try {
           }
           for (const chunk of harnessTextChunks(delta)) {
             pendingWrites = pendingWrites.then(async () => {
-              await writeHarnessFrame(output, { type: "text", delta: chunk });
+              await writeHarnessFrame(output, {
+                type: part.type === "text-delta" ? "text" : "reasoning", delta: chunk, id: toolCallKey(part.id),
+              });
               pendingCharacters -= chunk.length;
             }).catch(() => {
               failed = true;
@@ -214,14 +232,15 @@ try {
           }
         } else if (part.type === "finish") {
           streaming = false;
-          // A truncated draft is neither an approvable plan nor a decision
-          // to authorize another Goal round, even if it contains a marker.
-          finished = part.finishReason === "stop" ||
-            (part.finishReason === "length" && collaborationMode !== "plan" && !goal);
+          // A sealed native session is resumable even if the answer was cut off.
+          // Only the parent can settle it against the final gateway response.
+          finishReason = harnessLimitReasonSchema.safeParse(part.rawFinishReason).data ??
+            (part.finishReason === "stop" || part.finishReason === "length" ||
+              (part.finishReason === "error" && outputLimited) ? part.finishReason : undefined);
         } else if (part.type === "tool-call") {
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName), harnessToolPreview(part, {
-            workspace: configuration.workspace, codexHome: configuration.runtimeHome,
-          }));
+          const context = { workspace: configuration.workspace, codexHome: configuration.runtimeHome };
+          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName),
+            harnessToolPreview(part, context), harnessPlan(part, context));
         } else if (part.type === "tool-result") {
           reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName));
         }
@@ -229,7 +248,7 @@ try {
       if (command.type === "compact") throw new Error("Harness compaction is not supported");
       submitSteer = session.steer;
       try {
-        await session.stream({ prompt: command.text, emit });
+        await session.stream({ prompt: command.text, emit, isOutputLimited: () => outputLimited });
       } finally {
         streaming = false;
         promptEnded = true;
@@ -237,11 +256,12 @@ try {
       }
       await pendingWrites;
       signal.throwIfAborted();
-      if (!finished || failed) throw new Error("Harness turn did not complete");
+      if (!finishReason || failed) throw new Error("Harness turn did not complete");
       const checkpoint = harnessResumeStateSchema.parse(await session.exportCheckpoint());
       stopped = true;
       const result: HarnessChildOutput = {
         type: "complete",
+        finishReason,
         resumeFrom: checkpoint,
         historyOnDisk: true,
       };

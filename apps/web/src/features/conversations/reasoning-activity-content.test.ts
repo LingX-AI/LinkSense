@@ -59,6 +59,32 @@ function snapshot(sequence: number, content?: string[]): ConversationEvent {
 }
 
 describe("complete reasoning content", () => {
+  it("updates a live Harness reasoning row in place and ignores a replayed preview", () => {
+    const item = (sequence_no: number, text: string, streaming: boolean) => ({
+      type: "conversation.harness.activity",
+      turn_id: "turn",
+      id: "activity-" + sequence_no,
+      sequence_no,
+      created_at: "2026-07-11T08:00:03.000Z",
+      payload: {
+        kind: "reasoning",
+        schema_version: 1,
+        index: sequence_no,
+        item_id: "thought",
+        text,
+        streaming,
+      },
+    })
+    const preview = item(1, "First", true)
+    const completion = item(3, "First\nSecond", false)
+    expect(selectReasoningActivities("turn", [preview], [])).toMatchObject([
+      { content: "First", running: true },
+    ])
+    expect(
+      selectReasoningActivities("turn", [preview], [preview, completion])
+    ).toMatchObject([{ sequence: 1, content: "First\nSecond", running: false }])
+  })
+
   it("does not rescan retained bodies when the ordered stream appends a new delta", () => {
     const readPayload = vi.fn()
     const live = Array.from({ length: 2_000 }, (_, index) => {

@@ -18,7 +18,7 @@ const catalogModelSchema = z.object({
   // Audio and image models report zero context; ignore those values instead of
   // rejecting the whole catalog.
   limit: z
-    .object({ context: z.number().int().nonnegative().nullable().optional() })
+    .object({ context: z.number().int().nonnegative().nullable().optional(), output: z.number().int().nonnegative().nullish().catch(null) })
     .nullable()
     .optional(),
   reasoning_options: z
@@ -45,10 +45,15 @@ export type CatalogModel = Readonly<{
   name: string | null
   canonicalId: string | null
   contextWindow: number | null
+  maxOutputTokens?: number
   reasoningProfile: ModelReasoningProfile | null
 }>
 
 export interface ModelCatalog {
+  resolveOutputLimits(
+    provider: ModelServiceProvider,
+    models: readonly { id: string; display_name: string }[]
+  ): Promise<ReadonlyMap<string, number>>
   resolveContextWindows(
     provider: ModelServiceProvider,
     models: readonly { id: string; display_name: string }[]
@@ -91,6 +96,7 @@ export function parseModelsDevCatalog(
           model.data.limit.context > 0
             ? model.data.limit.context
             : null,
+        ...(model.data.limit?.output ? { maxOutputTokens: model.data.limit.output } : {}),
         reasoningProfile: reasoningProfileFrom(model.data.reasoning_options),
       })
     }
@@ -209,6 +215,16 @@ export function createModelsDevModelCatalog(
   }
 
   return {
+    async resolveOutputLimits(provider, models) {
+      if (!models.length) return new Map()
+      const candidates = await candidatesFor(provider)
+      const limits = new Map<string, number>()
+      for (const model of models) {
+        const limit = resolveCatalogValue(candidates ?? [], model, candidate => candidate.maxOutputTokens ?? null, String)
+        if (limit !== null) limits.set(model.id, limit)
+      }
+      return limits
+    },
     async resolveContextWindows(provider, models) {
       if (models.length === 0) return new Map()
       const candidates = await candidatesFor(provider)

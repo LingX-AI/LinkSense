@@ -309,6 +309,7 @@ export type StartTurnInput = {
     pricing?: ModelTokenPricing;
     modelContextWindow?: number;
     modelAutoCompactTokenLimit?: number;
+    maxOutputTokens?: number;
     supportsImageInput?: boolean;
     memoryExtraction?: MemoryExtractionRuntime;
     privacyMasking?: PrivacyMaskingRuntime;

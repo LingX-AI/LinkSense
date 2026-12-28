@@ -54,10 +54,14 @@ const chatProbeReplySchema = z.object({
     finish_reason: z.enum(["stop", "length"]).nullable().optional(),
   })),
 }).refine(({ choices }) => choices.some((choice) => choice.message.content?.trim()))
+// A missing or non-positive optional capability must not hide the other models in the channel.
+const discoveredOutputLimit = modelContextWindowSchema.optional().catch(undefined)
 const metadataModelSchema = z.object({
   id: modelIdentifierSchema,
   name: z.string().optional(),
   display_name: z.string().optional(),
+  max_output_tokens: discoveredOutputLimit,
+  max_completion_tokens: discoveredOutputLimit,
   max_model_len: modelContextWindowSchema.nullable().optional(),
   context_window: modelContextWindowSchema.nullable().optional(),
   context_length: modelContextWindowSchema.nullable().optional(),
@@ -76,6 +80,7 @@ const googleModelListSchema = z.object({
     name: z.string(),
     displayName: z.string().optional(),
     inputTokenLimit: modelContextWindowSchema.optional(),
+    outputTokenLimit: discoveredOutputLimit,
     supportedGenerationMethods: z.array(z.string()).optional(),
   })).max(10_000),
   nextPageToken: z.string().optional(),
@@ -241,6 +246,7 @@ export function parseModelDiscovery(
         id: model.name.replace(/^models\//u, ""),
         display_name: displayName(model.displayName, model.name.replace(/^models\//u, "")),
         context_window: model.inputTokenLimit ?? null,
+        ...(model.outputTokenLimit ? { max_output_tokens: model.outputTokenLimit } : {}),
         supports_image_input: null,
       }))
     hasMore = Boolean(parsed.nextPageToken)
@@ -249,6 +255,8 @@ export function parseModelDiscovery(
     models = parsed.data.map((model) => ({
       id: model.id,
       display_name: displayName(model.display_name ?? model.name, model.id),
+      ...((model.max_output_tokens ?? model.max_completion_tokens) !== undefined
+        ? { max_output_tokens: model.max_output_tokens ?? model.max_completion_tokens } : {}),
       context_window: model.max_model_len ?? model.context_window ?? model.context_length ?? model.max_context_length ?? model.max_input_tokens ?? null,
       supports_image_input: model.supports_image_input ?? model.capabilities?.image_input?.supported ??
         (model.architecture?.input_modalities ? model.architecture.input_modalities.includes("image") : null),

@@ -1,3 +1,4 @@
+import { harnessModelLimits } from "./model-limits.js";
 import { HarnessCapabilityUnsupportedError } from "@ai-sdk/harness";
 import type { HarnessV2 } from "@ai-sdk/harness";
 import type { Context, ToolSet } from "@ai-sdk/provider-utils";
@@ -24,6 +25,7 @@ export const DURABLE_PI_AGENT_ID = "linksense-pi-v1";
 
 export type DurablePiSessionContext = DurableHarnessSessionContextBase & {
   readonly contextWindow?: number | undefined;
+  readonly maxOutputTokens?: number | undefined;
 };
 export type DurablePiCallOptions = { sessionId: string };
 export type DurablePiAgent = DurableHarnessAgent;
@@ -61,8 +63,7 @@ export function createDurablePiAgent(options: {
               reasoning: true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
               input: ["text"],
-              contextWindow: context.contextWindow ?? 128_000,
-              maxTokens: 16_384,
+              ...harnessModelLimits(context),
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],
           },
@@ -128,7 +129,6 @@ export async function openPiSession(
     gatewayBaseUrl,
     gatewayToken,
     model,
-    contextWindow,
     reasoningEffort,
   } = configuration;
   if (reasoningEffort === "ultra") {
@@ -169,8 +169,7 @@ export async function openPiSession(
               reasoning: true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
               input: ["text"],
-              contextWindow: contextWindow ?? 128_000,
-              maxTokens: 16_384,
+              ...harnessModelLimits(configuration),
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],
           },

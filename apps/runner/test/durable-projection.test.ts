@@ -2,16 +2,19 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RunnerHarnessTurnEvent, RunnerHarnessUsage } from "@linksense/shared";
 
 import { HttpRunnerEventSink } from "../src/event-sink.js";
 import {
+  DurableTextBuffer,
   DurableTurnProjector,
   durableDeliveryId,
 } from "../src/harness/durable-projection.js";
 import type { RunnerEventOutboxDeliveryInput } from "../src/workspace/event-outbox.js";
+import { maxHarnessDeltaCharacters } from "../src/harness/protocol.js";
+import { deferred } from "./deferred.js";
 import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
 
 const conversationId = "01900000-0000-7000-8000-000000000011";
@@ -26,6 +29,24 @@ afterEach(async () => {
 });
 
 describe("durable AI SDK turn projection", () => {
+  it("deduplicates a replayed reasoning boundary before and after outbox delivery", async () => {
+    const { sink, delivered } = await fixture();
+    const options = { conversationId, harness: "pi" as const, runtimeGeneration, turnId, sink };
+    const payload = { schema_version: 1, index: 1, kind: "reasoning", item_id: "thought-1", streaming: false, text: "Looking up results" } as const;
+    const projector = await DurableTurnProjector.open(options);
+    await projector.activity(payload);
+    const restarted = await DurableTurnProjector.open(options);
+    await restarted.activity(payload);
+    await sink.flushConversation(conversationId, 5_000);
+    const flushed = await DurableTurnProjector.open(options);
+    await flushed.activity(payload);
+    await flushed.activity({ ...payload, index: 2, text: "Next step" });
+    await sink.flushConversation(conversationId, 5_000);
+    expect(delivered.flatMap(batch => batch.events).map(({event}) => event.payload)).toEqual([
+      payload, { ...payload, index: 2, text: "Next step" },
+    ]);
+  });
+
   it("chunks a large restored answer on character boundaries and does not emit its prefix twice", async () => {
     const { sink, delivered } = await fixture();
     const options = { conversationId, harness: "codex" as const, runtimeGeneration, turnId, sink };
@@ -42,6 +63,46 @@ describe("durable AI SDK turn projection", () => {
     expect(chunks.every(chunk => chunk.length <= 16_384 && !/[\uD800-\uDBFF]$/u.test(chunk))).toBe(true);
     expect(chunks.at(-1)).toBe("!");
     expect(chunks.join("")).toBe(text + "!");
+  });
+
+  it("bounds read-ahead and wakes the reader on a failed write without silently retrying", async () => {
+    const gate = deferred<void>();
+    const failure = new Error("disk unavailable");
+    const write = vi.fn(async () => { await gate.promise; throw failure; });
+    const wake = vi.fn();
+    const buffer = new DurableTextBuffer(write, wake);
+    expect(buffer.append("")).toBeUndefined();
+    expect(buffer.append("a")).toBeUndefined();
+    expect(write).toHaveBeenCalledExactlyOnceWith("a");
+    expect(buffer.append("b".repeat(maxHarnessDeltaCharacters - 1))).toBeUndefined();
+    const blocked = buffer.append("c");
+    expect(blocked).toBeInstanceOf(Promise);
+    gate.resolve();
+    await expect(blocked).rejects.toBe(failure);
+    await expect(buffer.flush()).rejects.toBe(failure);
+    expect(wake).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a coalesced range pending when its watermark fails and resumes with different boundaries", async () => {
+    const { sink, delivered, outbox, manager, fakeFetch } = await fixture();
+    const options = { conversationId, harness: "ai-sdk" as const, runtimeGeneration, turnId, sink };
+    const first = await DurableTurnProjector.open(options);
+    await first.pushText("first");
+    await sink.flushConversation(conversationId, 2_000);
+    vi.spyOn(sink, "writeDurableProjection").mockRejectedValueOnce(new Error("disk unavailable"));
+    await expect(first.pushText("first合并🚲")).rejects.toThrow("disk unavailable");
+    await sink.close();
+    expect(await outbox.list(conversationId)).toMatchObject([{ event: { payload: { delta: "合并🚲" } } }]);
+    const resumed = new HttpRunnerEventSink("http://api.local", "shared-secret", manager, { fetch: fakeFetch });
+    const next = await DurableTurnProjector.open({ ...options, sink: resumed });
+    await next.pushText("first合");
+    await next.pushText("first合并🚲tail");
+    await resumed.flushConversation(conversationId, 2_000);
+    await resumed.close();
+    const text = delivered.flatMap(batch => batch.events).flatMap(({ event }) =>
+      event.eventType === "conversation.message.delta" ? [event.payload.delta] : []);
+    expect(text).toEqual(["first", "合并🚲", "tail"]);
   });
 
   it("keeps long tool ids distinct across restarts and handles reserved object keys", async () => {
@@ -253,5 +314,5 @@ async function fixture() {
   });
   const { RunnerEventOutboxStore } = await import("../src/workspace/event-outbox.js");
   const outbox = new RunnerEventOutboxStore(manager);
-  return { manager, sink, delivered, outbox };
+  return { manager, sink, delivered, outbox, fakeFetch };
 }

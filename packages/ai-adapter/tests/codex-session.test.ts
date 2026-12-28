@@ -35,6 +35,9 @@ vi.mock("@ai-sdk/harness/agent", () => ({
       mockState.prompts.push(input.prompt);
       return {
         fullStream: (async function* () {
+          yield { type: "reasoning-start", id: "summary" };
+          yield { type: "reasoning-delta", id: "summary", text: "Checking files", providerMetadata: { signature: "private" } };
+          yield { type: "reasoning-end", id: "summary" };
           yield { type: "text-delta", id: "answer", text: "codex-answer" };
           yield {
             type: "finish",
@@ -124,6 +127,8 @@ it("runs the official Codex V2 harness with gateway auth, tools, and steering", 
     await turn;
     expect(mockState.prompts).toEqual(["hello"]);
     expect(mockState.steerPrompts).toEqual(["change direction"]);
+    expect(parts).toContainEqual({ type: "reasoning-delta", id: "summary", delta: "Checking files" });
+    expect(parts).toContainEqual({ type: "reasoning-end", id: "summary" });
     expect(parts).toContainEqual({
       type: "text-delta",
       id: "answer",

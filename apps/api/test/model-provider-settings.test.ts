@@ -26,6 +26,24 @@ const noModelMetadata: ModelProviderMetadataClient = {
 }
 
 describe("ModelProviderSettingsService", () => {
+  it.each([8192, 65536])("persists a channel budget of %i and caps it at the model output limit", async (limit) => {
+    const database = inMemoryDatabase()
+    const metadata = {
+      ...noModelMetadata,
+      readCatalogOutputLimits: async () => new Map([["model-a", 32768]]),
+    }
+    const service = new ModelProviderSettingsService(database.prisma, testConfig(), metadata)
+    const model = { ...pricedModel("model-a", ["medium"], "medium"), max_output_tokens: limit }
+    const saved = await service.update(ACTOR_ID, {
+      expected_revision: 0, default_model: "model-a",
+      providers: [provider("primary", "https://models.example.test/v1", [model], "native_responses", "test-key")],
+    }, {})
+    expect(saved.providers[0]?.models[0]).toMatchObject({ max_output_tokens: limit })
+    const reloaded = new ModelProviderSettingsService(database.prisma, testConfig(), metadata)
+    await expect(reloaded.resolveRuntimeForSelection("model-a", "medium"))
+      .resolves.toMatchObject({ provider: { maxOutputTokens: Math.min(limit, 32768) } })
+  })
+
   it("persists a channel's test model independently and preserves it when an older update omits it", async () => {
     const database = inMemoryDatabase()
     const service = new ModelProviderSettingsService(database.prisma, testConfig(), noModelMetadata)
@@ -1004,6 +1022,7 @@ describe("ModelProviderSettingsService", () => {
       const service = new ModelProviderSettingsService(database.prisma, config, {
         readContextWindows: async () => new Map(),
         readCatalogContextWindows: async () => new Map([["existing", 1_000_000]]),
+        readCatalogOutputLimits: async () => new Map([["existing", 393_216]]),
         readCatalogReasoningProfiles: async () => new Map([["existing", profile]]),
       })
       const stored = database.settingsJson()
@@ -1024,7 +1043,7 @@ describe("ModelProviderSettingsService", () => {
         }
         await expect(service.resolveRuntimeForSelection("existing", "minimal"))
           .resolves.toMatchObject({
-            reasoningEffort: "minimal", provider: { modelContextWindow: 1_000_000 },
+            reasoningEffort: "minimal", provider: { modelContextWindow: 1_000_000, maxOutputTokens: 393_216 },
           })
         await expect(service.resolveRuntimeForSelection("existing", "medium"))
           .rejects.toMatchObject({ code: "MODEL_SELECTION_INVALID" })

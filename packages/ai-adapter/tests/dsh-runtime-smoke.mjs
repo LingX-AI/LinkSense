@@ -23,11 +23,14 @@ assert.equal(manifest.engines.node, installed.engines.node, "Dev Host must check
 const root = await mkdtemp(join(tmpdir(), "linksense-dsh-test-"));
 const workspace = installedWorkspace ?? join(root, "workspace");
 const sessionId = randomUUID();
-const tokens = Array.from({ length: 21 }, () => randomBytes(32).toString("base64url"));
+const tokens = Array.from({ length: 24 }, () => randomBytes(32).toString("base64url"));
 // The session lease that owns each provider request, in request order.
-const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 17, 17, 18, 19, 20, 20, 20, 20];
+const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 17, 17, 18, 19, 20, 20, 20, 20, 21, 22, 23];
 const requests = [];
 const turnAbort = new AbortController();
+// One provider burst exceeds both the former 1,024 pending frame limit and
+// one Runner text event. Exercise the real ACP transport and cold resume.
+const burst = Array.from({ length: 4_500 }, (_, index) => `片${index}🚀`);
 const finishFirstResponse = Promise.withResolvers();
 const firstText = Promise.withResolvers();
 const heldText = Promise.withResolvers();
@@ -72,6 +75,7 @@ const server = createServer(async (request, response) => {
     assert(request.headers.authorization === `Bearer ${tokens[session]}`,
       "DSH did not use the authorized fixture lease");
     assert.equal(body.model, models[session]);
+    if (session >= 21) assert.equal(body.max_output_tokens, 32768);
     assert.equal(body.reasoning?.effort, efforts[session]);
     const toolNames = (body.tools ?? []).map((tool) => tool.name ?? tool.function?.name);
     assert(!toolNames.includes("exit_plan_mode"), "a resumed agent cannot approve its own plan");
@@ -188,6 +192,7 @@ const server = createServer(async (request, response) => {
       });
     }
     if (index === 31) assert(lastToolResult().includes(writtenFile), "apply_patch must report the updated file");
+    if (index === 3) return await writeResponse(response, body.model, index, burst.join(""), false);
     if (index === 5) writeToolResponse(response, body.model, unknownTool);
     else await writeResponse(response, body.model, index, index === 9 ? "tool reply" : index === 11 ? "core reply" : hold ? "partial" : `reply ${index}`, hold);
     if (hold) requestHeld.resolve();
@@ -248,6 +253,10 @@ try {
   const firstDshPid = await readDshPid(firstBridge.pid);
   assert.ifError(providerError);
   assert.equal(streamedText(first.parts), "reply 0");
+  const thoughts = first.parts.filter(({ type }) => type === "reasoning-delta");
+  assert.equal(thoughts.map(({ delta }) => delta).join("").trim(), "Checking inputs.");
+  assert(first.parts.findIndex(part => part.type === "reasoning-delta") <
+    first.parts.findIndex(part => part.type === "text-delta"), "DSH reasoning must precede its visible text");
   await assertWorkspaceContext(0, workspace);
   assert.equal(first.parts.at(-1)?.type, "finish");
   const checkpoint = await active.session.doStop();
@@ -308,9 +317,9 @@ try {
 
   active = await openDshSession({ ...await options(3), resumeFrom: latest });
   const next = await prompt("new prompt after cancellation");
-  await bounded(next.result.done);
+  await bounded(next.result.done, "DSH did not finish a burst of streamed text");
   assert.ifError(providerError);
-  assert.equal(streamedText(next.parts), "reply 3");
+  assert.equal(streamedText(next.parts), burst.join(""));
   assertHistory(3, [
     "first prompt", "reply 0", "second prompt", "reply 1", "new prompt after cancellation",
     // The DSH agent records the model change as a model-facing context notice.
@@ -485,10 +494,25 @@ try {
   assert.deepEqual(search.parts.filter((part) => part.type === "tool-result" && !part.isError).map((part) => part.toolName),
     ["glob", "grep", "apply_patch"]);
   assert.equal(streamedText(search.parts), "reply 31");
-  await active.session.doStop();
+  saved = await active.session.doStop();
+  for (const session of [21, 22, 23]) {
+    active = await openDshSession({
+      ...await options(session), ...modes, resumeFrom: saved, maxOutputTokens: 32768, contextWindow: 131072,
+    });
+    const step = await prompt(["partial fixture", "continue after partial", "continue after reasoning"][session - 21]);
+    try { await bounded(step.result.done); } finally { assert.ifError(providerError); }
+    const finish = step.parts.findLast(part => part.type === "finish")?.finishReason;
+    assert.equal(finish?.unified, session === 23 ? "stop" : "length", JSON.stringify(finish));
+    assert.equal(streamedText(step.parts), session === 22 ? "" : "reply " + (session + 11));
+    saved = await active.session.doStop();
+    assert.equal(requests.length, session + 12, "truncation must not resubmit a prompt");
+  }
+  assert(JSON.stringify(requests[33]).includes("reply 32"), "partial answer missing on resume");
+  assert(JSON.stringify(requests[34]).includes("continue after partial"), "reasoning-only request lost");
+  assert.equal((await readFile(join(movedWorkspace, writtenFile), "utf8")).trimEnd(), "patched");
   assert.equal(requests.length, requestSession.length);
 
-  process.stdout.write(`DSH runtime smoke passed: native Plan and Goal, cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write, bash, glob, grep and apply_patch tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
+  process.stdout.write(`DSH runtime smoke passed: truncated reply and reasoning-only resume, native Plan and Goal, cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write, bash, glob, grep and apply_patch tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {
   turnAbort.abort();
   finishFirstResponse.resolve();
@@ -597,24 +621,41 @@ async function writeResponse(response, model, index, text, hold) {
   const item = {
     id: `msg_fixture_${index}`, type: "message", role: "assistant", status: "in_progress", content: [],
   };
-  const location = { item_id: item.id, output_index: 0, content_index: 0 };
+  const outputIndex = index === 0 ? 1 : 0;
+  const location = { item_id: item.id, output_index: outputIndex, content_index: 0 };
   const content = { type: "output_text", text: "", annotations: [] };
   send("response.created", { response: early });
-  send("response.output_item.added", { output_index: 0, item });
+  let reasoning;
+  if (index === 0 || index === 33) {
+    const id = "rs_fixture_" + index;
+    const fields = { item_id: id, output_index: 0, summary_index: 0 };
+    const summary = { type: "summary_text", text: "Checking inputs." };
+    send("response.output_item.added", { output_index: 0, item: { id, type: "reasoning", summary: [] } });
+    send("response.reasoning_summary_part.added", { ...fields, part: { type: "summary_text", text: "" } });
+    send("response.reasoning_summary_text.delta", { ...fields, delta: summary.text });
+    send("response.reasoning_summary_text.done", { ...fields, text: summary.text });
+    send("response.reasoning_summary_part.done", { ...fields, part: summary });
+    reasoning = { id, type: "reasoning", summary: [summary] };
+    send("response.output_item.done", { output_index: 0, item: reasoning });
+  }
+  if (index === 33) return complete(reasoning);
+  send("response.output_item.added", { output_index: outputIndex, item });
   send("response.content_part.added", { ...location, part: content });
   if (index === 0) {
     send("response.output_text.delta", { ...location, delta: "reply" });
     await finishFirstResponse.promise;
     if (response.destroyed) return;
     send("response.output_text.delta", { ...location, delta: " 0" });
+  } else if (index === 3) {
+    for (const delta of burst) send("response.output_text.delta", { ...location, delta });
   } else send("response.output_text.delta", { ...location, delta: text });
   if (hold) return;
   const part = { ...content, text };
   const completed = { ...item, status: "completed", content: [part] };
   send("response.output_text.done", { ...location, text });
   send("response.content_part.done", { ...location, part });
-  send("response.output_item.done", { output_index: 0, item: completed });
-  complete(completed);
+  send("response.output_item.done", { output_index: outputIndex, item: completed });
+  complete(...(reasoning ? [reasoning, completed] : [completed]));
 }
 
 function writeToolResponse(response, model, toolName) {
@@ -658,11 +699,15 @@ function responseStream(response, model, index) {
   const early = {
     id: `resp_fixture_${index}`, object: "response", model, created_at: 1, status: "in_progress", output: [],
   };
-  return { send, early, complete(output) {
-    send("response.completed", {
+  return { send, early, complete(...output) {
+    const truncated = index === 32 || index === 33;
+    send(truncated ? "response.incomplete" : "response.completed", {
       response: {
-        ...early, status: "completed", output: [output],
-        usage: { input_tokens: 11, output_tokens: 5, total_tokens: 16 },
+        ...early, status: truncated ? "incomplete" : "completed", output,
+        ...(truncated ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
+        usage: truncated ? { input_tokens: 11, output_tokens: 32768, total_tokens: 32779,
+          output_tokens_details: { reasoning_tokens: index === 33 ? 32768 : 32760 } }
+          : { input_tokens: 11, output_tokens: 5, total_tokens: 16 },
       },
     });
     response.end();
