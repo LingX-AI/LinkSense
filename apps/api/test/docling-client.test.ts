@@ -635,11 +635,12 @@ describe("Docling Serve waitForSuccess polling resilience", () => {
       expect(timeoutFetcher.mock.calls.length).toBeGreaterThanOrEqual(2)
 
       timeoutFetcher.mockClear()
-      const backoffStarted = Promise.withResolvers<void>()
-      delay.mockImplementationOnce((...args) => {
-        const waiting = nativeDelay(...args)
-        backoffStarted.resolve()
-        return waiting
+      const backoffStarted = new Promise<void>(resolve => {
+        delay.mockImplementationOnce((...args) => {
+          const waiting = nativeDelay(...args)
+          resolve()
+          return waiting
+        })
       })
       const abortController = new AbortController()
       const backoffClient = new DoclingServeClient(
@@ -652,7 +653,7 @@ describe("Docling Serve waitForSuccess polling resilience", () => {
         signal: abortController.signal,
       })).rejects.toMatchObject({ code: "KNOWLEDGE_PROCESSING_CANCELLED" })
 
-      await backoffStarted.promise
+      await backoffStarted
       expect(delay).toHaveBeenLastCalledWith(expect.any(Number), undefined, { signal: abortController.signal })
       abortController.abort()
       await rejected
