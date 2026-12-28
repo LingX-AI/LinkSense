@@ -76,7 +76,11 @@ export function TurnActivityItem({
             stopped && first.item.type !== "contextCompaction"
               ? "item/completed"
               : first.method,
-            { stopped, artifactIdsByChange: first.artifactIdsByChange }
+            {
+              stopped,
+              artifactIdsByChange: first.artifactIdsByChange,
+              result: first.result,
+            }
           )
       : null
   const activeActivities = effectiveActivities.filter(
@@ -166,6 +170,7 @@ export function TurnActivityItem({
             <li key={activity.item.id}>
               <NativeActivityItem
                 item={activity.item}
+                result={activity.result}
                 method={activity.method}
                 stopped={stopped}
                 artifactFilesById={artifactFilesById}

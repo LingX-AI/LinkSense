@@ -1,7 +1,7 @@
-import type { NativeCodexItem } from "@/api/contracts"
+import type { ActivityDisplayItem } from "@/features/conversations/native-activity-view-model"
 
 type NativeCommandAction = NonNullable<
-  Extract<NativeCodexItem, { type: "commandExecution" }>["commandActions"]
+  Extract<ActivityDisplayItem, { type: "commandExecution" }>["commandActions"]
 >[number]
 
 export type NativeActivityIconKind =
@@ -191,7 +191,7 @@ function resolveNamedToolIcon(
 }
 
 function resolveCommandIcon(
-  item: Extract<NativeCodexItem, { type: "commandExecution" }>,
+  item: Extract<ActivityDisplayItem, { type: "commandExecution" }>,
   mode: "all" | "exploration" = "all"
 ): NativeActivityIconKind | null {
   const actions = item.commandActions ?? []
@@ -219,7 +219,9 @@ function resolveCommandIcon(
   return "terminal"
 }
 
-function resolveSingleItemIcon(item: NativeCodexItem): NativeActivityIconKind {
+function resolveSingleItemIcon(
+  item: ActivityDisplayItem
+): NativeActivityIconKind {
   switch (item.type) {
     case "commandExecution":
       return resolveCommandIcon(item) ?? "terminal"
@@ -255,15 +257,15 @@ function resolveSingleItemIcon(item: NativeCodexItem): NativeActivityIconKind {
 }
 
 export function resolveNativeActivityIconKind(
-  item: NativeCodexItem,
-  activityItems: readonly NativeCodexItem[] = []
+  item: ActivityDisplayItem,
+  activityItems: readonly ActivityDisplayItem[] = []
 ): NativeActivityIconKind {
   if (activityItems.length === 0) return resolveSingleItemIcon(item)
 
   const commands = activityItems.filter(
     (
       activity
-    ): activity is Extract<NativeCodexItem, { type: "commandExecution" }> =>
+    ): activity is Extract<ActivityDisplayItem, { type: "commandExecution" }> =>
       activity.type === "commandExecution"
   )
   const skillCommand = commands.find((command) =>
