@@ -1097,9 +1097,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
               schema_version: 1,
               item_id: harnessToolItemPrefix + toolCallKey(frame.toolCallId),
               activity: frame.kind,
+              ...(frame.status === "started" && frame.preview ? { preview: frame.preview } : {}),
               ...(frame.status === "started" ? {} : { outcome: frame.status }),
             },
-          }, projectionTurnId, 64).catch(() => {
+          }, projectionTurnId, Buffer.byteLength(JSON.stringify(frame))).catch(() => {
             deliveryFailure = true;
             runtime.abort();
           });

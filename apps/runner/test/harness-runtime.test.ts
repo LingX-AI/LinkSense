@@ -769,6 +769,7 @@ it("reports harness tool calls as sanitized activity events and completes the tu
   } as const;
   child.emit({
     type: "tool", toolCallId: "call_bash_1", status: "started", kind: "command",
+    preview: { type: "commandExecution", command: "pnpm test", commandActions: [] },
   });
   child.emit({ type: "text", delta: "Done" });
   child.emit({
@@ -787,7 +788,9 @@ it("reports harness tool calls as sanitized activity events and completes the tu
   expect(events).toEqual(expect.arrayContaining([
     expect.objectContaining({
       eventType: "conversation.tool.started",
-      payload: expect.objectContaining({ item_id: "harness-tool:call_bash_1", activity: "command" }),
+      payload: expect.objectContaining({ item_id: "harness-tool:call_bash_1", activity: "command",
+        preview: { type: "commandExecution", command: "pnpm test", commandActions: [] },
+      }),
     }),
     expect.objectContaining({
       eventType: "conversation.message.delta",
@@ -806,7 +809,7 @@ it("reports harness tool calls as sanitized activity events and completes the tu
       payload: expect.objectContaining({ turn_status: "completed" }),
     }),
   ]));
-  // Only the sanitized category is reported: no tool name, arguments, or output.
+  // Command previews stay inside the validated preview field.
   expect(JSON.stringify(events)).not.toContain("call_bash_1\"command");
   expect(events.every((event) => !("command" in event.payload && typeof event.payload.command === "string")))
     .toBe(true);
@@ -1745,9 +1748,12 @@ it("routes real Claude through the local gateway with a metered file tool, priva
     expect(JSON.stringify(events)).not.toContain(artifact);
     if (regular) {
       expect(events.filter(event => event.eventType.startsWith("conversation.tool."))).toMatchObject([
-        { eventType: "conversation.tool.started", payload: { activity: "write" } },
+        { eventType: "conversation.tool.started", payload: { activity: "write", preview: {
+          type: "fileChange", changes: [{ path: expect.stringContaining("output.txt") }],
+        } } },
         { eventType: "conversation.tool.completed", payload: { activity: "write" } },
       ]);
+      expect(JSON.stringify(events)).not.toContain("created by native Claude");
       expect(await readFile(artifact, "utf8")).toBe("created by native Claude");
     }
   }
