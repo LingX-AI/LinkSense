@@ -59,7 +59,7 @@
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "argon2": "^0.45.3",
-    "bullmq": "^5.81.6",
+    "bullmq": "^6.9.1",
     "dayjs": "^1.11.23",
     "dinero.js": "2.0.2",
     "dingtalk-stream": "2.1.7-beta.1",
