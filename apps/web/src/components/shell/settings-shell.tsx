@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
 import { useAuth } from "@/app/auth-state"
+import { useKnowledgeEnabled } from "@/app/bootstrap-state"
 import { useProductName } from "@/app/product-branding"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
 import { ProductLogo } from "@/components/brand/product-logo"
@@ -37,6 +38,7 @@ export function SettingsShell() {
   const { t } = useTranslation()
   const productName = useProductName()
   const { user } = useAuth()
+  const knowledgeEnabled = useKnowledgeEnabled()
   const location = useLocation()
   const [search, setSearch] = useState("")
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -77,9 +79,12 @@ export function SettingsShell() {
     [normalizedSearch, t]
   )
   const adminItems = useMemo(
-    () => filterItems(administratorItems),
+    () =>
+      filterItems(administratorItems).filter(
+        (item) => knowledgeEnabled || item.to !== "/admin/knowledge-bases"
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [normalizedSearch, t]
+    [normalizedSearch, t, knowledgeEnabled]
   )
 
   useEffect(() => {
