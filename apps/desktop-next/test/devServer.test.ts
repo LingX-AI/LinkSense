@@ -72,6 +72,28 @@ test('keeps a server card for a headless development command without inventing a
   assert.equal(part?.logs, 'Serving files')
 })
 
+test('distinguishes server launchers from file names, quoted arguments and build commands', () => {
+  for (const command of [
+    'find / -iname "*NEXT-business-os*"',
+    'cat ./vite.config.ts',
+    'printf "%s" "cd demo && npm run dev"',
+    'cd "path && vite" && cat README.md',
+    'npx next build',
+    'npm run dev:docs',
+  ]) {
+    assert.equal(devServerToolData({ command }, '', 'ordinary-tool', 'running'), null, command)
+  }
+
+  for (const command of [
+    'cd "sample project" && pnpm run dev',
+    'PORT=3000 npx next dev',
+    './node_modules/.bin/vite --host 127.0.0.1',
+    'python3 -m http.server 9000',
+  ]) {
+    assert.ok(devServerToolData({ command }, '', 'server-tool', 'running'), command)
+  }
+})
+
 test('rejects arbitrary localhost output and malformed persisted parts', () => {
   assert.equal(devServerToolData({ command: 'curl http://example.test' }, 'http://localhost:5180', 'tool-3', 'completed'), null)
   assert.equal(parseDevServerPart({ schema_version: 1, id: 'x', title: 'x', command: 'x', status: 'unknown' }), null)

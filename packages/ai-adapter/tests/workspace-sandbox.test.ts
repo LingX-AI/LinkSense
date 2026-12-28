@@ -199,6 +199,25 @@ describe("createWorkspaceSandbox", () => {
     await expect(child.wait()).resolves.toEqual({ exitCode: 143 });
   });
 
+  it("returns file search results without detaching a name that contains NEXT", async () => {
+    const { root } = await fixture();
+    const name = "NEXT-business-os-prd-july-22(1).md";
+    await writeFile(join(root, name), "fixture");
+    const servers: string[] = [];
+    const sandbox = createWorkspaceSandbox(root, "Task workspace", "file-search", {
+      devServer: {
+        started(server) { servers.push(server.command); },
+        output() {},
+        exited() {},
+      },
+    });
+
+    const result = await sandbox.run({ command: 'find . -iname "*NEXT-business-os*"' });
+    expect(servers).toEqual([]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe("./" + name);
+  });
+
   it("detaches development servers and stops them through the observer", async () => {
     const { root, sandbox } = await fixture();
     await writeFile(join(root, "package.json"), JSON.stringify({

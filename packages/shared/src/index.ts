@@ -12,6 +12,7 @@ export * from "./authentication-settings.js";
 export * from "./capabilities.js";
 export * from "./clawhub.js";
 export * from "./common.js";
+export * from "./development-server-command.js";
 export * from "./conversations.js";
 export * from "./conversation-composer-urls.js";
 export * from "./conversation-operation-identity.js";

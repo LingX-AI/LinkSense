@@ -14,7 +14,7 @@ import { constants, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { buffer } from "node:stream/consumers";
-import { isSensitiveFileChangePath, MAX_FILE_CHANGE_PREVIEW_BYTES } from "@linksense/shared";
+import { isDevelopmentServerCommand, isSensitiveFileChangePath, MAX_FILE_CHANGE_PREVIEW_BYTES } from "@linksense/shared";
 import { killWindowsProcessTree, windowsGitBash } from "@linksense/shared/windows-host";
 
 import { isSandboxCredentialPlaceholder } from "@ai-sdk/harness/utils";
@@ -187,12 +187,6 @@ function writeTopLevelScriptFile(originalBashEnv: string | undefined, command: s
       }
     },
   };
-}
-
-const developmentCommandPattern = /(?:\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)\b|\b(?:vite|next|astro|webpack(?:-dev-server)?|parcel|uvicorn|flask|http\.server|php\s+-S|go\s+run|cargo\s+run|dotnet\s+run|rails\s+server|docker\s+compose\s+up)\b)/iu;
-
-function isDevelopmentServerCommand(command: string): boolean {
-  return developmentCommandPattern.test(command) && !/\b(?:kill|pkill|stop)\b/iu.test(command);
 }
 
 function developmentServerTitle(command: string): string {

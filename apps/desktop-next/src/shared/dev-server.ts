@@ -1,5 +1,6 @@
+import { isDevelopmentServerCommand } from '@linksense/shared'
+
 const localUrlPattern = /(?:(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]):\d{2,5}(?:\/[^\s"'<>`]*)?)/iu
-const developmentCommandPattern = /(?:\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)\b|\b(?:vite|next|astro|webpack(?:-dev-server)?|parcel|uvicorn|flask|http\.server|php\s+-S|go\s+run|cargo\s+run|dotnet\s+run|rails\s+server|docker\s+compose\s+up)\b)/iu
 const ansiCsiPattern = /\u001B\[[0-?]*[ -\/]*[@-~]/gu
 
 export type DevServerStatus = 'running' | 'completed' | 'failed' | 'stopped'
@@ -56,7 +57,7 @@ export function devServerToolData(input: unknown, output: unknown, id: string, s
       : JSON.stringify(output) ?? ''
   const outputText = serializedOutput.replace(ansiCsiPattern, '').slice(-24_000)
   const url = localUrl(outputText) ?? localUrl(commandInputValue?.command ?? '')
-  if (!commandInputValue || (!developmentCommandPattern.test(commandInputValue.command) && !(url && hasServerSignal(outputText)))) return null
+  if (!commandInputValue || (!isDevelopmentServerCommand(commandInputValue.command) && !(url && hasServerSignal(outputText)))) return null
   return {
     schema_version: 1,
     id,
