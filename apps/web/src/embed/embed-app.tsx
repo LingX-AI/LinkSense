@@ -74,6 +74,8 @@ import {
   appendStreamingMessageDelta,
   applyStreamingMessageLifecycle,
   completeLegacyStreamingMessage,
+  removeHarnessCommentaryDraft,
+  persistedAssistantItemIds,
   type StreamingAssistantMessages,
 } from "@/features/conversations/streaming-messages"
 import {
@@ -500,6 +502,16 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
       }
 
       const payload = event.payload as Record<string, unknown>
+      if (event.type === "conversation.status.changed") {
+        setLiveEvents((current) => appendConversationLiveEvent(current, event))
+      }
+      if (event.type === "conversation.harness.activity") {
+        setLiveEvents((current) => appendConversationLiveEvent(current, event))
+        setStreamedMessages((current) =>
+          removeHarnessCommentaryDraft(current, event)
+        )
+        return
+      }
       if (event.type === "conversation.message.delta") {
         const delta = typeof payload.delta === "string" ? payload.delta : ""
         const itemId =
@@ -800,12 +812,8 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
   )
   const persistedItemIds = useMemo(
     () =>
-      new Set(
-        conversation?.messages?.flatMap((message) =>
-          message.item_id ? [message.item_id] : []
-        ) ?? []
-      ),
-    [conversation?.messages]
+      persistedAssistantItemIds(conversation?.messages, conversation?.events),
+    [conversation?.messages, conversation?.events]
   )
   const visibleStreamedMessages = useMemo(
     () =>
@@ -1010,7 +1018,7 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
     status,
   ])
 
-  const submit = async (submittedInput: string) => {
+  const submit = async (submittedInput: string, continueTurnId?: string) => {
     if (
       !clientRef.current ||
       submitting ||
@@ -1026,7 +1034,7 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
       return
     }
     submissionInFlightRef.current = true
-    const idempotencyKey = createRandomUuid()
+    const idempotencyKey = continueTurnId ?? createRandomUuid()
     const submittedAttachments = attachments
     const optimistic: EmbedOptimisticSubmission = {
       id: idempotencyKey,
@@ -1379,6 +1387,15 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
         <>
           <div className="embed-thread">
             <ConversationThread
+              onContinueGeneration={
+                !submitting &&
+                !running &&
+                !uploading &&
+                !input &&
+                !attachments.length
+                  ? (turnId, prompt) => void submit(prompt, turnId)
+                  : undefined
+              }
               conversation={projectedConversation}
               liveReasoningSummaries={liveReasoningSummaries}
               onDownload={(file) => void downloadArtifact(file)}

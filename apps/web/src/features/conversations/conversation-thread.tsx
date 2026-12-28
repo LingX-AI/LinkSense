@@ -1,5 +1,7 @@
 import {
   AI_HARNESS_TURN_FAILED,
+  AI_HARNESS_OUTPUT_LIMIT,
+  AI_HARNESS_NO_OUTPUT,
   localizedErrorMessage,
   modelGatewayFailureCodeSchema,
   officeAnnotationDisplayName,
@@ -115,7 +117,10 @@ import {
 import { ConversationForkSourceMarker } from "@/features/conversations/conversation-fork-source-marker"
 import { NewTaskWelcome } from "@/features/conversations/new-task-welcome"
 import { ConversationThinkingOrb } from "@/features/conversations/conversation-thinking-orb"
-import { getConversationMessageRenderKey } from "@/features/conversations/streaming-messages"
+import {
+  getConversationMessageRenderKey,
+  selectHarnessCommentary,
+} from "@/features/conversations/streaming-messages"
 import { ConversationGeneratedImages } from "@/features/conversations/conversation-generated-images"
 import {
   NativeSubAgentActivityGroup,
@@ -133,7 +138,7 @@ import {
   type NativeSubAgentViewModel,
 } from "@/features/conversations/native-subagent-activity"
 import type { CodexRetryNotice } from "@/features/conversations/use-codex-retry-notice"
-import { getNativeCodexPayload } from "@/api/contracts"
+import { getHarnessActivity, getNativeCodexPayload } from "@/api/contracts"
 import { CapabilityIcon } from "@/components/capabilities/capability-icon"
 import { capabilityPresentation } from "@/features/capabilities/built-in-presentation"
 import { EmptyState } from "@/components/feedback/page-state"
@@ -3510,6 +3515,7 @@ type TurnTimelineEntry =
   | {
       id: string
       kind: "native_activity"
+      step?: number
       activity: NativeToolActivity
       sequence?: number
       createdAt?: string
@@ -3518,6 +3524,7 @@ type TurnTimelineEntry =
   | {
       id: string
       kind: "native_tool_group"
+      step?: number
       activities: NativeToolActivity[]
       sequence?: number
       createdAt?: string
@@ -3612,7 +3619,10 @@ function groupAdjacentToolActivities(
     }
 
     const previous = grouped.at(-1)
-    if (previous?.kind === "native_tool_group") {
+    if (
+      previous?.kind === "native_tool_group" &&
+      previous.step === entry.step
+    ) {
       previous.activities.push(entry.activity)
       continue
     }
@@ -3620,6 +3630,7 @@ function groupAdjacentToolActivities(
     grouped.push({
       id: entry.id,
       kind: "native_tool_group",
+      step: entry.step,
       activities: [entry.activity],
       sequence: entry.sequence,
       createdAt: entry.createdAt,
@@ -3959,7 +3970,12 @@ function TurnSummary({
             fallbackOrder: fallbackOrder++,
           }
           return isHarnessTool(activity)
-            ? { ...entry, kind: "native_activity", activity: harnessToolActivity(activity, running) }
+            ? {
+                ...entry,
+                kind: "native_activity",
+                step: activity.tool_step,
+                activity: harnessToolActivity(activity, running),
+              }
             : { ...entry, kind: "legacy_activity", activity }
         }),
         ...nativeActivities
@@ -4037,17 +4053,12 @@ function TurnSummary({
     nativeActivities.at(-1)?.item.type === "contextCompaction"
   const showThinkingInTimeline =
     showThinkingActivity && !thinkingAfterCompaction
-  const isSummaryEntry = (entry: TurnTimelineEntry | undefined) =>
-    entry?.kind === "native_activity" ||
-    entry?.kind === "native_tool_group" ||
-    (entry?.kind === "legacy_activity" && entry.activity.type !== "error")
-  const displayTimeline: TurnTimelineEntry[] =
-    showThinkingInTimeline && !isSummaryEntry(lastTimelineEntry)
-      ? [
-          ...timeline,
-          { id: "thinking", kind: "thinking", fallbackOrder: fallbackOrder++ },
-        ]
-      : timeline
+  const displayTimeline: TurnTimelineEntry[] = showThinkingInTimeline
+    ? [
+        ...timeline,
+        { id: "thinking", kind: "thinking", fallbackOrder: fallbackOrder++ },
+      ]
+    : timeline
   const showActivityPanel =
     (hasActivityDetails || showThinkingActivity) && !compactionOwnsSummary
 
@@ -4155,19 +4166,23 @@ function TurnSummary({
     !rawRunning && turn.status === "completed"
       ? t("conversation.elapsed")
       : null
-  const statusLabel =
-    interruptPending
-      ? t("conversation.interrupting")
-      : contextCompactionLabel
-        ? contextCompactionLabel
-        : initialThinking || thinkingAfterCompaction
-          ? t(
-              initialThinking && startingTask
-                ? "conversation.startingTask"
-                : "conversation.thinking"
-            )
-          : interruptedForDisplay
-            ? t("statuses.interrupted")
+  const outputLimited = turn.error_code === AI_HARNESS_OUTPUT_LIMIT
+  const showOutputNotice =
+    outputLimited || turn.error_code === AI_HARNESS_NO_OUTPUT
+  const statusLabel = interruptPending
+    ? t("conversation.interrupting")
+    : contextCompactionLabel
+      ? contextCompactionLabel
+      : initialThinking || thinkingAfterCompaction
+        ? t(
+            initialThinking && startingTask
+              ? "conversation.startingTask"
+              : "conversation.thinking"
+          )
+        : interruptedForDisplay
+          ? t("statuses.interrupted")
+          : outputLimited
+            ? t("conversation.generationIncomplete")
             : turn.status === "failed" ||
                 completedWithoutOutput ||
                 Boolean(terminalErrorActivity)
@@ -4230,6 +4245,8 @@ function TurnSummary({
     else if (retryLabel) simpleStatus = retryLabel
     else if (hasBlockingRequest)
       simpleStatus = t("conversation.userInput.title")
+    else if (outputLimited)
+      simpleStatus = t("conversation.generationIncomplete")
     else if (failed) simpleStatus = t("statuses.failed")
     else if (interruptedForDisplay) simpleStatus = t("statuses.interrupted")
     else if (running) simpleStatus = t("conversation.activities.working")
@@ -4241,7 +4258,7 @@ function TurnSummary({
       >
         <div role={failed ? "alert" : "status"}>
           <p className="text-sm text-muted-foreground">{simpleStatus}</p>
-          {failed && (
+          {failed && !showOutputNotice && (
             <p className="text-sm text-destructive">
               {completedWithoutOutput
                 ? t("errors.turnCompletedWithoutOutput")
@@ -4365,7 +4382,7 @@ function TurnSummary({
         {showActivityPanel && (
           <CollapsibleContent className="activity-panel">
             <div className="activity-panel-inner">
-              {turn.status === "failed" && (
+              {turn.status === "failed" && !showOutputNotice && (
                 <p className="text-[var(--destructive)]">
                   {turnFailureLabel(turn.error_message)}
                 </p>
@@ -4463,22 +4480,17 @@ function TurnSummary({
                             activities: entries,
                             grouped: entry.kind === "native_tool_group",
                           }
-                  const progress =
+                  const showActive =
                     index === displayTimeline.length - 1 &&
                     progressAllowed &&
+                    activityRunning &&
                     !entries.some((activity) => activity.stopped)
-                      ? showThinkingInTimeline
-                        ? "thinking"
-                        : activityRunning
-                          ? "active"
-                          : undefined
-                      : undefined
                   return (
                     <TurnActivityItem
-                      key={`activity-after-${(entry.kind === "thinking" ? displayTimeline.slice(0, index).findLast((previous) => previous.kind !== "reasoning")?.id : displayTimeline[index - 1]?.id) ?? turn.id}`}
+                      key={entry.id}
                       source={source}
                       reasoningSummary={reasoningSummary}
-                      progress={progress}
+                      showActive={showActive}
                       stopped={
                         !running ||
                         coordinationSettled ||
@@ -4665,6 +4677,7 @@ function TurnSummary({
 
 export function ConversationThread({
   conversation,
+  onContinueGeneration,
   siteDeliveries,
   startingTaskTurnId,
   runningTurnAccessory,
@@ -4716,6 +4729,7 @@ export function ConversationThread({
   history,
 }: {
   conversation: Conversation
+  onContinueGeneration?: ((turnId: string, prompt: string) => void) | undefined
   siteDeliveries?: readonly ConversationWebSite[]
   messageReferenceAction?: MessageReferenceAction
   startingTaskTurnId?: string
@@ -4780,7 +4794,7 @@ export function ConversationThread({
   onVisibleMessageChange?: (ids: string[]) => void
   history?: ConversationHistoryControl
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const productName = useProductName()
   const openOfficeDocument = onPreviewOfficeDocument ?? onPreviewPresentation
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
@@ -5095,20 +5109,20 @@ export function ConversationThread({
     values.push(activity)
     activitiesByTurn.set(turnId, values)
   }
-  const nativeEventsByTurn = new Map<string, ConversationEvent[]>()
+  const timelineEventsByTurn = new Map<string, ConversationEvent[]>()
   for (const event of conversation.events ?? []) {
-    if (!getNativeCodexPayload(event)) continue
+    if (!getHarnessActivity(event) && !getNativeCodexPayload(event)) continue
     const turnId = event.turn_id ?? recentTurn?.id
     if (!turnId) continue
-    const values = nativeEventsByTurn.get(turnId) ?? []
+    const values = timelineEventsByTurn.get(turnId) ?? []
     values.push(event)
-    nativeEventsByTurn.set(turnId, values)
+    timelineEventsByTurn.set(turnId, values)
   }
   const imageGenerationItemsByTurn = new Map<
     string,
     Extract<NativeCodexItem, { type: "mcpToolCall" }>[]
   >()
-  for (const [turnId, events] of nativeEventsByTurn) {
+  for (const [turnId, events] of timelineEventsByTurn) {
     const items = collapseNativeLifecycle(events).flatMap(({ item }) =>
       item.type === "mcpToolCall" && isImageGenerationNativeItem(item)
         ? [item]
@@ -5312,8 +5326,11 @@ export function ConversationThread({
     const turnRunning = isTurnActiveRunning(turn)
     const turnRenderKey = getTurnRenderKey(turn)
     const turnActivityKey = `${conversation.id}:${turnRenderKey}`
-    const turnNativeEvents = nativeEventsByTurn.get(turn.id) ?? []
-    const turnAssistantMessages = assistantMessagesByTurn.get(turn.id) ?? []
+    const turnTimelineEvents = timelineEventsByTurn.get(turn.id) ?? []
+    const turnAssistantMessages = [
+      ...(assistantMessagesByTurn.get(turn.id) ?? []),
+      ...selectHarnessCommentary(turnTimelineEvents),
+    ]
     const turnGuidedMessages = guidedMessagesByTurn.get(turn.id) ?? []
     const turnActivities = activitiesByTurn.get(turn.id) ?? []
     const turnArtifacts = [...(artifactsByTurn.get(turn.id)?.values() ?? [])]
@@ -5326,7 +5343,7 @@ export function ConversationThread({
         request.status !== "answering"
     )
     const selectedTurnPlan = selectConversationTurnPlan(
-      turnNativeEvents,
+      turnTimelineEvents,
       turn.id
     )
     const turnPlan = selectedTurnPlan
@@ -5346,12 +5363,12 @@ export function ConversationThread({
     const reasoningSummary = selectReasoningActivitySummary(
       turn.id,
       liveReasoningSummaries,
-      turnNativeEvents
+      turnTimelineEvents
     )
     const reasoningActivities = selectReasoningActivities(
       turn.id,
       liveReasoningContentEvents,
-      turnNativeEvents
+      turnTimelineEvents
     )
     const processedAssistantMessages = turnAssistantMessages.filter(
       (message) =>
@@ -5363,9 +5380,11 @@ export function ConversationThread({
       shouldDisplayConversationActivity(activity.type)
     )
     const visibleNativeActivities = collapseNativeLifecycle(
-      turnNativeEvents
+      turnTimelineEvents
     ).filter(isVisibleNativeLifecycleEntry)
-    const visiblePlanEvents = turnNativeEvents.filter((event) => {
+    const visiblePlanEvents = turnTimelineEvents.filter((event) => {
+      const activity = getHarnessActivity(event)
+      if (activity?.kind === "plan") return activity.plan.length > 0
       const native = getNativeCodexPayload(event)
       return (
         native?.method === "turn/plan/updated" && native.params.plan.length > 0
@@ -5379,7 +5398,7 @@ export function ConversationThread({
       (finalMessage?.phase === "final_answer" &&
         finalMessage.streaming !== true) ||
       (turn.status === "completed" && finalMessageByTurn.has(turn.id)) ||
-      hasNativeFinalAnswerCompleted(turnNativeEvents)
+      hasNativeFinalAnswerCompleted(turnTimelineEvents)
     const finalContentAvailable = Boolean(
       finalMessage &&
       (finalMessage.content.trim().length > 0 ||
@@ -5493,7 +5512,7 @@ export function ConversationThread({
           }))
         }}
         activities={turnActivities}
-        nativeEvents={turnNativeEvents}
+        nativeEvents={turnTimelineEvents}
         contextEvents={conversation.events ?? []}
         subAgentSummaries={subAgentSummariesByTurnId?.get(turn.id)}
         codexRetryNotice={
@@ -5773,6 +5792,74 @@ export function ConversationThread({
         const turn = row.turnId ? turnById.get(row.turnId) : undefined
         if (turn && !finalMessageByTurn.has(turn.id)) {
           nodes.push(renderGeneratedImages(turn))
+        }
+        if (
+          turn?.status === "failed" &&
+          (turn.error_code === AI_HARNESS_OUTPUT_LIMIT ||
+            turn.error_code === AI_HARNESS_NO_OUTPUT)
+        ) {
+          const canContinue =
+            turn.error_code === AI_HARNESS_OUTPUT_LIMIT &&
+            !conversation.archived &&
+            !activeRunningTurn &&
+            turn.id === latestTurn?.id &&
+            conversation.events?.some(
+              (event) =>
+                event.turn_id === turn.id &&
+                event.type === "conversation.status.changed" &&
+                typeof event.payload === "object" &&
+                event.payload !== null &&
+                "can_continue" in event.payload &&
+                event.payload.can_continue === true
+            )
+          nodes.push(
+            <div
+              key="output-notice"
+              role="status"
+              className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
+            >
+              <span>
+                {turn.error_code === AI_HARNESS_OUTPUT_LIMIT &&
+                !(canContinue && onContinueGeneration)
+                  ? t("conversation.generationLimited")
+                  : localizedErrorMessage(
+                      turn.error_code,
+                      normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
+                    )}
+              </span>
+              {canContinue && onContinueGeneration && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const prompt = t("conversation.continueGenerationPrompt")
+                    // Codex can restore the thread without an unfinished
+                    // assistant item. Quote a bounded tail on explicit follow-up.
+                    const partial =
+                      conversation.ai_harness === "codex"
+                        ? finalMessageByTurn.get(turn.id)?.content.trim()
+                        : undefined
+                    const excerpt = partial
+                      ? Array.from(partial.slice(-1024)).slice(-512).join("")
+                      : ""
+                    onContinueGeneration(
+                      turn.id,
+                      excerpt
+                        ? t("conversation.continueGenerationWithExcerpt", {
+                            prompt,
+                            excerpt,
+                          })
+                        : prompt
+                    )
+                  }}
+                >
+                  {t("conversation.continueGeneration")}
+                  <ArrowRightIcon aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+          )
         }
         for (const site of siteDeliveriesByTurn
           .get(row.turnId ?? "")

@@ -4640,6 +4640,100 @@ describe("conversation turn responses", () => {
     }
   )
 
+  it("quotes only the tail of a partial Codex reply in the requested continuation", async () => {
+    const onContinueGeneration = vi.fn()
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "failed" as const,
+      error_code: "AI_HARNESS_OUTPUT_LIMIT",
+    }
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          ai_harness: "codex",
+          turns: [turn],
+          messages: (completedConversation.messages ?? []).map((message) =>
+            message.role === "assistant"
+              ? { ...message, content: "首段" + "文".repeat(1024) + "最后一句" }
+              : message
+          ),
+          events: [
+            {
+              id: "end",
+              type: "conversation.status.changed",
+              sequence_no: 10,
+              turn_id: turn.id,
+              created_at: "2026-07-11T08:00:03.250Z",
+              payload: {
+                turn_status: "failed",
+                error_code: turn.error_code,
+                can_continue: true,
+              },
+            },
+          ],
+        }}
+        onDownload={vi.fn()}
+        onContinueGeneration={onContinueGeneration}
+      />
+    )
+    await userEvent.click(screen.getByRole("button", { name: "继续生成" }))
+    expect(onContinueGeneration).toHaveBeenCalledWith(
+      turn.id,
+      expect.stringContaining("最后一句")
+    )
+    expect(onContinueGeneration.mock.calls[0]?.[1]).not.toContain("首段")
+  })
+
+  it.each([true, false])(
+    "keeps truncated content visible and gates manual continuation on a saved session (%s)",
+    async (canContinue) => {
+      const onContinueGeneration = vi.fn()
+      render(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            turns: [
+              {
+                ...completedConversation.turns![0]!,
+                status: "failed",
+                error_code: "AI_HARNESS_OUTPUT_LIMIT",
+              },
+            ],
+            events: [
+              {
+                id: "end",
+                type: "conversation.status.changed",
+                sequence_no: 10,
+                turn_id: "turn-1",
+                created_at: "2026-07-11T08:00:03.250Z",
+                payload: {
+                  turn_status: "failed",
+                  error_code: "AI_HARNESS_OUTPUT_LIMIT",
+                  can_continue: canContinue,
+                },
+              },
+            ],
+          }}
+          onDownload={vi.fn()}
+          onContinueGeneration={onContinueGeneration}
+        />
+      )
+      expect(screen.getByText(/本次生成已达到长度上限/)).toBeVisible()
+      expect(Boolean(screen.queryByText(/你可以继续生成/))).toBe(canContinue)
+      expect(screen.getByText("处理完成")).toBeVisible()
+      const button = screen.queryByRole("button", { name: "继续生成" })
+      expect(onContinueGeneration).not.toHaveBeenCalled()
+      if (canContinue) {
+        await userEvent.click(button!)
+        expect(onContinueGeneration).toHaveBeenCalledWith(
+          "turn-1",
+          expect.stringContaining("从上次中断的位置继续生成")
+        )
+      } else expect(button).toBeNull()
+    }
+  )
+
   it("hides untrusted details when a failed harness has only a generic failure code", async () => {
     render(
       <ConversationThread
@@ -4704,6 +4798,187 @@ describe("conversation turn responses", () => {
     expect(within(summary).queryByText(/次操作|毫秒|08:00:01/)).toBeNull()
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute("aria-expanded","false")
+  })
+
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "keeps %s reasoning, commentary and commands in order on the live timeline and after reload",
+    async (ai_harness) => {
+      const turn = {
+        ...completedConversation.turns![0]!,
+        status: "running" as const,
+        completed_at: null,
+      }
+      const activity = (index: number, payload: Record<string, unknown>) => ({
+        id: "activity-" + index,
+        turn_id: turn.id,
+        type: "conversation.harness.activity",
+        sequence_no: index,
+        created_at: "2026-07-11T08:00:03.000Z",
+        payload: { schema_version: 1, index, ...payload },
+      })
+      const events = [
+        activity(1, {
+          kind: "plan",
+          plan: [{ step: "检查环境", status: "completed" }],
+        }),
+        activity(2, {
+          kind: "reasoning",
+          item_id: "thought-2",
+          streaming: false,
+          text: "准备工作\n先看依赖",
+        }),
+        activity(3, {
+          kind: "commentary",
+          item_id: "progress",
+          text: "现在检查 **依赖列表**。",
+        }),
+        activity(6, {
+          kind: "reasoning",
+          item_id: "thought-6",
+          streaming: false,
+          text: "再运行测试",
+        }),
+      ]
+      const activities = [4, 7].flatMap((sequence) =>
+        ["started", "completed"].map((stage, offset) =>
+          mapLegacyConversationActivity(
+            {
+              type: "conversation.tool." + stage,
+              id: "tool-" + sequence + stage,
+              turn_id: turn.id,
+              sequence_no: sequence + offset,
+              created_at: "2026-07-11T08:00:03.000Z",
+              payload: {
+                item_id: "harness-tool:" + sequence,
+                action: "working_in_workspace",
+                tool_activity: "command",
+                ...(offset
+                  ? { tool_outcome: "completed" }
+                  : {
+                      tool_preview: {
+                        type: "commandExecution",
+                        command: sequence === 4 ? "pnpm list" : "pnpm test",
+                        commandActions: [],
+                      },
+                    }),
+              },
+            },
+            "fallback"
+          )
+        )
+      )
+      const running = {
+        ...completedConversation,
+        ai_harness,
+        messages: completedConversation.messages!.slice(0, 1),
+        turns: [turn],
+        running_turn: turn,
+        events: [...events, ...events],
+        activities,
+      }
+      const { rerender } = render(
+        <ConversationThread
+          conversation={running}
+          showReasoning
+          onDownload={vi.fn()}
+        />
+      )
+      const summary = screen.getByTestId("turn-summary-turn-1")
+      expect(summary).toHaveTextContent(
+        /先看依赖.*依赖列表.*运行了一个命令.*再运行测试.*运行了一个命令.*正在思考/
+      )
+      expect(screen.getByText("依赖列表").tagName).toBe("STRONG")
+      expect(summary.querySelectorAll(".reasoning-activity")).toHaveLength(2)
+      expect(summary.querySelectorAll(".process-commentary")).toHaveLength(1)
+      const buttons = within(summary).getAllByRole("button", {
+        name: "展开“运行了一个命令”的详情",
+      })
+      await userEvent.click(buttons[1]!)
+      expect(screen.getByText("pnpm test")).toBeVisible()
+      expect(screen.queryByText("pnpm list")).toBeNull()
+      rerender(
+        <ConversationThread conversation={running} onDownload={vi.fn()} />
+      )
+      expect(screen.queryByText("再运行测试")).toBeNull()
+      expect(screen.getAllByText("运行了一个命令")).toHaveLength(2)
+      expect(screen.getByText("pnpm test")).toBeVisible()
+      rerender(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            ai_harness,
+            events,
+            activities,
+          }}
+          showReasoning
+          onDownload={vi.fn()}
+        />
+      )
+      expect(screen.queryByText("正在思考")).toBeNull()
+      await userEvent.click(
+        screen.getByRole("button", { name: "展开中间过程" })
+      )
+      expect(screen.getByText("检查环境")).toBeVisible()
+      expect(screen.getByText("准备工作")).toBeVisible()
+      expect(screen.getAllByText("依赖列表")).toHaveLength(1)
+      expect(screen.getAllByText("运行了一个命令")).toHaveLength(2)
+    }
+  )
+
+  it("groups only calls from the same model step even without visible reasoning", () => {
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const activities = [1, 1, 2].flatMap((step, index) =>
+      ["started", "completed"].map((stage, offset) =>
+        mapLegacyConversationActivity(
+          {
+            type: "conversation.tool." + stage,
+            turn_id: turn.id,
+            id: index + stage,
+            sequence_no: 2 * index + offset + 1,
+            created_at: "2026-07-11T08:00:03.000Z",
+            payload: {
+              item_id: "harness-tool:" + index,
+              action: "working_in_workspace",
+              tool_activity: "command",
+              ...(offset
+                ? { tool_outcome: "completed" }
+                : {
+                    tool_step: step,
+                    tool_preview: {
+                      type: "commandExecution",
+                      command: "echo " + index,
+                      commandActions: [],
+                    },
+                  }),
+            },
+          },
+          "fallback"
+        )
+      )
+    )
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          messages: completedConversation.messages!.slice(0, 1),
+          turns: [turn],
+          running_turn: turn,
+          activities,
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    expect(screen.getByText("运行了多个命令")).toBeVisible()
+    fireEvent.click(
+      screen.getByRole("button", { name: "展开“运行了一个命令”的详情" })
+    )
+    expect(screen.getByText("echo 2")).toBeVisible()
+    expect(screen.queryByText("echo 0")).toBeNull()
+    expect(screen.getByText("正在思考")).toBeVisible()
   })
 
   it("shows only the active command while the 21-call group retains prior results and stays expandable", async () => {
@@ -4789,12 +5064,12 @@ describe("conversation turn responses", () => {
       <ConversationThread conversation={conversation} onDownload={vi.fn()} />
     )
     const toggle = screen.getByRole("button", {
-      name: "展开“正在思考”的详情",
+      name: /展开“.*命令.*”的详情/,
     })
     expect(screen.queryByText("工具调用已完成")).toBeNull()
     expect(screen.getByText("正在思考")).toBeVisible()
     await userEvent.click(toggle)
-    expect(screen.getAllByText("运行了一个命令")).toHaveLength(6)
+    expect(screen.queryByRole("button", { name: /正在思考/ })).toBeNull()
     expect(screen.getByText("更新文件 · 失败")).toBeVisible()
     expect(screen.getByText("运行命令 · 未获授权")).toBeVisible()
     expect(screen.queryByText(/次操作|未成功|毫秒|08:00:01/)).toBeNull()
@@ -4811,7 +5086,8 @@ describe("conversation turn responses", () => {
     )
     expect(toggle).toHaveAttribute("aria-expanded", "true")
     expect(screen.getByText("更新文件 · 失败")).toBeVisible()
-    expect(screen.getAllByText("运行了一个命令")).toHaveLength(6)
+    expect(screen.getByText("运行命令 · 未获授权")).toBeVisible()
+    expect(screen.queryByRole("button", { name: /正在思考/ })).toBeNull()
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute("aria-expanded", "false")
   })
@@ -5841,7 +6117,7 @@ describe("conversation turn responses", () => {
     }
   )
 
-  it("expands the current stage's tools from thinking while a plan is running", () => {
+  it("keeps the current command directly expandable beside thinking during a plan", () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-07-11T08:00:23.000Z"))
     const runningTurn = {
@@ -5888,7 +6164,7 @@ describe("conversation turn responses", () => {
     const summary = screen.getByTestId("turn-summary-turn-1")
     expect(within(summary).getByText("正在处理", { exact: true })).toBeVisible()
     expect(within(summary).getByText("20s", { exact: true })).toBeVisible()
-    expect(within(summary).queryByText("运行了一个命令")).toBeNull()
+    expect(within(summary).getByText("运行了一个命令")).toBeVisible()
     const thinking = within(summary).getByText("正在思考", { exact: true })
     expect(thinking).toBeVisible()
     expect(thinking.closest(".native-activity-summary")).toHaveClass("shimmer")
@@ -5896,26 +6172,25 @@ describe("conversation turn responses", () => {
     const thinkingRow = thinking.closest('[data-slot="marker"]')
     expect(thinkingRow).toHaveAttribute("role", "status")
     expect(thinkingRow).toHaveAttribute("aria-busy", "true")
-    expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(1)
-    const thinkingTrigger = within(summary).getByRole("button", {
-      name: i18n.t("conversation.nativeActivityDetails.expand", {
-        activity: "正在思考",
-      }),
+    expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(2)
+    expect(
+      thinking
+        .closest(".native-activity-item")
+        ?.querySelector(".native-activity-chevron")
+    ).toBeNull()
+    const command = within(summary).getByRole("button", {
+      name: "展开“运行了一个命令”的详情",
     })
-    expect(thinkingTrigger).toHaveAttribute("aria-expanded", "false")
-    expect(summary.querySelector(".native-activity-chevron")).toHaveClass(
-      "group-hover:opacity-100"
-    )
-    fireEvent.click(thinkingTrigger)
-    expect(thinkingTrigger).toHaveAttribute("aria-expanded", "true")
-    expect(within(summary).getByText("运行了一个命令")).toBeVisible()
-    expect(within(summary).queryByText("pnpm test")).toBeNull()
+    expect(command).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(command)
+    expect(command).toHaveAttribute("aria-expanded", "true")
+    expect(within(summary).getByText("pnpm test")).toBeVisible()
     expect(within(summary).getByText("正在思考", { exact: true })).toBe(
       thinking
     )
   })
 
-  it("keeps the thinking tool list scoped to the current stage when reasoning is hidden", () => {
+  it("keeps both adjoining tools independently expandable when reasoning is hidden", () => {
     const turn = {
       ...completedConversation.turns![0]!,
       status: "running" as const,
@@ -5957,19 +6232,18 @@ describe("conversation turn responses", () => {
         onDownload={vi.fn()}
       />
     )
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: i18n.t("conversation.nativeActivityDetails.expand", {
-          activity: "正在思考",
-        }),
-      })
-    )
-    const list = container.querySelector('[data-slot="thinking-tool-list"]')!
-    fireEvent.click(within(list as HTMLElement).getByRole("button"))
+    const commands = screen.getAllByRole("button", {
+      name: "展开“运行了一个命令”的详情",
+    })
+    expect(commands).toHaveLength(2)
+    fireEvent.click(commands[1]!)
+    expect(screen.getByText("pnpm current-stage")).toBeVisible()
+    expect(screen.queryByText("pnpm old-stage")).toBeNull()
     expect(
-      within(list as HTMLElement).getByText("pnpm current-stage")
-    ).toBeVisible()
-    expect(within(list as HTMLElement).queryByText("pnpm old-stage")).toBeNull()
+      container.querySelector(
+        ".turn-thinking-activity .native-activity-details"
+      )
+    ).toBeNull()
     expect(screen.queryByText("Hidden reasoning boundary")).toBeNull()
   })
 
@@ -8769,13 +9043,7 @@ describe("conversation turn responses", () => {
       "shimmer"
     )
     expect(screen.getByText("正在思考", { exact: true })).toBeVisible()
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: i18n.t("conversation.nativeActivityDetails.expand", {
-          activity: "正在思考",
-        }),
-      })
-    )
+    expect(screen.queryByRole("button", { name: /正在思考/ })).toBeNull()
     fireEvent.click(
       screen.getByRole("button", {
         name: i18n.t("conversation.nativeActivityDetails.expand", {

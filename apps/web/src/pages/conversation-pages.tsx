@@ -337,6 +337,8 @@ import {
   appendStreamingMessageDelta,
   applyStreamingMessageLifecycle,
   completeLegacyStreamingMessage,
+  removeHarnessCommentaryDraft,
+  persistedAssistantItemIds,
   projectVisibleConversationMessages,
   removeStreamingMessageItems,
   removePersistedStreamingMessages,
@@ -427,6 +429,7 @@ type ComposerSubmission = Readonly<{
   collaborationMode: ConversationCollaborationMode
   optimisticId?: string
   referenceId?: string
+  continueTurnId?: string
   taskReferences?: { id: string; title: string }[]
 }>
 
@@ -1743,10 +1746,10 @@ export function ConversationPage({
     projectId: isNew ? newProjectId : undefined,
     configurationKey: editableModelPreference?.selected_model ?? undefined,
     enabled:
-      nativeAppServer &&
+      surfaceActive &&
+      !isApplicationConversation &&
       !defaultAgentSelectionRequired &&
       !readOnly &&
-      canSelectConversationModel &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
       !modelPreferenceQuery.isPending &&
@@ -2675,6 +2678,20 @@ export function ConversationPage({
           }
           return
         }
+        if (event.type === "conversation.status.changed") {
+          setLiveEvents((current) =>
+            appendConversationLiveEvent(current, event)
+          )
+        }
+        if (event.type === "conversation.harness.activity") {
+          setLiveEvents((current) =>
+            appendConversationLiveEvent(current, event)
+          )
+          setStreamedMessages((current) =>
+            removeHarnessCommentaryDraft(current, event)
+          )
+          return
+        }
         if (event.type === "conversation.message.delta") {
           const delta = typeof payload.delta === "string" ? payload.delta : ""
           const itemId =
@@ -2959,10 +2976,9 @@ export function ConversationPage({
     const persistedMessageIds = new Set(
       conversation?.messages?.map((message) => message.id) ?? []
     )
-    const persistedItemIds = new Set(
-      conversation?.messages?.flatMap((message) =>
-        message.item_id ? [message.item_id] : []
-      ) ?? []
+    const persistedItemIds = persistedAssistantItemIds(
+      conversation?.messages,
+      conversation?.events
     )
     const timer = window.setTimeout(() => {
       setStreamedMessages((current) =>
@@ -2974,7 +2990,7 @@ export function ConversationPage({
       )
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [conversation?.messages, setStreamedMessages])
+  }, [conversation?.messages, conversation?.events, setStreamedMessages])
 
   useEffect(() => {
     if (!conversation?.id) return
@@ -3210,7 +3226,7 @@ export function ConversationPage({
       if (suppressEmptyStateUntilFirstMessage) {
         setPendingFirstMessageConversationId(newConversationPlaceholderId)
       }
-      const prewarmedConversationId = nativeAppServer ? claimPrewarm() : null
+      const prewarmedConversationId = claimPrewarm()
       const createdConversation = await apiRequest("/conversations", {
         method: "POST",
         body: {
@@ -3784,10 +3800,11 @@ export function ConversationPage({
         attachment_ids: nextAttachments.map((attachment) => attachment.id),
         collaboration_mode: submission.collaborationMode,
       }
-      const idempotencyKey = await stableOperationId(
-        turnSubmitOperationRef,
-        operation
-      )
+      // Repeated clicks and reconnects for the same exhausted turn must
+      // resolve to the same follow-up, including across tabs.
+      const idempotencyKey =
+        submission.continueTurnId ??
+        (await stableOperationId(turnSubmitOperationRef, operation))
       assertConversationCreationSessionCurrent(creationOrigin)
       const selectedCapabilities = new Map(
         (
@@ -5718,7 +5735,7 @@ export function ConversationPage({
     })
   }
 
-  const submitComposer = (input: string) => {
+  const submitComposer = (input: string, continueTurnId?: string) => {
     if (
       defaultAgentSelectionRequired ||
       applicationSubmissionSending ||
@@ -5740,6 +5757,7 @@ export function ConversationPage({
     // Keep the draft and the selected target on every block; never switch to
     const submission: ComposerSubmission = {
       input,
+      ...(continueTurnId ? { continueTurnId } : {}),
       ...(nativeAppServer &&
       !goalMode &&
       !isApplicationConversation &&
@@ -6292,10 +6310,9 @@ export function ConversationPage({
   const persistedMessageIds = new Set(
     displayConversation.messages?.map((message) => message.id) ?? []
   )
-  const persistedItemIds = new Set(
-    displayConversation.messages?.flatMap((message) =>
-      message.item_id ? [message.item_id] : []
-    ) ?? []
+  const persistedItemIds = persistedAssistantItemIds(
+    displayConversation.messages,
+    displayConversation.events
   )
   const visibleStreamedMessages = Object.values(streamedMessages)
     .filter(
@@ -7219,6 +7236,35 @@ export function ConversationPage({
       )}
 
       <ConversationThread
+        onContinueGeneration={
+          showConversationComposer &&
+          !turnExecutionActive &&
+          !executionBlocked &&
+          !goalMode &&
+          !displayGoal &&
+          !displayGoalSynchronizing &&
+          !attachmentOperationPending &&
+          !sendMutation.isPending &&
+          !sideChatReference &&
+          attachments.length === 0 &&
+          taskReferences.length === 0
+            ? (turnId, prompt) => {
+                if (
+                  conversation?.turns?.at(-1)?.id !== turnId ||
+                  composerSubmissionInFlightRef.current ||
+                  routeConversationIdRef.current !== conversationId
+                )
+                  return
+                if (composerValue.getSnapshot()) {
+                  setValue((value) =>
+                    value.includes(prompt) ? value : value + "\n\n" + prompt
+                  )
+                  return
+                }
+                submitComposer(prompt, turnId)
+              }
+            : undefined
+        }
         siteDeliveries={canShowSiteDeliveries ? siteDeliveries.data : undefined}
         messageReferenceAction={
           onReturnSideChatSelection

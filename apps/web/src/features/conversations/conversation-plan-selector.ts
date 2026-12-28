@@ -1,4 +1,5 @@
 import {
+  getHarnessActivity,
   getNativeCodexPayload,
   type ConversationEvent,
   type NativeCodexPayload,
@@ -112,6 +113,11 @@ export function selectConversationTurnPlan(
 
   for (const event of orderedEvents) {
     const native = getNativeCodexPayload(event)
+    const activity = getHarnessActivity(event)
+    if (activity?.kind === "plan") {
+      latestPlan = { event, steps: activity.plan }
+      continue
+    }
     if (native?.method !== "turn/plan/updated") continue
 
     latestPlan = {

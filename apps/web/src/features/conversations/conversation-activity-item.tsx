@@ -111,13 +111,7 @@ export function ConversationActivityItem({
               )}
           </MarkerContent>
           {canExpand && (
-            <MarkerIcon
-              className={cn(
-                "native-activity-chevron",
-                displayed.thinking &&
-                  "opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 group-data-panel-open:opacity-100 [@media(hover:none)]:opacity-100"
-              )}
-            >
+            <MarkerIcon className="native-activity-chevron">
               <ChevronRightIcon className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
             </MarkerIcon>
           )}
@@ -127,12 +121,7 @@ export function ConversationActivityItem({
         <CollapsibleContent
           className={cn("native-activity-details", detailClassName)}
         >
-          <div
-            className={cn(
-              "native-activity-details-inner",
-              summary.thinking ? "pl-0" : "pl-[22px]"
-            )}
-          >
+          <div className="native-activity-details-inner pl-[22px]">
             {children}
           </div>
         </CollapsibleContent>

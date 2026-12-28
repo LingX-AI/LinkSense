@@ -1,4 +1,8 @@
-import { getNativeCodexPayload, type ConversationEvent } from "@/api/contracts"
+import {
+  getHarnessActivity,
+  getNativeCodexPayload,
+  type ConversationEvent,
+} from "@/api/contracts"
 
 export type ReasoningActivityContent = {
   itemId: string
@@ -128,6 +132,22 @@ export function selectReasoningActivities(
     (left, right) => left.sequence_no - right.sequence_no
   )) {
     if (event.turn_id !== turnId || seen.has(event.sequence_no)) continue
+    const activity = getHarnessActivity(event)
+    if (activity?.kind === "reasoning") {
+      const itemId = `harness-${activity.item_id}`
+      const previous = items.get(itemId)
+      if (previous && !previous.running) continue
+      seen.add(event.sequence_no)
+      items.set(itemId, {
+        itemId,
+        content: "",
+        createdAt: previous?.createdAt ?? event.created_at,
+        sequence: previous?.sequence ?? event.sequence_no,
+        running: activity.streaming,
+        parts: new Map([[0, activity.text]]),
+      })
+      continue
+    }
     const itemId = reasoningItemId(event)
     if (itemId === null) continue
     seen.add(event.sequence_no)

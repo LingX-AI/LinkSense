@@ -209,6 +209,15 @@ describe("model editor conflict feedback", () => {
         })
       )
     }
+    const output = screen.getByRole("textbox", {
+      name: i18n.t("admin.modelProvider.maxOutputTokens"),
+    })
+    expectRequiredLabel(output, false)
+    await userEvent.type(output, "0")
+    expect(output).toHaveAttribute("aria-invalid", "true")
+    await userEvent.clear(output)
+    await userEvent.type(output, "32768")
+    expect(output).toHaveAttribute("aria-invalid", "false")
     expectRequiredLabel(
       screen.getByRole("textbox", {
         name: i18n.t("admin.modelProvider.contextWindow"),

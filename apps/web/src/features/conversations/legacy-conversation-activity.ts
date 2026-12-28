@@ -85,6 +85,7 @@ function mergeToolLifecycle(
         : next
     return {
       ...settled,
+      tool_step: settled.tool_step ?? previous.tool_step ?? next.tool_step,
       tool_preview:
         settled.tool_preview ?? previous.tool_preview ?? next.tool_preview,
       tool_outcome:
@@ -97,6 +98,7 @@ function mergeToolLifecycle(
     ...end,
     action: end.action ?? start.action,
     tool_activity: end.tool_activity ?? start.tool_activity,
+    tool_step: start.tool_step ?? end.tool_step,
     tool_preview: start.tool_preview ?? end.tool_preview,
     sequence_no: end.completed_at
       ? end.sequence_no

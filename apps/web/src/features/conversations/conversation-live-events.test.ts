@@ -12,6 +12,42 @@ import { selectConversationTurnPlan } from "@/features/conversations/conversatio
 const TURN_ID = "40000000-0000-4000-8000-000000000001"
 
 describe("conversation live event retention", () => {
+  it("keeps the latest Harness plan on replay and through a long sequence of activities", () => {
+    const event = (
+      sequence_no: number,
+      payload: object
+    ): ConversationEvent => ({
+      type: "conversation.harness.activity",
+      id: "activity-" + sequence_no,
+      turn_id: TURN_ID,
+      sequence_no,
+      created_at: "2026-07-11T08:00:03.000Z",
+      payload: { schema_version: 1, index: sequence_no, ...payload },
+    })
+    const latest = event(2, {
+      kind: "plan",
+      plan: [{ step: "Review", status: "inProgress" }],
+    })
+    let events = appendConversationLiveEvent([], latest)
+    expect(
+      appendConversationLiveEvent(events, event(1, { kind: "plan", plan: [] }))
+    ).toBe(events)
+    expect(appendConversationLiveEvent(events, latest)).toBe(events)
+    for (let index = 3; index <= 203; index++) {
+      events = appendConversationLiveEvent(
+        events,
+        event(index, {
+          kind: "commentary",
+          item_id: "draft-" + index,
+          text: "Message",
+        })
+      )
+    }
+    expect(selectConversationTurnPlan(events, TURN_ID)?.steps).toEqual([
+      { step: "Review", status: "inProgress" },
+    ])
+  })
+
   it("does not let more than 200 streaming deltas evict an earlier tool lifecycle", () => {
     const tool = nativeEvent(1, "item/started", {
       item: {
