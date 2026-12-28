@@ -1331,14 +1331,11 @@ export function App() {
   useEffect(() => {
     if (cloudVisible || activeView !== AppView.Chat) return
     let live = true
-    window.linksense.skillCommands(
-      projectPath ?? projects.find(item => item.id === draftProjectId)?.path ?? null,
-      agent,
-    )
+    window.linksense.skillCommands(taskId, agent)
       .then(items => { if (live) setLocalSkills(items) })
       .catch(() => { if (live) setLocalSkills([]) })
     return () => { live = false }
-  }, [cloudVisible, activeView, projectPath, projects, draftProjectId, agent])
+  }, [cloudVisible, activeView, taskId, projectPath, agent])
 
   // Merge session commands with skill commands so both `/name` and `$name` find skills.
   const mergedCommands = useMemo(() => {

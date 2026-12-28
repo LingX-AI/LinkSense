@@ -568,8 +568,9 @@ export interface LinkSenseApi {
   inspectAttachment(taskId: string, path: string): Promise<ProjectFilePreview | null>
   openProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
+  /** Enabled skills in the task workspace and local agent configuration. */
+  skillCommands(taskId?: string | null, agent?: AgentId | null): Promise<{ name: string; description: string }[]>
   /** Inventory from the public Codex App Server used by the official desktop host. */
-  skillCommands(projectPath?: string | null, agent?: AgentId | null): Promise<{ name: string; description: string }[]>
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
   installLocalRuntime(agent: AgentId): Promise<RuntimeResult>
   cancelLocalRuntime(agent: AgentId): Promise<void>

@@ -1447,16 +1447,11 @@ ipcMain.handle('runtime:cancel', (event, id: unknown) => {
   runtimes.cancel(localAgentIdSchema.parse(id))
 })
 
-ipcMain.handle('skills:commands', async (event, projectPath: unknown, agent: unknown) => {
+ipcMain.handle('skills:commands', async (event, taskId: unknown, agent: unknown) => {
   assertBrowserSender(event)
   const selected = agent === null || agent === undefined ? null : localAgentIdSchema.parse(agent)
-  const bash = process.platform === 'win32' ? await windowsGitBash(process.env) : undefined
-  return listWorkspaceSkillCommands(
-    capabilityDirs,
-    selected,
-    typeof projectPath === 'string' && path.isAbsolute(projectPath) ? projectPath : null,
-    bash ?? undefined,
-  )
+  const workspace = taskId == null ? null : await fileRoot(taskId)
+  return listWorkspaceSkillCommands(capabilityDirs, selected, workspace)
 })
 
 ipcMain.handle('codex:capabilities', async (event, projectPath: unknown) => {

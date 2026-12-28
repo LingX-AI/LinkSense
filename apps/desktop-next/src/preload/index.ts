@@ -251,8 +251,8 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('file:reveal', taskId, reference) as Promise<void>
   },
 
-  skillCommands(projectPath?: string | null, agent?: AgentId | null) {
-    return ipcRenderer.invoke('skills:commands', projectPath ?? null, agent ?? null)
+  skillCommands(taskId?: string | null, agent?: AgentId | null) {
+    return ipcRenderer.invoke('skills:commands', taskId ?? null, agent ?? null)
   },
 
   codexCapabilities(projectPath = null) {

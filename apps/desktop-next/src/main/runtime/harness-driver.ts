@@ -13,7 +13,6 @@ import type {
 } from '@linksense/ai-adapter'
 import { z } from 'zod'
 import { harnessCheckpointDirectory } from '../harness-checkpoints.ts'
-import { agentSkillFolders, enabledLinkedSkillFolders } from '../local-skills.ts'
 import { DesktopCredentialStore, isMissingFile, writePrivateFile } from '../local-credentials.ts'
 import { sharedModelConfigSchema, type SharedModelConfig } from '../model-providers.ts'
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
@@ -25,6 +24,7 @@ import { devServerToolData, type DevServerPartData } from '../../shared/dev-serv
 import { describeFailureCause, failureWithDetail } from '../../shared/failure-message.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
+import { loadWorkspaceSkills } from '../skill-commands.ts'
 import { expandSkillPrompt } from '../skill-prompt.ts'
 import { array, object, selectOption, string, type NativeDriver, type ObjectValue, type OpenParams, type RuntimeSink } from './protocol.ts'
 
@@ -238,13 +238,8 @@ export class HarnessDriver implements NativeDriver {
       }
     }
     this.sessionId = this.persisted?.data.sessionId ?? randomUUID()
-    if (!this.options.sideChat) {
-      if (this.agent === 'dsh') this.emitSkills([])
-      else {
-        const advertised = await this.openSkills(this.params.cwd, this.controller.signal)
-        this.emitSkills(advertised)
-      }
-    }
+    // The desktop command menu discovers skills independently of session startup.
+    if (!this.options.sideChat) this.emitSkills([])
     this.sink.event('session.capabilities', {
       transport: this.agent === 'dsh' ? 'linksense-dsh' : 'vercel-harness-v2',
       steering: mode !== 'read-only' && steering(this.agent),
@@ -313,7 +308,8 @@ export class HarnessDriver implements NativeDriver {
       if (this.agent !== 'dsh') {
         mcp = await openSessionMcp({ sources: servers, params, sessionId: this.sessionId, signal, approve })
         if (!this.options.sideChat) {
-          skills = await this.openSkills(params.cwd, signal, runtimeHome)
+          skills = await loadWorkspaceSkills({ dataDir: this.options.dataDir, ...this.options.sources }, this.agent,
+            params.cwd, { includeReferenceFiles: true, signal })
           this.emitSkills(skills)
         }
       }
@@ -470,32 +466,6 @@ export class HarnessDriver implements NativeDriver {
     this.persisted = this.staged
     this.staged = undefined
     if (previous) await rm(this.checkpointPath(previous.id), { force: true }).catch(() => undefined)
-  }
-
-  private async openSkills(workspace: string, signal: AbortSignal, turnHome?: string) {
-    const folders = this.options.sources
-      ? await agentSkillFolders({ dataDir: this.options.dataDir, ...this.options.sources }, this.agent)
-      : await enabledLinkedSkillFolders(this.options.dataDir)
-    let scratch = turnHome
-    try {
-      if (!scratch && folders.length && this.receiptDirectory) {
-        scratch = await mkdtemp(join(this.receiptDirectory, 'skills-'))
-      }
-      const options = { environment: {
-        ...this.options.environment,
-        ...(scratch && { HOME: scratch }),
-      }, bashPath: this.options.bashPath, signal, includeReferenceFiles: turnHome !== undefined }
-      const { readProjectHarnessSkills, readLinkedHarnessSkills } = await import('@linksense/ai-adapter/desktop-skills')
-      const results = await Promise.allSettled([
-        readProjectHarnessSkills({ ...options, workspace }),
-        scratch && folders.length ? readLinkedHarnessSkills({ ...options, folders, runtimeHome: scratch }) : Promise.resolve([]),
-      ])
-      signal.throwIfAborted()
-      const skills = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
-      return [...new Map(skills.map(skill => [skill.name, skill])).values()]
-    } finally {
-      if (scratch && !turnHome) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
-    }
   }
 
   private expandPrompt(raw: { prompt: HarnessPrompt; attachments: string[] }, skills: NonNullable<SessionInput['host']>['skills']): HarnessPrompt {

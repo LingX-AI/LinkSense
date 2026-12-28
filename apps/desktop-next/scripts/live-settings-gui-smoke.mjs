@@ -80,7 +80,7 @@ function completeWithTool(response) {
 
 let app
 try {
-  for (let i = 1; i <= 16; i++) {
+  for (let i = 1; i <= 40; i++) {
     const name = 'fixture-command-' + String(i).padStart(2, '0')
     const skill = join(directory, '.agents', 'skills', name)
     await mkdir(skill, { recursive: true })
@@ -106,6 +106,7 @@ try {
   await page.locator('.task-welcome').waitFor()
   const project = await page.evaluate(async ({ models, port, apiKey, folder }) => {
     localStorage.setItem('linksense.language', 'en-US')
+    localStorage.setItem('linksense.new-chat.agent-config', JSON.stringify({ codex: { mode: 'read-only' } }))
     // This fixture counts requests from the active turn and side chat.
     localStorage.setItem('linksense.next-step-suggestions', 'false')
     await window.linksense.saveModelProviders({
@@ -142,6 +143,12 @@ try {
   const stop = page.locator('.composer .send.stop')
   const controls = page.getByRole('group', { name: 'Session controls', exact: true })
   await controls.getByText('Fixture project', { exact: true }).waitFor()
+  await permission.filter({ hasText: 'Read only' }).and(page.locator(':enabled')).waitFor()
+  assert.ok(await controls.locator('.task-agent-picker > button').isEnabled(), 'The restored mode leaves the Agent picker enabled')
+  assert.ok(await modelButton.isEnabled(), 'The restored mode leaves the model picker enabled')
+  await permission.click()
+  await page.getByRole('menuitemradio', { name: 'Ask for approval', exact: true }).click()
+  await permission.filter({ hasText: 'Ask for approval' }).and(page.locator(':enabled')).waitFor()
   assert.equal(await controls.locator('.task-location-picker').getByText('Local', { exact: true }).count(), 1)
   assert.equal(await controls.locator('.composer-context-label').getByText('Local', { exact: true }).count(), 0,
     'The local composer does not repeat the redundant execution-mode label')
@@ -215,7 +222,7 @@ try {
   await allCommands.waitFor()
   assert.equal((await input.boundingBox()).y, beforeSlash.y, 'The slash menu must not move the composer')
   await slashCommands.getByRole('option', { name: 'All skills', exact: true }).click()
-  await slashCommands.getByRole('option', { name: 'fixture-command-16', exact: true }).waitFor({ state: 'attached' })
+  await slashCommands.getByRole('option', { name: 'fixture-command-40', exact: true }).waitFor({ state: 'attached' })
   await input.press('ArrowUp')
   assert.ok(await slashCommands.evaluate(list => list.scrollTop > 0), 'Keyboard selection scrolls the full catalog')
   await resize(800, 540)

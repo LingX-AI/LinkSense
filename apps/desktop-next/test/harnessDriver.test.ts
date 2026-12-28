@@ -692,11 +692,65 @@ test('task deletion erases only that task and a late turn cannot recreate its ch
   }
 })
 
-test('advertises project and explicitly linked skills, and loads only one copy of each enabled skill', async () => {
+test('configures permission while skill discovery is pending and uses it for the first turn', async t => {
+  const f = await fixture()
+  const { codexHomePath } = await import('../src/main/desktop-paths.ts')
+  const { default: fs } = await import('node:fs/promises')
+  const { syncBuiltinESMExports } = await import('node:module')
+  const skillsRoot = join(codexHomePath(f.dataDir), 'skills')
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const readdir = fs.readdir
+  const delayedRead = t.mock.method(fs, 'readdir', async (...args: Parameters<typeof readdir>) => {
+    if (args[0] === skillsRoot) {
+      entered.resolve()
+      await release.promise
+    }
+    return readdir(...args)
+  })
+  syncBuiltinESMExports()
+  const driver = f.make(async (_agent, options) => {
+    assert.equal(options.collaborationMode, 'plan')
+    return {
+      async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+      async exportCheckpoint() {
+        await writeFile(options.nativeHistoryPath!, 'fixture')
+        return {}
+      },
+      async close() {},
+    }
+  })
+  const opened = driver.open(f)
+  let turn: ReturnType<HarnessDriver['prompt']> | undefined
+  try {
+    assert.equal(await Promise.race([
+      opened.then(() => 'ready'),
+      entered.promise.then(() => 'scanning skills'),
+    ]), 'ready')
+    await driver.configure('mode', 'read-only')
+    turn = driver.prompt(input)
+    assert.equal(await Promise.race([
+      turn.then(() => 'finished'),
+      entered.promise.then(() => 'scanning skills'),
+    ]), 'scanning skills')
+    release.resolve()
+    assert.equal((await turn).stopReason, 'end_turn')
+  } finally {
+    release.resolve()
+    await Promise.allSettled([opened, turn])
+    delayedRead.mock.restore()
+    syncBuiltinESMExports()
+    driver.close()
+    await f.cleanup()
+  }
+})
+
+test('lists skills independently and loads only one copy of each enabled skill at turn start', async () => {
   const f = await fixture()
   const { symlink } = await import('node:fs/promises')
   const { codexHomePath } = await import('../src/main/desktop-paths.ts')
   const { changeSkillLink } = await import('../src/main/local-skills.ts')
+  const { listWorkspaceSkillCommands } = await import('../src/main/skill-commands.ts')
   const { realpath } = await import('node:fs/promises')
   const events: unknown[] = []
   f.sink.event = (kind, data) => { if (kind === 'available_commands_update') events.push(data) }
@@ -742,14 +796,15 @@ test('advertises project and explicitly linked skills, and loads only one copy o
         async close() {},
       }
     })
-    await driver.open(f)
     const expected = {
       availableCommands: [
         { name: '$project-skill', description: 'Project description' },
         { name: '$same-name', description: 'Linked copy' },
       ],
     }
-    assert.deepEqual(events.at(-1), expected)
+    assert.deepEqual(await listWorkspaceSkillCommands(paths, 'codex', f.cwd), expected.availableCommands)
+    await driver.open(f)
+    assert.deepEqual(events.at(-1), { availableCommands: [] })
     const result = await driver.prompt(input)
     assert.equal(result.stopReason, 'end_turn')
     assert.deepEqual(events.at(-1), expected)
