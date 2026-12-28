@@ -1708,6 +1708,22 @@ activate_management_cli() {
   fi
 }
 
+refresh_legacy_linux_launcher() {
+  [ "$HOST_OS" = Linux ] || return 0
+  legacy_launcher=/usr/local/bin/linksense
+  installed_cli=$INSTALL_DIR/bin/linksense-cli.sh
+  [ -f "$legacy_launcher" ] && [ ! -L "$legacy_launcher" ] &&
+    grep -Fq '# LinkSense managed launcher;' "$legacy_launcher" &&
+    grep -Fq " $installed_cli " "$legacy_launcher" &&
+    ! grep -qx '# BEGIN LinkSense CLI arguments' "$legacy_launcher" || return 0
+  [ ! -L "$INSTALL_DIR/bin" ] && [ -f "$installed_cli" ] && [ ! -L "$installed_cli" ] ||
+    host_fail invalid_config "$INSTALL_DIR/bin"
+  verify_file "$installed_cli" "$RESOURCE_CLI_SHA256"
+  if grep -qx '# BEGIN LinkSense CLI arguments' "$installed_cli"; then
+    activate_management_cli
+  fi
+}
+
 validate_managed_volume() {
   check_install_volume "$1" required "$2"
 }
@@ -3021,6 +3037,8 @@ upgrade_action() {
     if curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "http://127.0.0.1:$HTTP_PORT/api/v1/system/health/ready" >/dev/null 2>&1 && \
       curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "http://127.0.0.1:$HTTP_PORT/" >/dev/null 2>&1 &&
       host_service_snapshot >/dev/null; then
+      # A frozen old updater can install the new CLI and still write its own launcher.
+      refresh_legacy_linux_launcher
       log "LinkSense $EDITION is already running the latest release $RELEASE_VERSION. No backup or restart was needed."
       return
     fi

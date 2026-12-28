@@ -654,13 +654,18 @@ test("upgrade drains writes and creates a validated atomic database backup befor
   assert.doesNotMatch(source, /compose\s+down\s+-v|docker\s+volume\s+rm|docker\s+(?:system\s+)?prune/iu)
 })
 
-test("upgrade detects the installed edition and leaves a healthy latest release untouched", async () => {
+test("a healthy same-version upgrade refreshes a legacy Linux launcher without restarting services", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-upgrade-current-"))
   try {
     const bin = path.join(directory, "bin")
     const installDirectory = path.join(directory, "install")
+    const installedCli = path.join(installDirectory, "bin", "linksense-cli.sh")
+    const launcher = path.join(directory, "linksense")
+    const cli = await readFile(path.join(releaseDirectory, "linksense-cli.sh"), "utf8")
+    const legacyLauncher = `#!/bin/sh\n# LinkSense managed launcher; updated by install, repair, and upgrade.\nexec sudo env LINKSENSE_INSTALL_DIR=${installDirectory} ${installedCli} "$@"\n`
     await mkdir(bin)
-    await mkdir(installDirectory)
+    await mkdir(path.dirname(installedCli), { recursive: true, mode: 0o700 })
+    await writeExecutable(launcher, legacyLauncher)
     await writeFile(
       path.join(installDirectory, "install-state.env"),
       "STATE_EDITION=core\n",
@@ -668,12 +673,13 @@ test("upgrade detects the installed edition and leaves a healthy latest release 
     )
     await writeExecutable(
       path.join(bin, "id"),
-      "#!/bin/sh\nprintf '%s\\n' 501\n",
+      "#!/bin/sh\nprintf '%s\\n' \"${MOCK_UID:-501}\"\n",
     )
     await writeExecutable(
       path.join(bin, "uname"),
-      "#!/bin/sh\ncase \"$1\" in -s) printf '%s\\n' Darwin ;; -m) printf '%s\\n' arm64 ;; *) exit 1 ;; esac\n",
+      "#!/bin/sh\ncase \"$1\" in -s) printf '%s\\n' \"${MOCK_HOST:-Darwin}\" ;; -m) printf '%s\\n' arm64 ;; *) exit 1 ;; esac\n",
     )
+    await writeExecutable(path.join(bin, "sudo"), "#!/bin/sh\nexit 73\n")
     const installer = await readFile(
       path.join(releaseDirectory, "linksense-installer.sh"),
       "utf8",
@@ -684,7 +690,7 @@ test("upgrade detects the installed edition and leaves a healthy latest release 
     const harness = path.join(directory, "upgrade-current.sh")
     await writeExecutable(
       harness,
-      `${installer.slice(0, mainPosition)}
+      `${installer.slice(0, mainPosition).replaceAll("/usr/local/bin/linksense", launcher).replace("install -d -m 0755 /usr/local/bin", ":")}
 verify_private_file() { :; }
 load_strict_env() {
   STATE_FORMAT=2
@@ -706,27 +712,54 @@ verify_existing_volumes() { :; }
 fetch_manifest() {
   RELEASE_VERSION=v0.1.0
   MANIFEST_SHA256=${"a".repeat(64)}
+  RESOURCE_CLI_SHA256=${createHash("sha256").update(cli).digest("hex")}
 }
 curl() { :; }
 host_service_snapshot() { printf 'snapshot checked\\n'; }
 fetch_release_resources() { exit 88; }
-TMP_ROOT=$(mktemp -d)
+TMP_ROOT=$(mktemp -d "${directory}/upgrade.XXXXXX")
 upgrade_action
 `,
     )
-    const result = spawnSync("/bin/sh", [harness], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        HOME: directory,
-        LINKSENSE_INSTALL_ACTION: "upgrade",
-        LINKSENSE_INSTALL_DIR: installDirectory,
-        PATH: `${bin}:/usr/bin:/bin`,
-      },
+    const env = {
+      ...process.env,
+      HOME: directory,
+      LINKSENSE_INSTALL_ACTION: "upgrade",
+      LINKSENSE_INSTALL_DIR: installDirectory,
+      LINKSENSE_CLI_LANGUAGE: "en-US",
+      PATH: `${bin}:/usr/bin:/bin`,
+    }
+    const upgrade = (os, uid) => spawnSync("/bin/sh", [harness], {
+      encoding: "utf8", env: { ...env, MOCK_HOST: os, MOCK_UID: uid },
     })
-    assert.equal(result.status, 0, result.stderr)
-    assert.match(result.stdout, /LinkSense core is already running the latest release v0\.1\.0/u)
-    assert.doesNotMatch(result.stdout, /PostgreSQL backup|Stage 4\/9/u)
+    const unchanged = upgrade("Darwin", "501")
+    assert.equal(unchanged.status, 0, unchanged.stderr)
+    assert.match(unchanged.stdout, /LinkSense core is already running the latest release v0\.1\.0/u)
+    assert.doesNotMatch(unchanged.stdout, /PostgreSQL backup|Stage 4\/9/u)
+    assert.equal(await readFile(launcher, "utf8"), legacyLauncher)
+
+    const linkedCli = path.join(directory, "linked-cli.sh")
+    await writeFile(linkedCli, cli, { mode: 0o755 })
+    await symlink(linkedCli, installedCli)
+    const linked = upgrade("Linux", "0")
+    assert.notEqual(linked.status, 0, linked.stdout)
+    assert.match(linked.stderr, /\[LS_HOST_invalid_config\]/u)
+    assert.equal(await readFile(launcher, "utf8"), legacyLauncher)
+    await rm(installedCli)
+
+    await writeFile(installedCli, cli + "\n# modified fixture\n", { mode: 0o755 })
+    const tampered = upgrade("Linux", "0")
+    assert.notEqual(tampered.status, 0, tampered.stdout)
+    assert.match(tampered.stderr, /Checksum mismatch/u)
+    assert.equal(await readFile(launcher, "utf8"), legacyLauncher)
+
+    await writeFile(installedCli, cli)
+    const refreshed = upgrade("Linux", "0")
+    assert.equal(refreshed.status, 0, refreshed.stderr)
+    assert.doesNotMatch(refreshed.stdout, /PostgreSQL backup|Stage 4\/9/u)
+    const help = spawnSync("/bin/sh", [launcher, "restart", "--help"], { encoding: "utf8", env })
+    assert.equal(help.status, 0, help.stderr)
+    assert.equal(help.stdout.trim(), "Usage: linksense restart")
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
