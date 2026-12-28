@@ -16,7 +16,13 @@ import { UsageAnalyticsService } from "../../src/modules/usage/service.js";
 const execute = promisify(execFile);
 const repository = fileURLToPath(new URL("../../../../", import.meta.url));
 const migrations = join(repository, "prisma/migrations");
-const migration = "20261201193000_add_desktop_local_model_usage";
+const desktopUsage = "20261201193000_add_desktop_local_model_usage";
+const desktopMigrations = new Set([
+  desktopUsage,
+  "20261207105900_stage_legacy_browser_intent_usage",
+  "20261207110100_restore_legacy_browser_intent_usage",
+  "20261212100000_add_desktop_handoff",
+]);
 const port = await new Promise<number>((resolve, reject) => {
   const server = createServer();
   server.once("error", reject);
@@ -38,23 +44,27 @@ const db = createPrismaClient(url.toString(), { log: [] });
 let started = false;
 
 try {
-  // This disposable database is the only target for both migration passes.
+  // Every migration target is created on this disposable Postgres instance.
   await execute("initdb", ["-D", data, "--auth=trust", "--encoding=UTF8", "--no-locale"], { timeout: 30_000 });
   await execute("pg_ctl", [
     "-D", data, "-l", join(workspace, "server.log"), "-w", "start",
     "-o", `-h 127.0.0.1 -p ${port} -c unix_socket_directories='' -c timezone=UTC`,
   ], { timeout: 30_000 });
   started = true;
+  const main = join(workspace, "main");
   for (const entry of await readdir(migrations, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name < migration) {
+    if (!entry.isDirectory() || entry.name < desktopUsage) {
       await cp(join(migrations, entry.name), join(previous, entry.name), { recursive: true });
     }
+    if (!desktopMigrations.has(entry.name)) {
+      await cp(join(migrations, entry.name), join(main, entry.name), { recursive: true });
+    }
   }
-  const migrate = (migrationsPath: string) => execute("pnpm", [
+  const migrate = (migrationsPath: string, target = url) => execute("pnpm", [
     "exec", "prisma", "migrate", "deploy", "--config", "apps/api/test/integration/prisma.config.ts",
   ], {
     cwd: repository, timeout: 120_000,
-    env: { ...process.env, DATABASE_URL: url.toString(), LINKSENSE_TEST_MIGRATIONS_PATH: migrationsPath },
+    env: { ...process.env, DATABASE_URL: target.toString(), LINKSENSE_TEST_MIGRATIONS_PATH: migrationsPath },
   });
   await migrate(previous);
   const owner = await db.user.create({
@@ -71,9 +81,6 @@ try {
       output_price_per_million: "20",
     },
   } satisfies ModelUsageCapture;
-  const conversation = await db.conversation.create({
-    data: { ownerId: owner.id, title: "Existing browser intent", titleSource: "manual", archiveStatus: "active", workspaceRelPath: "existing-browser-intent", runtimeGeneration: randomUUID() },
-  });
   const insertPriorWorkloads = async () => {
     for (const [workload, modelKind] of [
       ["document_embedding", "embedding"], ["query_embedding", "embedding"], ["rerank", "rerank"],
@@ -92,41 +99,36 @@ try {
   await assert.rejects(recorder.recordModelUsage(localUsage), /model_usage_records_(?:workload|model_kind)_check/u);
   assert.equal(await db.modelUsageRecord.count(), 6);
 
+  // The early desktop server had applied only its local-usage migration.
+  await cp(join(migrations, desktopUsage), join(previous, desktopUsage), { recursive: true });
+  await migrate(previous);
+  const conversationId = randomUUID();
+  // The current Prisma conversation model needs ai_harness, which this schema predates.
+  await db.$executeRaw`
+    INSERT INTO conversations (id, owner_id, title, title_source, archive_status, workspace_rel_path, runtime_generation)
+    VALUES (${conversationId}::uuid, ${owner.id}::uuid, 'Existing browser intent', 'manual', 'active',
+      'existing-browser-intent', ${randomUUID()}::uuid)`;
   const browserIntentId = randomUUID();
-  await db.$executeRaw`
-    ALTER TABLE model_usage_records
-      DROP CONSTRAINT model_usage_records_model_kind_check,
-      DROP CONSTRAINT model_usage_records_workload_check`;
-  await db.$executeRaw`
-    ALTER TABLE model_usage_records ADD CONSTRAINT model_usage_records_model_kind_check CHECK (
-      model_kind IN ('embedding', 'rerank', 'generation', 'image')
-      AND (
-        (workload IN ('document_embedding', 'query_embedding') AND model_kind = 'embedding')
-        OR (workload = 'rerank' AND model_kind = 'rerank')
-        OR (workload IN ('memory_generation', 'task_title_generation', 'browser_use_intent') AND model_kind = 'generation')
-        OR (workload = 'image_generation' AND model_kind = 'image')
-      )
-    )`;
-  await db.$executeRaw`
-    ALTER TABLE model_usage_records ADD CONSTRAINT model_usage_records_workload_check CHECK (
-      workload IN ('document_embedding', 'query_embedding', 'rerank', 'memory_generation',
-        'task_title_generation', 'browser_use_intent', 'image_generation')
-    )`;
-  await db.$executeRaw`
-    INSERT INTO model_usage_records (
-      request_id, owner_id, conversation_id, operation, workload, model_kind, model,
-      measurement_method, total_tokens, input_tokens, observed_at
-    ) VALUES (
-      ${browserIntentId}::uuid, ${owner.id}::uuid, ${conversation.id}::uuid,
-      'browser_use_intent', 'browser_use_intent', 'generation', 'existing-browser-intent',
-      'provider', 1, 1, CURRENT_TIMESTAMP
-    )`;
+  const ordinaryResponseId = randomUUID();
+  for (const [requestId, workload] of [
+    [browserIntentId, "browser_use_intent"],
+    [ordinaryResponseId, "assistant_response"],
+  ] as const) {
+    assert.deepEqual(await recorder.recordModelUsage({
+      ...localUsage, requestId, conversationId, workload, operation: "browser_use_intent",
+    }), { recorded: true });
+  }
+  const findHistoricalBrowserRecords = () => db.modelUsageRecord.findMany({
+    where: { requestId: { in: [browserIntentId, ordinaryResponseId] } }, orderBy: { requestId: "asc" },
+  });
+  const historicalBrowser = await findHistoricalBrowserRecords();
+  assert.equal(historicalBrowser.length, 2);
   await migrate(migrations);
+  assert.deepEqual(await findHistoricalBrowserRecords(), historicalBrowser);
   assert.deepEqual(await recorder.recordModelUsage({
-    ...localUsage, requestId: randomUUID(), conversationId: conversation.id,
+    ...localUsage, requestId: randomUUID(), conversationId,
     workload: "browser_use_intent", operation: "browser_use_intent",
   }), { recorded: true });
-  assert.equal((await db.modelUsageRecord.findUniqueOrThrow({ where: { requestId: browserIntentId } })).workload, "browser_use_intent");
   const preserved = (await storedUsage()).filter(record => historicalIds.has(record.id));
   assert.deepEqual(preserved, historical);
   await insertPriorWorkloads();
@@ -140,10 +142,34 @@ try {
     where: { requestId: localUsage.requestId }, data: { modelKind: "embedding" },
   }), /model_usage_records_model_kind_check/u);
   const credits = await new CreditLimitService(db, { timeZone: "UTC" }).personalOverview(owner.id);
-  assert.equal(credits.used, "0.28");
+  assert.equal(credits.used, "0.32");
   assert.equal(await db.modelUsageRecord.count({ where: { requestId: localUsage.requestId, conversationId: null } }), 1);
   assert.equal(await db.conversationTurn.count(), 0);
-  console.log("Desktop local usage verified on PostgreSQL: preserved all prior workloads, admitted standalone usage once, and counted its credits.");
+  const usageConstraints = (client: typeof db) => client.$queryRaw<{ name: string; definition: string }[]>`
+    SELECT conname AS name, pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint
+     WHERE conrelid = 'model_usage_records'::regclass
+       AND conname IN ('model_usage_records_workload_check', 'model_usage_records_model_kind_check')
+     ORDER BY conname`;
+  const expected = await usageConstraints(db);
+  assert.equal(expected.length, 2);
+  assert.deepEqual(await db.$queryRaw`SELECT to_regclass('"_legacy_browser_intent_usage"') IS NULL AS cleaned`, [{ cleaned: true }]);
+
+  await db.$executeRaw`CREATE DATABASE desktop_usage_fresh`;
+  await db.$executeRaw`CREATE DATABASE desktop_usage_main`;
+  for (const database of ["desktop_usage_fresh", "desktop_usage_main"]) {
+    const target = new URL(url);
+    target.pathname = `/${database}`;
+    if (database === "desktop_usage_main") await migrate(main, target);
+    await migrate(migrations, target);
+    const client = createPrismaClient(target.toString(), { log: [] });
+    try {
+      assert.deepEqual(await usageConstraints(client), expected);
+    } finally {
+      await client.$disconnect();
+    }
+  }
+  console.log("Desktop local usage verified on PostgreSQL: legacy records preserved, identical constraints on fresh and upgraded databases, and standalone credits counted once.");
 } finally {
   await db.$disconnect();
   if (started) await execute("pg_ctl", ["-D", data, "-m", "immediate", "-w", "stop"], { timeout: 30_000 });
