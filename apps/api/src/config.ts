@@ -1,6 +1,6 @@
 import { isAbsolute, join, resolve } from "node:path";
 
-import { DEFAULT_WORKER_READY_TIMEOUT_SECONDS } from "@linksense/shared";
+import { DEFAULT_WORKER_READY_TIMEOUT_SECONDS, linkSenseEditionSchema } from "@linksense/shared";
 import { z } from "zod";
 
 import { containsControlCharacter } from "./lib/text.js";
@@ -307,7 +307,7 @@ const rawConfigSchema = z
       .default("development"),
     HOST: z.string().trim().min(1).default("0.0.0.0"),
     PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
-    LINKSENSE_EDITION: z.enum(["core", "full"]).default("full"),
+    LINKSENSE_EDITION: linkSenseEditionSchema.default("full"),
     LINKSENSE_VERSION: z
       .string()
       .regex(/^v\d+\.\d+\.\d+$/u)

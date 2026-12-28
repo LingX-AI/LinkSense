@@ -1007,6 +1007,7 @@ it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restri
     coreToolEnvironmentFor: (_, tokens, mode) => {
       if (mode === "plan") issuedWriteToken = tokens.fileService;
       return {
+        LINKSENSE_EDITION: "full",
         LINKSENSE_COLLABORATION_MODE: mode,
         LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
         LINKSENSE_SKILL_CREATOR_TOKEN: tokens.skillCreator,
@@ -1025,6 +1026,7 @@ it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restri
   expect(modelGateway.issueLease).toHaveBeenCalledWith(expect.objectContaining({ toolPolicy: "harness-plan" }));
   const env = open.coreMcpServer.env;
   expect(env.LINKSENSE_COLLABORATION_MODE).toBe("plan");
+  expect(env.LINKSENSE_EDITION).toBe("full");
   if (harness === "codex") {
     expect(env.LINKSENSE_CORE_TOOL_CATALOG).toBe("default");
     expect(env.LINKSENSE_FILE_SERVICE_TOKEN).toEqual(expect.any(String));

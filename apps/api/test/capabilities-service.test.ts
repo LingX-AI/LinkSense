@@ -601,6 +601,20 @@ describe("CapabilityService owner-only visibility", () => {
     }
   });
 
+  it.each([false, true])("lists the built-in knowledge Skill only when enabled (%s)", async (knowledgeEnabled) => {
+    const root = await tempRoot();
+    const service = new CapabilityService({
+      store: new MemoryCapabilityStore(),
+      importer: new CapabilityPackageImporter({ stagingRoot: join(root, "staging") }),
+      capabilityRoot: join(root, "capabilities"),
+      knowledgeEnabled,
+    });
+    for (const items of [await service.listAvailable(ownerActor()), await service.listManaged(adminActor())]) {
+      expect(items.some((item) => item.builtin_key === "linksense-knowledge-base")).toBe(knowledgeEnabled);
+      expect(items.some((item) => item.builtin_key === "linksense-file-service")).toBe(true);
+    }
+  });
+
   it("treats administrator personal capability management like a user-scoped library", async () => {
     const adminCapabilityId = "20000000-0000-4000-8000-000000000028";
     const store = new MemoryCapabilityStore();

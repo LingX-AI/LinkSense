@@ -658,6 +658,7 @@ export function buildWorkerContainerSpec(
       UV_THREADPOOL_SIZE: String(RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT),
       CODEX_HOME: `${workerControlRoot}/supervisor-codex`,
       LINKSENSE_RUNNER_MODE: "worker",
+      LINKSENSE_EDITION: config.LINKSENSE_EDITION,
       LINKSENSE_WORKER_OWNER_ID: validatedOwnerId,
       ...(serviceSessionId ? { LINKSENSE_SERVICE_SESSION_ID: serviceSessionId } : {}),
       LINKSENSE_USER_DATA_ROOT: workerHome,

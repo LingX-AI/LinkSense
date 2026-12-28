@@ -11,6 +11,19 @@ describe("LinkSense application", () => {
     // Exercise the real page; do not replace the lazy route with a mock.
     await import("@/pages/admin-pages")
   })
+
+  it.each([false, true])(
+    "describes MCP knowledge retrieval only when enabled (%s)",
+    async (enabled) => {
+      installApiMock({ knowledge: { enabled } })
+      renderApp("/capabilities?section=mcp")
+
+      const coreMcp = await screen.findByRole("article", { name: "LinkSense Core MCP" })
+      expect(coreMcp).toHaveTextContent("文档转换")
+      expect(coreMcp.textContent?.includes("知识库检索")).toBe(enabled)
+    }
+  )
+
   it.each([
     ["zh-CN", "操作"],
     ["en-US", "Actions"],

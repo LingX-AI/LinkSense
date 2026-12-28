@@ -19,3 +19,7 @@ export function useBootstrap() {
   if (!value) throw new Error("BootstrapProvider is missing")
   return value
 }
+
+export function useKnowledgeEnabled(): boolean {
+  return useContext(BootstrapContext)?.bootstrap?.knowledge?.enabled !== false
+}

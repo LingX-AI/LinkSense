@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto"
 import {
   AGENT_RUNTIME_COMPATIBILITY,
   RUNNER_TURN_START_CONTRACT_VERSION,
+  type LinkSenseEdition,
 } from "@linksense/shared"
 
 export const WORKER_RUNTIME_LAYOUT = AGENT_RUNTIME_COMPATIBILITY.runtime_layout
@@ -26,6 +27,7 @@ export type ControllerStorageDomain = {
 }
 
 export type WorkerContractDomain = {
+  LINKSENSE_EDITION: LinkSenseEdition
   LINKSENSE_AGENT_PACKAGES?: boolean
   LINKSENSE_CPU_QUOTA_MODE?: "strict" | "compatible" | undefined
   LINKSENSE_PYTHON_PACKAGE_INDEX_URL: string
@@ -56,6 +58,7 @@ export function workerContractKey(domain: WorkerContractDomain): string {
         ...(domain.LINKSENSE_AGENT_PACKAGES ? ["signed-agent-packages-v1"] : []),
         // Preserve existing strict contracts; compatibility workers must not be reused in strict mode.
         ...(domain.LINKSENSE_CPU_QUOTA_MODE === "compatible" ? ["cpu-compatible"] : []),
+        ...(domain.LINKSENSE_EDITION === "core" ? ["core-edition"] : []),
       ]),
     )
     .digest("hex")

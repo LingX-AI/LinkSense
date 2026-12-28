@@ -3659,6 +3659,8 @@ export const zhCN = {
         name: "{{productName}} Core MCP",
         description:
           "统一提供文档转换、文件产物登记、图片生成、知识库检索与 Skill 创建能力。",
+        descriptionWithoutKnowledge:
+          "统一提供文档转换、文件产物登记、图片生成与 Skill 创建能力。",
       },
       fileService: {
         name: "{{productName}} 文件服务",

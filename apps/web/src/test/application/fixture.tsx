@@ -1469,6 +1469,9 @@ function installApiMock(options?: {
           },
         })
       }
+      if (path === "/api/v1/mcp-servers" && method === "GET") {
+        return json({ success: true, data: { items: [] } })
+      }
       if (path === "/api/v1/capabilities") {
         if (method === "POST") {
           return capabilityPreviewResponse()

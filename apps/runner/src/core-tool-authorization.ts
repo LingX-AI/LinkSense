@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { isWindowsHostDevelopment } from "@linksense/shared";
+import { isWindowsHostDevelopment, type LinkSenseEdition } from "@linksense/shared";
 
 /**
  * The per-service credentials one active turn holds for LinkSense's core MCP
@@ -133,6 +133,7 @@ export function coreToolEndpoints(input: {
 export function coreToolEnvironment(input: {
   conversationId: string;
   collaborationMode: "default" | "plan";
+  edition?: LinkSenseEdition;
   endpoints: CoreToolEndpoints;
   tokens: CoreToolTokens;
   knowledgeSearchTimeoutMs: number;
@@ -142,6 +143,7 @@ export function coreToolEnvironment(input: {
     // The stdio server needs the same filesystem policy as the Worker.
     ...(isWindowsHostDevelopment() ? { NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } : {}),
     LINKSENSE_COLLABORATION_MODE: collaborationMode,
+    LINKSENSE_EDITION: input.edition ?? "full",
     LINKSENSE_CONVERSATION_ID: conversationId,
     LINKSENSE_FILE_SERVICE_ENDPOINT: endpoints.fileService,
     LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,

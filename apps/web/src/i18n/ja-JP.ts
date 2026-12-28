@@ -4221,6 +4221,8 @@ export const jaJP = {
         name: "{{productName}} コア MCP",
         description:
           "1 つの組み込み MCP で、ドキュメント変換、成果物の登録、画像生成、ナレッジ検索、スキル作成を提供します。",
+        descriptionWithoutKnowledge:
+          "1 つの組み込み MCP で、ドキュメント変換、成果物の登録、画像生成、スキル作成を提供します。",
       },
       fileService: {
         name: "{{productName}} ファイルサービス",

@@ -4286,6 +4286,8 @@ export const ptBR = {
         name: "MCP principal do {{productName}}",
         description:
           "Oferece conversão de documentos, registro de arquivos gerados, geração de imagens, consulta de conhecimento e criação de habilidades em um único MCP integrado.",
+        descriptionWithoutKnowledge:
+          "Oferece conversão de documentos, registro de arquivos gerados, geração de imagens e criação de habilidades em um único MCP integrado.",
       },
       fileService: {
         name: "Serviço de arquivos do {{productName}}",
