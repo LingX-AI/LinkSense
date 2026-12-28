@@ -79,9 +79,17 @@ function mergeToolLifecycle(
   const previousEnded = previous.type === "tool_completed"
   const nextEnded = next.type === "tool_completed"
   if (previousEnded === nextEnded) {
-    if (previous.completed_at || (!next.completed_at && previous.tool_outcome))
-      return previous
-    return next
+    const settled =
+      previous.completed_at || (!next.completed_at && previous.tool_outcome)
+        ? previous
+        : next
+    return {
+      ...settled,
+      tool_preview:
+        settled.tool_preview ?? previous.tool_preview ?? next.tool_preview,
+      tool_outcome:
+        settled.tool_outcome ?? next.tool_outcome ?? previous.tool_outcome,
+    }
   }
   const start = previousEnded ? next : previous
   const end = previousEnded ? previous : next
@@ -89,8 +97,13 @@ function mergeToolLifecycle(
     ...end,
     action: end.action ?? start.action,
     tool_activity: end.tool_activity ?? start.tool_activity,
-    sequence_no: start.sequence_no ?? end.sequence_no,
-    created_at: start.created_at ?? end.created_at,
+    tool_preview: start.tool_preview ?? end.tool_preview,
+    sequence_no: end.completed_at
+      ? end.sequence_no
+      : (start.sequence_no ?? end.sequence_no),
+    created_at: end.completed_at
+      ? end.created_at
+      : (start.created_at ?? end.created_at),
     completed_at: end.completed_at ?? end.created_at,
   }
 }

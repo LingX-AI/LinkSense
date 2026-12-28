@@ -96,7 +96,7 @@ import {
   formatFirstPartyCapabilityName,
   useProductName,
 } from "@/app/product-branding"
-import { HarnessToolGroup } from "@/features/conversations/harness-tool-group"
+import { harnessToolActivity } from "@/features/conversations/harness-tool-activity"
 import {
   collapseActivityLifecycle,
   isHarnessTool,
@@ -125,6 +125,7 @@ import {
   buildNativeActivityViewModel,
   isImageGenerationNativeItem,
   isKnowledgeSearchNativeItem,
+  type NativeToolActivity,
 } from "@/features/conversations/native-activity-view-model"
 import {
   buildNativeSubAgentActivityViewModels,
@@ -3508,26 +3509,18 @@ type TurnTimelineEntry =
     }
   | {
       id: string
-      kind: "harness_tool_group"
-      activities: ConversationActivity[]
+      kind: "native_activity"
+      activity: NativeToolActivity
       sequence?: number
       createdAt?: string
       fallbackOrder: number
     }
   | {
       id: string
-      kind: "native_activity"
-      activity: NativeLifecycleEntry
-      sequence: number
-      createdAt: string
-      fallbackOrder: number
-    }
-  | {
-      id: string
       kind: "native_tool_group"
-      activities: NativeLifecycleEntry[]
-      sequence: number
-      createdAt: string
+      activities: NativeToolActivity[]
+      sequence?: number
+      createdAt?: string
       fallbackOrder: number
     }
   | {
@@ -3595,6 +3588,7 @@ function isCollapsibleNativeToolActivity(
     entry.activity.item.type === "commandExecution" ||
     entry.activity.item.type === "fileChange" ||
     entry.activity.item.type === "mcpToolCall" ||
+    entry.activity.item.type === "toolCall" ||
     entry.activity.item.type === "webSearch" ||
     entry.activity.item.type === "dynamicToolCall"
   )
@@ -3612,22 +3606,6 @@ function groupAdjacentToolActivities(
   const grouped: TurnTimelineEntry[] = []
 
   for (const entry of entries) {
-    if (entry.kind === "legacy_activity" && isHarnessTool(entry.activity)) {
-      const previous = grouped.at(-1)
-      if (previous?.kind === "harness_tool_group") {
-        previous.activities.push(entry.activity)
-      } else {
-        grouped.push({
-          id: entry.id,
-          kind: "harness_tool_group",
-          activities: [entry.activity],
-          sequence: entry.sequence,
-          createdAt: entry.createdAt,
-          fallbackOrder: entry.fallbackOrder,
-        })
-      }
-      continue
-    }
     if (!isCollapsibleNativeToolActivity(entry)) {
       grouped.push(entry)
       continue
@@ -3635,10 +3613,7 @@ function groupAdjacentToolActivities(
 
     const previous = grouped.at(-1)
     if (previous?.kind === "native_tool_group") {
-      grouped[grouped.length - 1] = {
-        ...previous,
-        activities: [...previous.activities, entry.activity],
-      }
+      previous.activities.push(entry.activity)
       continue
     }
 
@@ -3694,7 +3669,7 @@ function groupAdjacentNativeSubAgentActivities(
 }
 
 function isVisibleActiveNativeProcessingActivity(
-  activity: NativeLifecycleEntry
+  activity: NativeToolActivity
 ) {
   if (activity.method !== "item/started" || activity.stopped) return false
   if (activity.item.type === "subAgentActivity") return false
@@ -3976,14 +3951,17 @@ function TurnSummary({
           createdAt: request.created_at,
           fallbackOrder: fallbackOrder++,
         })),
-        ...visibleActivities.map((activity): TurnTimelineEntry => ({
-          id: getConversationActivityRenderKey(activity),
-          kind: "legacy_activity",
-          activity,
-          sequence: activity.sequence_no,
-          createdAt: activity.created_at,
-          fallbackOrder: fallbackOrder++,
-        })),
+        ...visibleActivities.map((activity): TurnTimelineEntry => {
+          const entry = {
+            id: getConversationActivityRenderKey(activity),
+            sequence: activity.sequence_no,
+            createdAt: activity.created_at,
+            fallbackOrder: fallbackOrder++,
+          }
+          return isHarnessTool(activity)
+            ? { ...entry, kind: "native_activity", activity: harnessToolActivity(activity, running) }
+            : { ...entry, kind: "legacy_activity", activity }
+        }),
         ...nativeActivities
           .filter(
             (activity) => !nativeSubAgentProjectionItemIds.has(activity.item.id)
@@ -4435,19 +4413,6 @@ function TurnSummary({
                         !contextCompactionRunning &&
                         hasVisibleTrailingReasoning &&
                         entry.id === lastTimelineEntry?.id
-                      }
-                    />
-                  )
-                }
-                if (entry.kind === "harness_tool_group") {
-                  return (
-                    <HarnessToolGroup
-                      key={entry.id}
-                      activities={entry.activities}
-                      turnRunning={running}
-                      open={nativeActivityOpen(entry.id)}
-                      onOpenChange={(open) =>
-                        onNativeActivityOpenChange(entry.id, open)
                       }
                     />
                   )

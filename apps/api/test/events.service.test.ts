@@ -131,6 +131,19 @@ describe("alternative harness event projection", () => {
     }));
   });
 
+  it("persists a safe tool preview on the start and returns it to the live reader", async () => {
+    const fixture = harnessEventFixture("pi");
+    const preview = { type: "commandExecution" as const, command: "pnpm test", commandActions: [] };
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      harness: "pi", turnId: TURN_ID, runtimeGeneration: HARNESS_GENERATION,
+      visibility: "user_visible", eventType: "conversation.tool.started",
+      payload: { schema_version: 1, item_id: "harness-tool:one", activity: "command", preview },
+    }, "90000000-0000-4000-8000-000000000003");
+    expect(result).toMatchObject({ accepted: true, event: { payload: { tool_preview: preview } } });
+    expect(fixture.tx.conversationEvent.create.mock.calls[0]?.[0].data.payloadJson)
+      .toMatchObject({ tool_preview: preview });
+  });
+
   it("projects harness tool activity without exposing any tool content", async () => {
     const fixture = harnessEventFixture("pi");
     const activity = (eventType: "conversation.tool.started" | "conversation.tool.completed") => ({

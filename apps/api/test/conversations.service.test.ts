@@ -3499,7 +3499,12 @@ describe("ConversationService ownership and draft lifecycle", () => {
       id: "50000000-0000-4000-8000-" + String(sequence).padStart(12, "0"),
       sequenceNo: BigInt(sequence), turnId: TURN_ID, sseEventId: `${CONVERSATION_ID}:${sequence}`,
       eventType: sequence % 2 ? "conversation.tool.started" : "conversation.tool.completed",
-      payloadJson: { ...action, item_id: "harness-tool:" + Math.ceil(sequence / 2) },
+      payloadJson: {
+        ...action, item_id: "harness-tool:" + Math.ceil(sequence / 2),
+        ...(sequence === 1 ? { tool_activity: "command", tool_preview: {
+          type: "commandExecution", command: "pnpm test", commandActions: [],
+        } } : {}),
+      },
     });
     fixture.prisma.conversationEvent.findMany
       .mockResolvedValueOnce(Array.from({ length: 200 }, (_, i) => tool(201 - i)))
@@ -3508,7 +3513,10 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
     expect(result.events).toHaveLength(200);
     expect(result.activities).toHaveLength(201);
-    expect(result.activities[0]).toMatchObject({ type: "conversation.tool.started", sequence_no: 1 });
+    expect(result.activities[0]).toMatchObject({
+      type: "conversation.tool.started", sequence_no: 1, tool_activity: "command",
+      tool_preview: { type: "commandExecution", command: "pnpm test", commandActions: [] },
+    });
     expect(fixture.prisma.conversationEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         conversationId: CONVERSATION_ID, turnId: { in: [TURN_ID] }, sequenceNo: { lt: 2n },

@@ -54,7 +54,7 @@ type V2Kind = Exclude<AiHarnessKind, "dsh">;
 export type HarnessTurnEvent =
   | { type: "stream-start" }
   | { type: "text-delta"; id: string; delta: string }
-  | { type: "tool-call"; toolCallId: string; toolName: string }
+  | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown; toolMetadata?: unknown }
   | { type: "tool-result"; toolCallId: string; toolName: string; outcome: HarnessToolOutcome }
   | { type: "finish"; finishReason: FinishReason };
 
@@ -237,7 +237,10 @@ export async function openHarnessV2Session(options: {
                   if (part.text) emit({ type: "text-delta", id: part.id, delta: part.text });
                   break;
                 case "tool-call":
-                  emit({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName });
+                  emit({
+                    type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName,
+                    input: part.input, ...("toolMetadata" in part ? { toolMetadata: part.toolMetadata } : {}),
+                  });
                   break;
                 case "tool-result":
                 case "tool-error":

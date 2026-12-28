@@ -2,6 +2,7 @@ import {
   browserUseToolName,
   coreMcpServerKey,
   legacyLocalBrowserToolName,
+  type HarnessToolActivity,
 } from "@linksense/shared"
 import type { TFunction } from "i18next"
 
@@ -11,7 +12,21 @@ import { isAutomationToolItem } from "@/features/conversations/automation-tool-a
 
 export type NativeLifecycleMethod = "item/started" | "item/completed"
 
+// Unnamed tools have no MCP identity and must never be emitted as native events.
+export type ActivityDisplayItem = NativeCodexItem | { type: "toolCall"; id: string }
+
+type ToolResultNotice = {
+  category: HarnessToolActivity | "workspace"
+  state: "stopped" | "failed" | "denied" | "ended"
+}
+
 export type NativeActivityDetailRow =
+  | {
+      labelKey: string
+      kind: "toolResult"
+      result: ToolResultNotice
+      target?: string
+    }
   | {
       labelKey: string
       kind: "text"
@@ -42,6 +57,7 @@ type NativeFileChange = {
 }
 
 export type NativeActivityViewModel = {
+  result?: ToolResultNotice
   summary: string | null
   summaryKey: string | null
   summaryValues: Record<string, string | number>
@@ -58,6 +74,9 @@ export function translateNativeActivitySummary(
   model: NativeActivityViewModel,
   t: TFunction
 ): string | null {
+  if (model.result && model.result.state !== "ended") {
+    return translateToolResult(model.result, t)
+  }
   if (model.summaryParts.length > 0) {
     return model.summaryParts
       .map((part) => t(part.key, part.values))
@@ -66,6 +85,13 @@ export function translateNativeActivitySummary(
   return model.summaryKey
     ? t(model.summaryKey, model.summaryValues)
     : model.summary
+}
+
+export function translateToolResult(result: ToolResultNotice, t: TFunction, target?: string): string {
+  return t("conversation.harnessTools.single", {
+    tool: target ?? t(`conversation.harnessTools.${result.category}`),
+    status: t(`conversation.harnessTools.${result.state}`),
+  })
 }
 
 /** Reuse the already-redacted detail model for a compact tool preview. */
@@ -91,14 +117,16 @@ export function getNativeActivityPreview(
 }
 
 export type NativeCommandActivity = {
-  item: NativeCodexItem
+  item: ActivityDisplayItem
+  stopped?: boolean
+  result?: ToolResultNotice
   method: NativeLifecycleMethod
   artifactIdsByChange?: Readonly<Record<string, string>>
 }
 
 export type NativeToolActivity = NativeCommandActivity
 
-export function isKnowledgeSearchNativeItem(item: NativeCodexItem): boolean {
+export function isKnowledgeSearchNativeItem(item: ActivityDisplayItem): boolean {
   return (
     item.type === "mcpToolCall" &&
     item.server === coreMcpServerKey &&
@@ -106,7 +134,7 @@ export function isKnowledgeSearchNativeItem(item: NativeCodexItem): boolean {
   )
 }
 
-export function isImageGenerationNativeItem(item: NativeCodexItem): boolean {
+export function isImageGenerationNativeItem(item: ActivityDisplayItem): boolean {
   return (
     item.type === "mcpToolCall" &&
     item.server === coreMcpServerKey &&
@@ -247,8 +275,8 @@ function collectNativeToolSummaryStats(
       continue
     }
 
-    if (item.type === "mcpToolCall") {
-      if (item.server === "node_repl") {
+    if (item.type === "mcpToolCall" || item.type === "toolCall") {
+      if (item.type === "mcpToolCall" && item.server === "node_repl") {
         stats.commands += 1
         if (running) stats.runningCommands += 1
         continue
@@ -365,9 +393,9 @@ function buildNativeToolSummaryParts(
 }
 
 export function buildNativeActivityViewModel(
-  item: NativeCodexItem,
+  item: ActivityDisplayItem,
   method: NativeLifecycleMethod,
-  options: { stopped?: boolean; artifactIdsByChange?: Readonly<Record<string, string>> } = {}
+  options: { result?: ToolResultNotice; stopped?: boolean; artifactIdsByChange?: Readonly<Record<string, string>> } = {}
 ): NativeActivityViewModel {
   let summary: string | null = null
   let summaryKey: string | null = null
@@ -385,6 +413,21 @@ export function buildNativeActivityViewModel(
     commands = actionCommands.length
       ? actionCommands
       : uniqueNonempty([item.command])
+    // File tools may supply a path or a search expression without having
+    // executed a shell command. Use the native detail rows for those values.
+    if (!commands.length) {
+      for (const action of item.commandActions) {
+        if ("path" in action && action.path) {
+          detailRows.push({ kind: "text", labelKey: "conversation.nativeActivityDetails.fields.path", value: action.path, code: true })
+        }
+        if (action.type === "search" && action.query) {
+          detailRows.push({ kind: "text", labelKey: "conversation.nativeActivityDetails.fields.pattern", value: action.query, code: true })
+        }
+      }
+    }
+  }
+
+  if (item.type === "commandExecution" || item.type === "toolCall") {
     summaryParts = buildNativeToolSummaryParts([{ item, method }])
   }
 
@@ -644,7 +687,13 @@ export function buildNativeActivityViewModel(
           : "conversation.nativeActivities.contextCompactionRunning"
   }
 
+  if (options.result) {
+    const target = commands[0] ?? fileChanges[0]?.path ?? searchQueries[0] ??
+      detailRows.find((row) => row.kind === "text")?.value
+    detailRows.push({ kind: "toolResult", labelKey: "conversation.nativeActivityDetails.fields.result", result: options.result, target })
+  }
   return {
+    ...(options.result ? { result: options.result } : {}),
     summary,
     summaryKey,
     summaryValues,
@@ -681,6 +730,7 @@ export function buildNativeToolGroupViewModel(
   )
 
   return {
+    ...(activities.length === 1 && activities[0]?.result ? { result: activities[0].result } : {}),
     summary: null,
     summaryKey: null,
     summaryValues: {},

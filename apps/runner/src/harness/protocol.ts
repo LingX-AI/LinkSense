@@ -7,6 +7,7 @@ import {
   harnessToolActivitySchema,
   harnessToolItemPrefix,
   harnessToolOutcomeSchema,
+  harnessToolPreviewSchema,
   modelGatewayFailureCodeSchema,
   modelContextWindowSchema,
   modelIdentifierSchema,
@@ -113,6 +114,7 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
     toolCallId: z.string().min(1).max(200),
     status: harnessToolOutcomeSchema.or(z.literal("started")),
     kind: harnessToolActivitySchema,
+    preview: harnessToolPreviewSchema.optional(),
   }),
   z.strictObject({
     type: z.literal("complete"),

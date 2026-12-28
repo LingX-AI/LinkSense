@@ -269,6 +269,7 @@ it("delivers steering after a running AI SDK tool call", async () => {
     await vi.waitFor(() => expect(parts).toContainEqual(expect.objectContaining({
       type: "tool-call",
       toolName: "bash",
+      input: { command: "sleep 0.5" },
     })));
     await session.steer("new input during inference");
     await turn;

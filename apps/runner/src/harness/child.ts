@@ -4,8 +4,9 @@ import { Readable } from "node:stream";
 
 import { harnessModelFailure, toolActivityKind } from "@linksense/ai-adapter/harness-events";
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { coreMcpServerKey, maxHarnessToolEvents, type HarnessToolActivity, type HarnessToolOutcome } from "@linksense/shared";
+import { coreMcpServerKey, maxHarnessToolEvents, type HarnessToolActivity, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
 
+import { harnessToolPreview } from "./tool-preview.js";
 import {
   harnessChildInputSchema,
   harnessNativeHistoryFile,
@@ -175,6 +176,7 @@ try {
         toolCallId: string,
         status: "started" | HarnessToolOutcome,
         kind: HarnessToolActivity,
+        preview?: HarnessToolPreview,
       ) => {
         if (++toolEvents > maxHarnessToolEvents) {
           failed = true;
@@ -182,7 +184,7 @@ try {
           return;
         }
         pendingWrites = pendingWrites.then(() => writeHarnessFrame(output, {
-          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind,
+          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind, ...(preview ? { preview } : {}),
         })).catch(() => {
           failed = true;
           controller.abort();
@@ -217,7 +219,9 @@ try {
           finished = part.finishReason === "stop" ||
             (part.finishReason === "length" && collaborationMode !== "plan" && !goal);
         } else if (part.type === "tool-call") {
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName));
+          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName), harnessToolPreview(part, {
+            workspace: configuration.workspace, codexHome: configuration.runtimeHome,
+          }));
         } else if (part.type === "tool-result") {
           reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName));
         }

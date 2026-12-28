@@ -10,6 +10,43 @@ import {
 } from "@/features/conversations/legacy-conversation-activity"
 
 describe("legacy conversation activity mapping", () => {
+  it("preserves the validated start preview after completion and reverse-order replay", () => {
+    const tool_preview = {
+      type: "commandExecution",
+      command: "pnpm build",
+      commandActions: [],
+    }
+    const events = ["started", "completed"].map((stage, index) => ({
+      ...legacyCapabilityUsedEvent({
+        item_id: "harness-tool:one",
+        tool_activity: "command",
+        ...(index ? { tool_outcome: "failed" } : { tool_preview }),
+      }),
+      id: stage,
+      type: "conversation.tool." + stage,
+      sequence_no: index + 1,
+    }))
+    const settled = events.reduce(
+      appendLiveActivity,
+      [] as ReturnType<typeof mapLegacyConversationActivity>[]
+    )
+    const reversed = collapseActivityLifecycle(
+      events
+        .map((event) => mapLegacyConversationActivity(event, event.id))
+        .reverse()
+    )
+    for (const result of [settled, reversed]) {
+      expect(result).toMatchObject([
+        {
+          type: "tool_completed",
+          tool_outcome: "failed",
+          tool_preview,
+          sequence_no: 1,
+        },
+      ])
+    }
+  })
+
   it("keeps calls from long turns and never regresses on overlapping history and live events", () => {
     let live: ReturnType<typeof mapLegacyConversationActivity>[] = []
     for (let index = 0; index < 40; index++) {

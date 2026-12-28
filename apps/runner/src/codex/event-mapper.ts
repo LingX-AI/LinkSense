@@ -1336,7 +1336,7 @@ function copyNullablePathPreview(
   copyPathPreview(target, key, value, previewContext);
 }
 
-function sanitizeCommandPreview(
+export function sanitizeCommandPreview(
   value: unknown,
   previewContext: CodexEventPreviewContext,
 ): string | null {
@@ -1347,7 +1347,7 @@ function sanitizeCommandPreview(
   );
 }
 
-function sanitizePathPreview(
+export function sanitizePathPreview(
   value: unknown,
   previewContext: CodexEventPreviewContext,
 ): string | null {
@@ -1368,7 +1368,7 @@ function sanitizePathPreview(
     : null;
 }
 
-function sanitizeTextPreview(
+export function sanitizeTextPreview(
   value: unknown,
   maximum: number,
   previewContext: CodexEventPreviewContext,

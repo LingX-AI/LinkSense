@@ -55,6 +55,7 @@ import { HttpRunnerEventSink } from "../event-sink.js";
 import { WorkspaceBoundaryError, WorkspaceManager, WorkspaceOwnerMismatchError, assertTaskDirectoryParents } from "../workspace/workspace-manager.js";
 import { RuntimeCleanupError } from "../runtime-cleanup.js";
 import { HarnessBindingClientError, HarnessBindingHttpClient } from "../harness/binding-client.js";
+import { harnessToolPreview } from "../harness/tool-preview.js";
 import { writeSharedRegularFileAtomically } from "../workspace/filesystem.js";
 import { HarnessSupervisorUnavailableError } from "./harness-supervisor.js";
 import type { HarnessSupervisor, HarnessSessionRevokedEvent } from "./harness-supervisor.js";
@@ -192,6 +193,7 @@ function workerFenceForBinding(
 }
 
 type ActiveDurableTurn = {
+  workspaceDirectory: string;
   conversationId: string;
   workspace: string | undefined;
   projectionTurnId: string;
@@ -1108,6 +1110,7 @@ export class DurableTurnController {
         const interrupted = this.pending.get(ctx.conversationId)?.interrupted ??
           await this.operations.isInterruptRequested(ctx.conversationId, body.projectionTurnId);
         const entry: ActiveDurableTurn = {
+          workspaceDirectory: preparedForTurn.workspaceDirectory,
           conversationId: ctx.conversationId,
           workspace: ctx.workspace,
           projectionTurnId: body.projectionTurnId,
@@ -1478,7 +1481,8 @@ export class DurableTurnController {
               await this.writeTurnProjection(turn, () => projector.pushText(fullText));
             }
           } else if (part.type === "tool-call") {
-            await this.writeTurnProjection(turn, () => projector.toolStarted(part.toolCallId, part.toolName));
+            const preview = harnessToolPreview(part, { workspace: turn.workspaceDirectory });
+            await this.writeTurnProjection(turn, () => projector.toolStarted(part.toolCallId, part.toolName, preview));
           } else if (
             part.type === "tool-result" || part.type === "tool-error" || part.type === "tool-output-denied"
           ) {
@@ -2215,6 +2219,7 @@ export class DurableTurnController {
       let resolveDone: () => void = () => undefined;
       const done = new Promise<void>((resolve) => { resolveDone = resolve; });
       const turn: ActiveDurableTurn = {
+        workspaceDirectory: prepared.workspaceDirectory,
         ...ctx,
         runtimeGeneration: record.runtimeGeneration,
         projectionTurnId: record.projectionTurnId,

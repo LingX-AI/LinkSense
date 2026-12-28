@@ -23,6 +23,7 @@ const toolActivityKinds = new Map<string, HarnessToolActivity>([
   ["file_edit", "write"],
   ["web_search", "search"],
   ["WebSearch", "search"],
+  ["webSearch", "search"],
   ["search", "search"],
   ["search_web", "search"],
   ["search_knowledge_base", "knowledge"],
