@@ -67,9 +67,23 @@ export function ModelEditor({
       ? String(initial.context_window)
       : ""
   )
+  const [outputInput, setOutputInput] = useState(
+    initial.kind === "chat" && initial.max_output_tokens
+      ? String(initial.max_output_tokens)
+      : ""
+  )
+  const output = parseContextWindow(outputInput)
   const context = parseContextWindow(contextInput)
   const value =
-    model.kind === "chat" ? { ...model, context_window: context.value } : model
+    model.kind === "chat"
+      ? {
+          ...model,
+          context_window: context.value,
+          ...(output.value !== null || model.max_output_tokens !== undefined
+            ? { max_output_tokens: output.value }
+            : {}),
+        }
+      : model
   const draft = replaceModel(
     actions.settings,
     channel,
@@ -77,7 +91,9 @@ export function ModelEditor({
     initialModel?.id ?? null
   )
   const dirty =
-    JSON.stringify(value) !== JSON.stringify(initial) || !context.valid
+    JSON.stringify(value) !== JSON.stringify(initial) ||
+    !context.valid ||
+    !output.valid
   const otherModels = actions.settings.providers.flatMap((provider) =>
     provider.models.filter(
       (saved) => !(provider.id === channel.id && saved.id === initialModel?.id)
@@ -125,6 +141,7 @@ export function ModelEditor({
       valid={
         !modelIdConflict &&
         context.valid &&
+        output.valid &&
         isSettingsDraftValid(draft, actions.settings)
       }
       {...actions}
@@ -149,6 +166,7 @@ export function ModelEditor({
                 context_window: selected.context_window,
                 supports_image_input: selected.supports_image_input ?? false,
               })
+              setOutputInput(selected.max_output_tokens?.toString() ?? "")
               setContextInput(
                 selected.context_window === null
                   ? ""
@@ -203,6 +221,8 @@ export function ModelEditor({
         onChange={setModel}
         contextInput={contextInput}
         onContextChange={setContextInput}
+        outputInput={outputInput}
+        onOutputChange={setOutputInput}
         showIdentity={manual || Boolean(model.id)}
       />
       <ModelConnectionTest

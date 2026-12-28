@@ -1,3 +1,4 @@
+import { modelFinishReceipt } from "./harness/model-finish.js";
 import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions";
 import { OrganizationMemoryToolError, organizationMemoryToolRequestSchema } from "./organization-memory-tool.js";
 import { browserPanelRequestSchema } from "@linksense/shared";
@@ -111,7 +112,7 @@ import { durableTurnAuthorizationFingerprint, durableTurnRequestFingerprint } fr
 import type { ModelGatewayRuntime, ModelGatewayLease } from "./model-gateway/model-gateway.js";
 import { createCoreServiceServer } from "./mcp/core-service-server-factory.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { RuntimeCleanupError } from "./runtime-cleanup.js";
+import { RuntimeCleanupError, waitForRuntimeStop } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
 import type {
   AlternativeSteerOperationState,
@@ -749,7 +750,7 @@ export function buildRunnerServer(
   ),
   ensureUserRuntime?: (ownerId: string) => Promise<void>,
   userProcessCount: () => Promise<number> = async () => 0,
-  publicEventSink?: Pick<RunnerEventSink, "publishBatch">,
+  publicEventSink?: Pick<RunnerEventSink, "publishBatch" | "stopConversationDelivery">,
   harnessRuntimes: Partial<Record<AiHarnessKind, HarnessRuntime>> = {},
   modelGateway?: { readonly baseUrl: string; readonly issueLease?: ModelGatewayRuntime["issueLease"] },
   sandboxChannelOptions?: Pick<
@@ -2357,11 +2358,11 @@ export function buildRunnerServer(
             output_price_per_million: "0",
           },
           supportsImageInput: body.modelProvider.supportsImageInput,
-          ...(body.harness === "claude"
-            ? { harness: body.harness, reasoningEffort: body.reasoningEffort }
-            : body.harness === "codex"
-              ? { harness: body.harness }
-              : {}),
+          harness: body.harness,
+          ...(body.harness === "claude" ? { reasoningEffort: body.reasoningEffort } : {}),
+          modelContextWindow: body.modelProvider.modelContextWindow,
+          maxOutputTokens: body.modelProvider.maxOutputTokens,
+          onHarnessFinish: modelFinishReceipt(workspaceManager.pathsFor(conversationId).taskControl, leaseId, { recovering }).record,
           toolPolicy: body.collaborationMode === "plan" ? "harness-plan" : "harness-builtin",
           ...(body.modelProvider.privacyMasking
             ? { privacyMasking: body.modelProvider.privacyMasking }
@@ -2630,6 +2631,11 @@ export function buildRunnerServer(
       const conversationId = uuid.parse(request.params.conversationId);
       const cleanup = { removing: false };
       const remove = async () => {
+        // The API can see the terminal event while the worker is still
+        // writing its local receipt into the directory about to be removed.
+        if (publicEventSink?.stopConversationDelivery) {
+          await waitForRuntimeStop(publicEventSink.stopConversationDelivery(conversationId));
+        }
         cleanup.removing = true;
         await workspaceManager.removeConversation(conversationId);
       };
@@ -2835,6 +2841,8 @@ function buildHarnessStartInput(
       ...(body.modelProvider.pricing ? { pricing: body.modelProvider.pricing } : {}),
       ...(body.modelProvider.modelContextWindow === undefined
         ? {} : { modelContextWindow: body.modelProvider.modelContextWindow }),
+      ...(body.modelProvider.maxOutputTokens === undefined
+        ? {} : { maxOutputTokens: body.modelProvider.maxOutputTokens }),
       ...(body.modelProvider.modelAutoCompactTokenLimit === undefined
         ? {} : { modelAutoCompactTokenLimit: body.modelProvider.modelAutoCompactTokenLimit }),
       ...(body.modelProvider.supportsImageInput === undefined

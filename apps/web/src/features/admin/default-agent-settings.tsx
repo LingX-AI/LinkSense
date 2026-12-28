@@ -22,7 +22,7 @@ import {
   isLoginSessionCurrent,
   type LoginSessionBoundary,
 } from "@/api/session"
-import { bootstrapQueryKey } from "@/app/bootstrap-state"
+import { bootstrapQueryKey, useBootstrap } from "@/app/bootstrap-state"
 import { ErrorState, LoadingState } from "@/components/feedback/page-state"
 import { notify } from "@/components/feedback/notification"
 import { StatusBanner } from "@/components/feedback/status-banner"
@@ -57,7 +57,23 @@ const settingsDescriptionId = "default-agent-settings-description"
 export function DefaultAgentSettingsPage() {
   const { t } = useTranslation()
   const runtime = useAgentRuntimeStatus()
-  const query = useAiHarnessSettings()
+  const { bootstrap } = useBootstrap()
+  const effective = bootstrap?.ai_harness
+  const selectionRequired = bootstrap?.default_ai_harness_selection_required
+  // Bootstrap identifies the default before the Runner has verified the choices.
+  const query = useAiHarnessSettings(
+    effective && selectionRequired !== undefined
+      ? {
+          effective,
+          selected:
+            selectionRequired || bootstrap?.default_ai_harness_inherited
+              ? null
+              : effective,
+          selection_required: selectionRequired,
+          available: [],
+        }
+      : undefined
+  )
   return (
     <PageLayout
       title={t("admin.aiHarness.title")}
@@ -210,10 +226,12 @@ export function DefaultAgentSettings({
   })
 
   const settings = query.data
+  const checkingAvailability = query.isPlaceholderData
   const selected = choice ?? settings?.selected
   const downloadable = settings?.downloadable ?? []
   const needsDownload = Boolean(selected && downloadable.includes(selected))
   const busy = mutation.isPending || downloadMutation.isPending
+  const editingDisabled = busy || checkingAvailability
   const canSave =
     settings &&
     selected &&
@@ -275,18 +293,20 @@ export function DefaultAgentSettings({
                 })}
               </StatusBanner>
             )}
-          {settings.available.length === 0 && downloadable.length === 0 && (
-            <StatusBanner variant="warning">
-              {t("admin.aiHarness.noneAvailable")}
-            </StatusBanner>
-          )}
+          {!checkingAvailability &&
+            settings.available.length === 0 &&
+            downloadable.length === 0 && (
+              <StatusBanner variant="warning">
+                {t("admin.aiHarness.noneAvailable")}
+              </StatusBanner>
+            )}
           {!query.isError && (
             <form
               aria-label={t("admin.aiHarness.title")}
               className="grid min-w-0 gap-4"
               onSubmit={(event) => {
                 event.preventDefault()
-                if (busy || !selected) return
+                if (editingDisabled || !selected) return
                 if (needsDownload) {
                   downloadMutation.reset()
                   downloadMutation.mutate({
@@ -322,7 +342,8 @@ export function DefaultAgentSettings({
                   aria-describedby={descriptionId}
                   required
                   value={choice ?? settings.selected}
-                  disabled={busy}
+                  disabled={editingDisabled}
+                  aria-busy={checkingAvailability || undefined}
                   className="grid gap-3 @min-[28rem]/agent-picker:grid-cols-2 @min-[54rem]/agent-picker:grid-cols-5"
                   onValueChange={(value: unknown) => {
                     const parsed = aiHarnessKindSchema.safeParse(value)
@@ -336,6 +357,7 @@ export function DefaultAgentSettings({
                     const id = `default-agent-${harness}`
                     const version = runtime?.components.runtimes[harness]
                     const unavailable =
+                      !checkingAvailability &&
                       !settings.available.includes(harness) &&
                       !downloadable.includes(harness)
                     const downloadRequired = downloadable.includes(harness)
@@ -445,6 +467,11 @@ export function DefaultAgentSettings({
                   })}
                 </RadioGroup>
               </FieldSet>
+              {checkingAvailability && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("common.loading")}
+                </p>
+              )}
               {selected === "claude" && (
                 <p role="status" className="text-sm text-pretty text-muted-foreground">
                   {t("admin.aiHarness.claudeModel")}
@@ -501,7 +528,9 @@ export function DefaultAgentSettings({
                       ? "h-auto min-h-11 whitespace-normal max-sm:w-full"
                       : undefined
                   }
-                  disabled={!selected || busy || (!needsDownload && !canSave)}
+                  disabled={
+                    !selected || editingDisabled || (!needsDownload && !canSave)
+                  }
                   aria-busy={busy || undefined}
                 >
                   {busy ? (

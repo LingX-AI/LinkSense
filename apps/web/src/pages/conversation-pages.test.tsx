@@ -674,7 +674,7 @@ describe("archived conversation pagination", () => {
   )
 
   it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
-    "starts a new %s task in Plan mode without Codex prewarm or personal capabilities",
+    "reuses the reserved workspace for a new %s task in Plan mode without personal capabilities",
     async (harness) => {
       seedLocalDraft("new", {
         input: "整理实施步骤",
@@ -682,6 +682,9 @@ describe("archived conversation pagination", () => {
       })
       const fixture = renderPrewarmPage(harness)
       const interaction = userEvent.setup()
+      const reserved = "71000000-0000-4000-8000-000000000001"
+      await waitFor(() => expect(fixture.prewarms).toHaveLength(1))
+      await fixture.resolvePrewarm(0, reserved)
       await interaction.click(
         await screen.findByRole("button", { name: "添加内容" })
       )
@@ -706,9 +709,12 @@ describe("archived conversation pagination", () => {
         ])
       )
       expect(fixture.createdBodies).toEqual([
-        { project_id: null, collaboration_mode: "plan" },
+        { project_id: null, collaboration_mode: "plan", prewarmed_conversation_id: reserved },
       ])
-      expect(fixture.prewarms).toHaveLength(0)
+      expect(fixture.prewarms.map(({ body }) => body)).toContainEqual({
+        conversation_id: reserved,
+        collaboration_mode: "plan",
+      })
     }
   )
 
@@ -749,7 +755,8 @@ describe("archived conversation pagination", () => {
           },
         ])
       )
-      expect(fixture.prewarms).toHaveLength(0)
+      expect(fixture.prewarms[0]?.body).toEqual({ collaboration_mode: "default" })
+      expect(fixture.createdBodies).toEqual([{ collaboration_mode: "default", project_id: null }])
     }
   )
 
@@ -761,28 +768,19 @@ describe("archived conversation pagination", () => {
     async (storedHarness, defaultHarness) => {
       const fixture = renderPrewarmPage(defaultHarness, storedHarness)
       const interaction = userEvent.setup()
-      if (defaultHarness === "codex")
-        await waitFor(() => expect(fixture.prewarms).toHaveLength(1))
+      await waitFor(() => expect(fixture.prewarms).toHaveLength(1))
       await interaction.click(
         screen.getByRole("button", { name: "测试切换已有任务" })
       )
       await screen.findByRole("textbox", { name: "任务输入框" })
 
-      if (storedHarness === "codex") {
-        expect(screen.getByRole("button", { name: "添加内容" })).toBeVisible()
-        await waitFor(() =>
-          expect(fixture.prewarms.map(({ body }) => body)).toContainEqual({
-            conversation_id: "existing-prewarm-task",
-            collaboration_mode: "default",
-          })
-        )
-      } else {
-        // The add menu carries the shared attachment and knowledge entries.
-        expect(screen.getByRole("button", { name: "添加内容" })).toBeVisible()
-        expect(fixture.prewarms.map(({ body }) => body)).toEqual([
-          { collaboration_mode: "default" },
-        ])
-      }
+      expect(screen.getByRole("button", { name: "添加内容" })).toBeVisible()
+      await waitFor(() =>
+        expect(fixture.prewarms.map(({ body }) => body)).toContainEqual({
+          conversation_id: "existing-prewarm-task",
+          collaboration_mode: "default",
+        })
+      )
     }
   )
 

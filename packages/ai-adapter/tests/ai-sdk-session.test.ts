@@ -231,11 +231,14 @@ it("delivers steering after a running AI SDK tool call", async () => {
       reasoningEffort: "max",
     })).session;
     const preview = { type: "commandExecution" as const, command: "sleep 0.5", commandActions: [] };
+    const plan = [{ step: "Run the test tool", status: "inProgress" as const }];
     const projectToolPreview = vi.fn(() => preview);
+    const projectToolPlan = vi.fn(() => plan);
     const turn = session.stream({
       prompt: "run the tool",
       emit: (part) => { parts.push(part); },
       projectToolPreview,
+      projectToolPlan,
     });
     if (!session.steer) throw new Error("AI SDK steering is unavailable");
     await vi.waitFor(() => expect(parts).toContainEqual(expect.objectContaining({
@@ -243,8 +246,10 @@ it("delivers steering after a running AI SDK tool call", async () => {
       toolName: "bash",
       canonicalKind: "shell",
       preview,
+      plan,
     })));
     expect(projectToolPreview).toHaveBeenCalledWith(expect.objectContaining({ input: { command: "sleep 0.5" } }));
+    expect(projectToolPlan).toHaveBeenCalledWith(expect.objectContaining({ input: { command: "sleep 0.5" } }));
     const toolCall = parts.find((part) => part.type === "tool-call");
     expect(toolCall).not.toHaveProperty("input");
     expect(toolCall).not.toHaveProperty("toolMetadata");

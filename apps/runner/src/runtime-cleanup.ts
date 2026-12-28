@@ -38,6 +38,23 @@ export class RuntimeCleanupError extends Error {
   }
 }
 
+export async function waitForRuntimeStop(work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new RuntimeCleanupError("stop_runtime", "CLEANUP_RUNTIME_STATE_UNCERTAIN")),
+          5_000,
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export type RuntimeCleanupDirectoryResult = {
   workspace: "preserved"
   control: "absent" | "deleted"

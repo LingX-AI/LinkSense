@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseRunnerConfig } from "../src/config.js";
 import { HttpRunnerEventSink } from "../src/event-sink.js";
-import { DurableTurnProjector } from "../src/harness/durable-projection.js";;
+import { DurableTurnProjector } from "../src/harness/durable-projection.js";
+import { modelFinishReceipt } from "../src/harness/model-finish.js";
 import { buildControllerServer } from "../src/controller/server.js";
 import {
   DurableTurnController,
@@ -18,6 +19,7 @@ import type { HarnessSupervisor } from "../src/controller/harness-supervisor.js"
 import { WorkerManager } from "../src/controller/worker-manager.js";
 import { deferred } from "./deferred.js";
 import { RuntimeCleanupError } from "../src/runtime-cleanup.js";
+import { RunnerEventOutboxStore } from "../src/workspace/event-outbox.js";
 import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
 import { SteerOperationStore } from "../src/steer-operation.js";
 import { LocalProcessWorkerProvider } from "../src/controller/local-process-worker-provider.js";
@@ -642,6 +644,120 @@ function streamResult(deltas: string[], text: string, finishReason?: string) {
   };
 }
 
+it("keeps adjacent tool calls within the SDK step and accepts only successful plan updates", async () => {
+  const readStream = async () => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        for (const id of ["a","b","c"]) {
+          yield { type:"tool-call", toolName:"TodoWrite", toolCallId:id,
+            input:{todos:[{content:"Review "+id,status:"in_progress",private:"ignored"}]} };
+          yield id === "a" ? {type:"tool-error", toolCallId:id, toolName:"TodoWrite"} :
+            {type:"tool-result",toolCallId:id,toolName:"TodoWrite"};
+          if (id === "b") yield {type:"finish-step"};
+        }
+        yield { type:"text-delta", text:"Done" };
+        yield { type:"finish", finishReason:"stop" };
+      },
+    }, text: Promise.resolve("Done"),
+  });
+  const { controller, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides:{ readStream } });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await terminalDelivered;
+    expect(deliveredEvents.filter(event => event.eventType === "conversation.tool.started")).toMatchObject([
+      {payload:{step:1}}, {payload:{step:1}}, {payload:{step:2}},
+    ]);
+    const activities = deliveredEvents.filter(event => event.eventType === "conversation.harness.activity");
+    expect(activities).toMatchObject(["b","c"].map(id => ({
+      payload:{kind:"plan",plan:[{step:"Review "+id,status:"inProgress"}]},
+    })));
+    expect(JSON.stringify(activities)).not.toContain("ignored");
+  } finally {
+    await controller.close();
+  }
+});
+
+it("delivers the first text immediately, coalesces a burst while writing, and flushes before a tool", async () => {
+  const release = deferred<void>();
+  const burstRead = vi.fn();
+  const firstWritten = deferred<void>();
+  const burst = "后续🚲".repeat(120);
+  const readStream = async () => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        yield { type: "text-delta", text: "首" };
+        await firstWritten.promise;
+        for (const text of burst) yield { type: "text-delta", text };
+        burstRead();
+        yield { type: "tool-call", toolCallId: "file", toolName: "read" };
+        yield { type: "tool-result", toolCallId: "file", toolName: "read" };
+        yield { type: "reasoning-delta", id: "a", text: "Checking " };
+        yield { type: "reasoning-delta", id: "a", text: "the output" };
+        yield { type: "reasoning-end", id: "a" };
+        yield { type: "text-delta", text: "末" };
+        yield { type: "finish", finishReason: "stop" };
+      },
+    },
+    text: Promise.resolve("首" + burst + "末"),
+  });
+  const { controller, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  const publish = HttpRunnerEventSink.prototype.publishBatchWithDeliveryIds;
+  const spy = vi.spyOn(HttpRunnerEventSink.prototype, "publishBatchWithDeliveryIds")
+    .mockImplementationOnce(async function (this: HttpRunnerEventSink, ...args) {
+      expect(args[1][0]?.event).toMatchObject({ payload: { delta: "首" } });
+      firstWritten.resolve();
+      await release.promise;
+      await publish.apply(this, args);
+    });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await firstWritten.promise;
+    await vi.waitFor(() => expect(burstRead).toHaveBeenCalledOnce());
+    expect(spy).toHaveBeenCalledOnce();
+    release.resolve();
+    await terminalDelivered;
+    expect(deliveredEvents).toMatchObject([
+      { eventType: "conversation.message.delta", payload: { delta: "首" } },
+      { eventType: "conversation.message.delta", payload: { delta: burst } },
+      { eventType: "conversation.harness.activity", payload: { kind: "commentary", text: "首" + burst } },
+      { eventType: "conversation.tool.started" },
+      { eventType: "conversation.tool.completed" },
+      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Checking the output" } },
+      { eventType: "conversation.message.delta", payload: { delta: "末" } },
+      { eventType: "conversation.message.completed", payload: { text: "末" } },
+      { eventType: statusEvent, payload: { turn_status: "completed" } },
+    ]);
+  } finally {
+    release.resolve();
+    await controller.close();
+    spy.mockRestore();
+  }
+});
+
+it("flushes already received text before a stream failure without completing a draft", async () => {
+  const readStream = async () => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        for (const text of ["start", " middle", " end"]) yield { type: "text-delta", text };
+        throw new Error("fixture stream failure");
+      },
+    },
+    text: Promise.resolve("unused"),
+  });
+  const { controller, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await terminalDelivered;
+    expect(deliveredEvents).toMatchObject([
+      { eventType: "conversation.message.delta", payload: { delta: "start" } },
+      { eventType: "conversation.message.delta", payload: { delta: " middle end" } },
+      { eventType: statusEvent, payload: { turn_status: "failed" } },
+    ]);
+  } finally {
+    await controller.close();
+  }
+});
+
 it.each(["Recovered complete answer.", ""])("corrects a withdrawn draft with final text %j", async (text) => {
   const readStream = async () => streamResult(["Withdrawn draft.", text], text, "stop");
   const { controller, deliveredEvents } = await createController({ supervisorOverrides: { readStream } });
@@ -652,6 +768,143 @@ it.each(["Recovered complete answer.", ""])("corrects a withdrawn draft with fin
   } finally {
     await controller.close();
   }
+});
+
+it.each([true, false])("uses the last Worker request when the SDK normalizes truncation to stop (recovered %s)", async recovered => {
+  const readStream = async () => streamResult(["Partial"], "Partial", "stop");
+  const { controller, config, supervisor, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  const manager = new WorkspaceManager(config.LINKSENSE_USER_DATA_ROOT);
+  manager.bindOwner(conversationId, ownerId);
+  await mkdir(manager.pathsFor(conversationId).taskControl, { recursive: true, mode: 0o700 });
+  const receipt = modelFinishReceipt(manager.pathsFor(conversationId).taskControl, gatewayLeaseId);
+  supervisor.drive.mockImplementationOnce(async () => {
+    await receipt.record("max_output_tokens");
+    if (recovered) await receipt.record("stop");
+    return "ran";
+  });
+  try {
+    await controller.handleConversationRequest(start);
+    await terminalDelivered;
+    expect(deliveredEvents.at(-1)?.payload).toMatchObject(recovered
+      ? { turn_status: "completed" }
+      : { turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: "max_output_tokens" });
+    await vi.waitFor(async () => expect(await receipt.read()).toBeUndefined());
+  } finally { await controller.close(); }
+});
+
+it("retains a durable native session when an SDK error follows the provider limit and drive settles", async () => {
+  const { controller, config, supervisor, deliveredEvents, terminalDelivered } = await createController({
+    supervisorOverrides: { readStream: async () => ({
+      fullStream: { async *[Symbol.asyncIterator]() {
+        yield { type: "text-delta", text: "Draft" };
+        yield { type: "error", error: new Error("SDK stopped at limit") };
+      } },
+      text: Promise.resolve(""),
+    }) },
+  });
+  const manager = new WorkspaceManager(config.LINKSENSE_USER_DATA_ROOT);
+  manager.bindOwner(conversationId, ownerId);
+  const directory = manager.pathsFor(conversationId).taskControl;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await modelFinishReceipt(directory, gatewayLeaseId).record("max_output_tokens");
+  try {
+    await controller.handleConversationRequest(start);
+    await terminalDelivered;
+    expect(deliveredEvents.at(-1)?.payload).toMatchObject({
+      turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", can_continue: true,
+    });
+    expect(supervisor.advanceBinding).toHaveBeenCalledWith(expect.any(String), { phase: "idle" });
+    expect(supervisor.prompt).toHaveBeenCalledTimes(1);
+  } finally { await controller.close(); }
+});
+
+it("keeps visible text when the SDK fails after a length finish without a reusable session", async () => {
+  const readStream = async () => streamResult(["Partial"], "Partial", "length");
+  const { controller, supervisor, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  supervisor.drive.mockRejectedValueOnce(new Error("session terminated"));
+  try {
+    await controller.handleConversationRequest(start);
+    await terminalDelivered;
+    expect(deliveredEvents.slice(-2)).toMatchObject([
+      { eventType: "conversation.message.completed", payload: { text: "Partial", partial: true } },
+      { eventType: "conversation.status.changed", payload: {
+        turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: "length",
+      } },
+    ]);
+    expect(deliveredEvents.at(-1)?.payload).not.toHaveProperty("can_continue");
+    expect(supervisor.prompt).toHaveBeenCalledTimes(1);
+  } finally { await controller.close(); }
+});
+
+it("keeps the last Worker finish across a lease replacement without a new prompt", async () => {
+  const first = await createController({ blocksReadStream: true });
+  const manager = new WorkspaceManager(first.config.LINKSENSE_USER_DATA_ROOT);
+  manager.bindOwner(conversationId, ownerId);
+  const directory = manager.pathsFor(conversationId).taskControl;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const receipt = modelFinishReceipt(directory, gatewayLeaseId);
+  try {
+    await first.controller.handleConversationRequest(start);
+    await receipt.record("max_tokens");
+  } finally { await first.controller.close(); }
+  const second = await createController({ root: first.root, supervisorOverrides: {
+    readStream: async () => streamResult(["Partial"], "Partial", "stop"),
+  } });
+  try {
+    await second.controller.recoverPendingTurns();
+    await second.terminalDelivered;
+    expect(second.supervisor.prompt).not.toHaveBeenCalled();
+    expect(second.deliveredEvents.at(-1)?.payload).toMatchObject({
+      turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: "max_tokens", can_continue: true,
+    });
+    await vi.waitFor(async () => expect(await receipt.read()).toBeUndefined());
+  } finally { await second.controller.close(); }
+});
+
+it.each(["", "Partial answer"])("settles a length finish with %j without discarding the session or resubmitting", async (text) => {
+  const readStream = async () => streamResult(text ? [text] : [], text, "length");
+  const { controller, supervisor, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  try {
+    await controller.handleConversationRequest(start);
+    await terminalDelivered;
+    expect(deliveredEvents.at(-1)?.payload).toMatchObject({
+      turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: "length", can_continue: true,
+    });
+    expect(deliveredEvents.filter(e => e.eventType === "conversation.message.completed").map(e => e.payload))
+      .toMatchObject(text ? [{ text }] : []);
+    expect(supervisor.advanceBinding).toHaveBeenCalledWith(expect.any(String), { phase: "idle" });
+    expect(supervisor.revokeSession).not.toHaveBeenCalled();
+    expect(supervisor.drive).toHaveBeenCalledTimes(1);
+  } finally { await controller.close(); }
+});
+
+it("does not count reasoning as a reply after a clean empty stop", async () => {
+  const readStream = async () => streamResult([], "", "stop");
+  const { controller, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  try {
+    await controller.handleConversationRequest(start);
+    await terminalDelivered;
+    expect(deliveredEvents.at(-1)?.payload).toMatchObject({ turn_status: "failed", error_code: "AI_HARNESS_NO_OUTPUT" });
+  } finally { await controller.close(); }
+});
+
+it("accepts a complete final answer after an earlier model step reached its limit", async () => {
+  const readStream = async () => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        yield { type: "finish-step", finishReason: "length" };
+        yield { type: "text-delta", id: "final", text: "Recovered" };
+        yield { type: "finish-step", finishReason: "stop" };
+        yield { type: "finish", finishReason: "stop" };
+      },
+    }, text: Promise.resolve("Recovered"),
+  });
+  const { controller, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  try {
+    await controller.handleConversationRequest(start);
+    await terminalDelivered;
+    expect(deliveredEvents.at(-1)?.payload).toMatchObject({ turn_status: "completed", finish_reason: "stop" });
+  } finally { await controller.close(); }
 });
 
 it.each(["plan", "goal", "default"])("respects the finish reason for a truncated %s response", async (mode) => {
@@ -667,7 +920,7 @@ it.each(["plan", "goal", "default"])("respects the finish reason for a truncated
     expect((await controller.handleConversationRequest({ ...start, body }))?.statusCode).toBe(200);
     const event = (name: string) => deliveredEvents.find((e) => e.eventType === name)?.payload;
     await vi.waitFor(() => expect(event(statusEvent)).toMatchObject({
-      turn_status: mode === "default" ? "completed" : "failed",
+      turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: "length",
     }));
     expect(event(statusEvent)).not.toHaveProperty("goal_outcome");
     if (mode !== "default") expect(event("conversation.message.completed")).toBeUndefined();
@@ -1118,6 +1371,18 @@ describe("durable production turn controller", () => {
         createdAt: "2026-12-22T00:00:00.000Z",
         updatedAt: "2026-12-22T00:00:00.000Z",
       };
+      // Simulate a crash after the outbox rename and before the range was
+      // recorded. A restarted SDK can replay "Hello" in a different chunk.
+      const storage = new WorkspaceManager(path.join(first.config.LINKSENSE_USER_DATA_ROOT, ".harness-controller"));
+      storage.bindOwner(conversationId, ownerId);
+      await new RunnerEventOutboxStore(storage).appendBatchWithDeliveryIds(conversationId, [{
+        deliveryId: randomUUID(),
+        event: {
+          harness: "ai-sdk", runtimeGeneration, turnId: projectionTurnId, bindingLeaseEpoch: 4,
+          eventType: "conversation.message.delta", visibility: "user_visible",
+          payload: { schema_version: 1, item_id: projectionTurnId, delta: "Hel" },
+        },
+      }]);
       const recoveryAdvance = vi.fn(async (
         _sessionId: string,
         update: Record<string, unknown>,
@@ -1189,6 +1454,12 @@ describe("durable production turn controller", () => {
         }),
         executionScope: activeBinding.executionScope,
       }));
+      expect(second.deliveredEvents.filter(event => event.eventType === "conversation.message.delta"))
+        .toMatchObject([
+          { bindingLeaseEpoch: 5, payload: { delta: "Hel" } },
+          { bindingLeaseEpoch: 5, payload: { delta: "lo" } },
+          { bindingLeaseEpoch: 5, payload: { delta: " world" } },
+        ]);
       expect(second.workerRequests.filter(({ method }) => method === "POST")[0]?.path).toContain("/turns/durable/recover");
       expect(second.supervisor.prompt).not.toHaveBeenCalled();
       expect(recoveryAdvance).toHaveBeenCalledWith(sessionId, { phase: "idle" });

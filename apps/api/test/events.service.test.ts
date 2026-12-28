@@ -110,10 +110,55 @@ describe("alternative harness event projection", () => {
     await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, harnessDelta(harness), HARNESS_DELIVERY))
       .resolves.toMatchObject({ accepted: true, event: {
         turn_id: TURN_ID, event_type: "conversation.message.delta",
-        payload: { schema_version: 1, message_id: expect.any(String), role: "assistant", delta: "正文🙂" },
+        payload: { schema_version: 1, message_id: expect.any(String), item_id: "assistant-item", role: "assistant", delta: "正文🙂" },
       } });
     expect(fixture.prisma.conversationTurnAttempt.findUnique).not.toHaveBeenCalled();
     expect(fixture.redis.publishConversationEvent).toHaveBeenCalledOnce();
+  });
+
+  it("publishes a collapsed harness activity under the authorized turn without creating a second answer", async () => {
+    const fixture = harnessEventFixture("pi");
+    const payload = { schema_version: 1, index: 1, kind: "reasoning", item_id: "thought-1", streaming: false, text: "Inspecting files" } as const;
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      harness: "pi", turnId: TURN_ID, runtimeGeneration: HARNESS_GENERATION,
+      visibility: "user_collapsed", eventType: "conversation.harness.activity", payload,
+    }, HARNESS_DELIVERY)).resolves.toMatchObject({ accepted: true, event: {
+      turn_id: TURN_ID, event_type: "conversation.harness.activity", visibility: "user_collapsed", payload,
+    } });
+    expect(fixture.tx.conversationMessage.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)("retains %s limit evidence in the terminal event and never auto-continues", async harness => {
+    const fixture = harnessEventFixture(harness);
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const event = harnessTerminal(harness, "failed");
+    const evidence = { error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: "length", can_continue: true } as const;
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...event, payload: { ...event.payload, ...evidence },
+    }, HARNESS_DELIVERY);
+    expect(result).toMatchObject({ accepted: true, event: { payload: { ...evidence, turn_status: "failed" } } });
+    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "failed", errorCode: evidence.error_code }),
+    }));
+    expect(fixture.conversations.continueManagedGoal).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("accepts a normal stop without text only for a registered downloadable artifact (%s)", async hasFile => {
+    const fixture = harnessEventFixture("dsh");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    fixture.tx.conversationFile.findFirst.mockResolvedValueOnce(hasFile ? { id: "result" } : null);
+    const event = harnessTerminal("dsh", "failed");
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...event, payload: { ...event.payload, error_code: "AI_HARNESS_NO_OUTPUT", finish_reason: "stop" },
+    }, HARNESS_DELIVERY);
+    const status = hasFile ? "completed" : "failed";
+    expect(result).toMatchObject({ accepted: true, event: { payload: { turn_status: status, conversation_execution_status: status } } });
+    expect(fixture.tx.conversationFile.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ conversationId: CONVERSATION_ID, turnId: TURN_ID, kind: "artifact", status: "registered", downloadable: true }),
+    }));
+    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status, ...(hasFile ? {} : { errorCode: "AI_HARNESS_NO_OUTPUT" }) }),
+    }));
   });
 
   it("keeps an allowlisted model failure in both the turn and its terminal event", async () => {
@@ -137,11 +182,11 @@ describe("alternative harness event projection", () => {
     const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
       harness: "pi", turnId: TURN_ID, runtimeGeneration: HARNESS_GENERATION,
       visibility: "user_visible", eventType: "conversation.tool.started",
-      payload: { schema_version: 1, item_id: "harness-tool:one", activity: "command", preview },
+      payload: { schema_version: 1, item_id: "harness-tool:one", activity: "command", step: 2, preview },
     }, "90000000-0000-4000-8000-000000000003");
-    expect(result).toMatchObject({ accepted: true, event: { payload: { tool_preview: preview } } });
+    expect(result).toMatchObject({ accepted: true, event: { payload: { tool_preview: preview, tool_step: 2 } } });
     expect(fixture.tx.conversationEvent.create.mock.calls[0]?.[0].data.payloadJson)
-      .toMatchObject({ tool_preview: preview });
+      .toMatchObject({ tool_preview: preview, tool_step: 2 });
   });
 
   it("projects harness tool activity without exposing any tool content", async () => {

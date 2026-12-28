@@ -17,27 +17,51 @@ export function isAssistantTextDelta(event, turnId) {
   return typeof text === "string" && text.trim().length > 0;
 }
 
-export async function observeFirstText(url, headers, turnId, submittedAt, signal) {
+export async function observeTextStream(url, headers, turnId, submittedAt, signal) {
+  const timing = {
+    first_text_ms: null,
+    last_text_ms: null,
+    max_text_gap_ms: null,
+    text_fragments: 0,
+    stream_terminal_observed: false,
+  };
   try {
     const response = await fetch(url, { headers, signal });
     if (!response.ok || !response.body) throw new Error(`event stream returned HTTP ${response.status}`);
-    let firstTextMs = null;
     const parser = createParser({ maxBufferSize: 2 * 1024 * 1024, onEvent: ({ data }) => {
       let event;
       try { event = JSON.parse(data); } catch { return; }
-      if (firstTextMs === null && isAssistantTextDelta(event, turnId)) firstTextMs = round(performance.now() - submittedAt);
+      if (timing.stream_terminal_observed || event?.turn_id !== turnId) return;
+      if (event.event_type === "turn/completed" ||
+          (event.event_type === "conversation.status.changed" &&
+            ["completed", "failed", "interrupted"].includes(event.payload?.turn_status))) {
+        timing.stream_terminal_observed = true;
+        return;
+      }
+      if (!isAssistantTextDelta(event, turnId)) return;
+      const elapsed = round(performance.now() - submittedAt);
+      timing.first_text_ms ??= elapsed;
+      if (timing.last_text_ms !== null) {
+        timing.max_text_gap_ms = Math.max(timing.max_text_gap_ms ?? 0, round(elapsed - timing.last_text_ms));
+      }
+      timing.last_text_ms = elapsed;
+      timing.text_fragments += 1;
     } });
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     try {
-      while (firstTextMs === null) {
+      while (!timing.stream_terminal_observed) {
         const { done, value } = await reader.read();
         if (done) break;
         parser.feed(decoder.decode(value, { stream: true }));
       }
-      return firstTextMs;
-    } finally { await reader.cancel(); reader.releaseLock(); }
-  } catch (error) { if (signal.aborted) return null; throw error; }
+    } finally {
+      try { await reader.cancel(); } finally { reader.releaseLock(); }
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+  return timing;
 }
 
 export function percentile(values, percentage) {
@@ -344,7 +368,9 @@ async function waitForTurn(config, conversationId, turnId, acceptedAt) {
     if (turn) {
       projectedAt ??= performance.now();
       if (["completed", "failed", "interrupted"].includes(turn.status)) {
+        const data = unwrapData(body);
         return {
+          ai_harness: data?.conversation?.ai_harness ?? data?.ai_harness ?? null,
           projection_ms: round(projectedAt - acceptedAt),
           completion_ms: round(performance.now() - acceptedAt),
           final_status: turn.status,
@@ -384,36 +410,36 @@ async function measureTurns(config, conversationId, creationStartedAt) {
     if (
       response.status !== 202 ||
       receipt?.accepted !== true ||
-      receipt?.status !== "starting" ||
+      !["starting", "running"].includes(receipt?.status) ||
       typeof receipt?.turn_id !== "string"
     ) {
       throw new Error(
-        `turn submission returned HTTP ${response.status} without a starting receipt.`,
+        `turn submission returned HTTP ${response.status} without an accepted turn receipt.`,
       );
     }
     const streamAbort = new AbortController();
     let streamError;
-    const firstText = observeFirstText(endpoint(config.apiBaseUrl, `conversations/${conversationId}/events`),
+    const textStream = observeTextStream(endpoint(config.apiBaseUrl, `conversations/${conversationId}/events`),
       authenticatedHeaders(config.accessToken), receipt.turn_id, submittedAt,
       AbortSignal.any([streamAbort.signal, AbortSignal.timeout(config.turnCompletionTimeoutMs)])
     ).catch((error) => { streamError = error; return null; });
     let terminal;
+    let timing;
     let drainTimer;
     try {
       terminal = await waitForTurn(config, conversationId, receipt.turn_id, submittedAt);
       // A very fast turn may finish before the SSE connection catches up.
       // Give its durable replay a bounded drain window before classifying missing text.
       drainTimer = setTimeout(() => streamAbort.abort(), Math.min(config.requestTimeoutMs, 5_000));
-      await firstText;
+      timing = await textStream;
     } finally { clearTimeout(drainTimer); streamAbort.abort(); }
-    const firstTextMs = await firstText;
     if (streamError) throw streamError;
     turns.push({
       sample: index + 1,
       kind: index === 0 && creationStartedAt !== undefined ? "new_task" : "follow_up",
       turn_id: receipt.turn_id,
       acceptance_ms: round(durationMs),
-      first_text_ms: firstTextMs,
+      ...timing,
       ...terminal,
     });
   }
@@ -565,7 +591,7 @@ export async function runLatencySmoke(environment = process.env) {
   const config = configuration(environment);
   const result = {
     measured_at: new Date().toISOString(),
-    note: "Prewarm measures queue acceptance, not native readiness. First text measures SSE arrival, not browser paint or pure provider latency.",
+    note: "Prewarm measures queue acceptance. Text times and gaps measure SSE arrival, including replay and pauses during tool calls. Browser rendering and provider latency require separate measurements.",
     runner_before: await runnerHealth(config),
     prewarm: config.skipPrewarm ? null : await measurePrewarm(config),
     turns: [],
@@ -605,16 +631,33 @@ export async function runLatencySmoke(environment = process.env) {
   return { result, failures, config };
 }
 
+function formatDuration(value) {
+  return Number.isFinite(value) ? `${value}ms` : "n/a";
+}
+
+export function formatTurnMeasurement(turn) {
+  return [
+    `Turn ${turn.sample} harness=${turn.ai_harness ?? "unknown"} accept=${formatDuration(turn.acceptance_ms)}`,
+    `project=${formatDuration(turn.projection_ms)}`,
+    `first_text=${formatDuration(turn.first_text_ms)}`,
+    `last_text=${formatDuration(turn.last_text_ms)}`,
+    `fragments=${turn.text_fragments}`,
+    `max_gap=${formatDuration(turn.max_text_gap_ms)}`,
+    `sse_terminal=${turn.stream_terminal_observed}`,
+    `complete=${formatDuration(turn.completion_ms)}`,
+    `status=${turn.final_status}`,
+  ].join(", ");
+}
+
 function printHuman(result, failures) {
   process.stdout.write("LinkSense latency measurement\n");
   process.stdout.write(`${result.note}\n\n`);
-  process.stdout.write(
-    `Prewarm enqueue: first=${result.prewarm?.first_observed_ms ?? "skipped"}ms, repeated=${JSON.stringify(result.prewarm?.warm ?? null)}; create=${result.creation_ms}ms\n`,
-  );
+  const prewarm = result.prewarm
+    ? `first=${formatDuration(result.prewarm.first_observed_ms)}, repeated=${JSON.stringify(result.prewarm.warm)}`
+    : "skipped";
+  process.stdout.write(`Prewarm enqueue=${prewarm}, create=${formatDuration(result.creation_ms)}\n`);
   for (const turn of result.turns) {
-    process.stdout.write(
-      `Turn ${turn.sample}: accept=${turn.acceptance_ms}ms, project=${turn.projection_ms}ms, first_text=${turn.first_text_ms}ms, complete=${turn.completion_ms}ms, status=${turn.final_status}\n`,
-    );
+    process.stdout.write(`${formatTurnMeasurement(turn)}\n`);
   }
   if (result.runner_before || result.runner_after) {
     process.stdout.write(

@@ -32,13 +32,18 @@ import {
   modelAutoCompactContextRatio,
   modelContextWindowSchema,
   modelIdentifierSchema,
-  reasoningEffortSchema,
 } from "@linksense/shared";
 import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
 import { z } from "zod";
 
 import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
-import type { HarnessToolApproval, HarnessTurn, HarnessTurnEvent } from "./harness-v2-session.js";
+import {
+  harnessReasoningEffortSchema,
+  type HarnessToolApproval,
+  type HarnessTurn,
+  type HarnessTurnEvent,
+} from "./harness-v2-session.js";
+import { harnessModelLimits } from "./model-limits.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
 import { gitBashPath, nativeWindowsPath } from "./workspace-sandbox.js";
 
@@ -58,7 +63,6 @@ const bridgeEnvironmentSchema = z.strictObject({
   BRIDGE_WS_PORT: z.literal("0"),
 });
 const pathSchema = z.string().refine((value) => isAbsolute(value) && !value.includes("\0"));
-import { harnessReasoningEffortSchema } from "./harness-v2-session.js";
 const effortSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "none"]);
 const settingsSchema = z.object({
   sessionId: z.uuid(),
@@ -78,6 +82,7 @@ const settingsSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
+  maxOutputTokens: modelContextWindowSchema.optional(),
   reasoningEffort: harnessReasoningEffortSchema.optional(),
   /** The owner's toolchain for DSH's builtin bash, read, write, and search tools. */
   toolEnvironment: z.strictObject({
@@ -185,20 +190,27 @@ export async function openDshTurn(input: OpenDshSessionInput) {
   return {
     session: {
       steer: undefined,
-      async stream({ prompt, emit, projectToolPreview }: Parameters<HarnessTurn["stream"]>[0]) {
+      async stream({ prompt, emit, projectToolPreview, projectToolPlan }: Parameters<HarnessTurn["stream"]>[0]) {
         if (typeof prompt !== "string") throw unsupported("DSH accepts text prompts only");
         const turn = await session.doPromptTurn({
           prompt, model, tools: [], skills: [], abortSignal: input.signal,
           emit(part) {
             switch (part.type) {
+              case "reasoning-start":
+              case "reasoning-end":
+                emit({ type: part.type, id: part.id });
+                break;
+              case "reasoning-delta":
+                emit({ type: part.type, id: part.id, delta: part.delta });
+                break;
               case "stream-start":
               case "text-delta":
-              case "reasoning-delta":
                 emit(part);
                 break;
               case "tool-call": {
                 const preview = projectToolPreview?.(part);
-                emit({ ...part, ...(preview && { preview }) });
+                const plan = projectToolPlan?.(part);
+                emit({ ...part, ...(preview && { preview }), ...(plan && { plan }) });
                 break;
               }
               case "tool-result":
@@ -214,6 +226,7 @@ export async function openDshTurn(input: OpenDshSessionInput) {
                 break;
               }
               case "finish-step":
+                emit({ type: "finish-step" });
                 if (approval) emit({
                   type: "usage",
                   ...(part.usage.inputTokens.total === undefined ? {} : { inputTokens: part.usage.inputTokens.total }),
@@ -221,7 +234,8 @@ export async function openDshTurn(input: OpenDshSessionInput) {
                 });
                 break;
               case "finish":
-                emit({ type: "finish", finishReason: part.finishReason.unified });
+                emit({ type: "finish", finishReason: part.finishReason.unified,
+                  ...(part.finishReason.raw ? { rawFinishReason: part.finishReason.raw } : {}) });
                 break;
               case "error":
               case "tool-approval-request":
@@ -682,18 +696,21 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
 }
 
 export function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
-  const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
+  const { model, gatewayBaseUrl, contextWindow, maxOutputTokens, reasoningEffort } = settings;
   const { workspace } = settings;
   const plan = settings.collaborationMode === "plan";
   const desktop = settings.desktopApproval !== undefined;
   const reasoningEfforts = desktop && reasoningEffort === undefined
     ? false : Object.fromEntries(effortSchema.options.map((effort) => [effort === "none" ? "off" : effort, effort === "none" ? null : effort]));
-  const effectiveContextWindow = contextWindow ?? 128_000;
+  // DSH needs a finite output reserve for desktop compaction's input threshold.
+  const limits = harnessModelLimits({
+    contextWindow,
+    maxOutputTokens: maxOutputTokens ?? (desktop ? 16_384 : undefined),
+  });
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
     name: id,
-    contextWindow: effectiveContextWindow,
-    maxTokens: 16_384,
+    ...limits,
     input: ["text"],
     reasoningEfforts,
   }));
@@ -701,8 +718,8 @@ export function toolProfile(settings: Settings, sessionsRoot: string, previousMo
   // a retained budget at or above its threshold (W * ratio or W - output - headroom).
   const compactionHeadroomTokens = 1_024;
   const compactionThreshold = Math.floor(Math.min(
-    effectiveContextWindow * modelAutoCompactContextRatio,
-    effectiveContextWindow - 16_384 - compactionHeadroomTokens,
+    limits.contextWindow * modelAutoCompactContextRatio,
+    limits.contextWindow - limits.maxTokens - compactionHeadroomTokens,
   ));
   const compactionRows = desktop && compactionThreshold > 1
     ? [
@@ -712,7 +729,7 @@ export function toolProfile(settings: Settings, sessionsRoot: string, previousMo
         config: {
           thresholdRatio: modelAutoCompactContextRatio,
           headroomTokens: compactionHeadroomTokens,
-          maxTokens: Math.min(16_384, Math.max(1_024, Math.floor(compactionThreshold / 2))),
+          maxTokens: Math.min(limits.maxTokens, 16_384, Math.max(1_024, Math.floor(compactionThreshold / 2))),
           retainTokens: Math.min(20_000, Math.max(1, Math.floor(compactionThreshold / 2))),
         },
       },

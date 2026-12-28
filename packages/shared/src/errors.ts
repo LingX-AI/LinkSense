@@ -1663,6 +1663,22 @@ export const errorCatalog = {
       "en-US": "Choose a default Agent before creating a task.",
     },
   },
+  AI_HARNESS_OUTPUT_LIMIT: {
+    message_key: "errors.runner.harnessOutputLimit",
+    http_status: 422,
+    messages: {
+      "zh-CN": "本次生成已达到长度上限，当前内容可能不完整，你可以继续生成。",
+      "en-US": "The generation reached the output limit. The result may be incomplete. You can continue generating.",
+    },
+  },
+  AI_HARNESS_NO_OUTPUT: {
+    message_key: "errors.runner.harnessNoOutput",
+    http_status: 422,
+    messages: {
+      "zh-CN": "本次任务没有生成有效回答或可下载的文件。",
+      "en-US": "This task produced no usable answer or downloadable file.",
+    },
+  },
   AI_HARNESS_TURN_FAILED: {
     message_key: "errors.runner.harnessTurnFailed",
     http_status: 503,

@@ -450,7 +450,9 @@ describe("ModelGateway", () => {
         : { id: "cut", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] }));
       const gateway = await startGateway({ fetch });
       const onHarnessUsage = vi.fn(async () => {});
+      const onHarnessFinish = vi.fn(async () => {});
       const lease = gateway.issueLease({
+        onHarnessFinish,
         ...leaseMetering, conversationId: "truncated-goal", revision: 1,
         upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
         protocolMode, model: "model-a", toolPolicy: "harness-builtin", onHarnessUsage,
@@ -459,6 +461,9 @@ describe("ModelGateway", () => {
       expect(response.status).toBe(200);
       await response.text();
       expect(fetch).toHaveBeenCalledTimes(1);
+      expect(onHarnessFinish).toHaveBeenCalledExactlyOnceWith(
+        protocolMode === "chat_completions_bridge" ? "length" : "max_output_tokens",
+      );
       expect(onHarnessUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "model-a" }), "incomplete");
     },
   );
@@ -3176,6 +3181,123 @@ describe("ModelGateway", () => {
     await response.json();
     expect(upstreamBody?.input).toEqual(input);
     expect(upstreamBody).not.toHaveProperty("messages");
+  });
+
+  it.each(["completed", "incomplete"] as const)(
+    "streams visible JSON-only %s text once when the provider returns only output_text",
+    async status => {
+      const gateway = await startGateway({ fetch: async () => Response.json({
+        id: "json", status, output_text: "Visible reply",
+        ...(status === "incomplete" ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
+      }) });
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: "json-text", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+        apiKey: "provider-key", protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin",
+        onHarnessUsage: async () => {},
+      });
+      const events = await readSse(await requestGateway(gateway, lease.token, { model: "model-a", input: "test", stream: true }));
+      expect(events.filter(e => e.event === "response.output_text.delta")).toMatchObject([{ data: { delta: "Visible reply" } }]);
+      expect(events.filter(e => e.event === "response.output_item.done")).toHaveLength(status === "completed" ? 1 : 0);
+      expect(events.at(-1)?.event).toBe("response." + status);
+    },
+  );
+
+  it("does not complete or run any tool from a failed JSON-only response", async () => {
+    const gateway = await startGateway({ fetch: async () => Response.json({
+      id: "failed", status: "failed", output: [
+        { type: "function_call", name: "write", arguments: "{}", call_id: "failed" },
+      ],
+    }) });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "json-failed", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key", protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin",
+      onHarnessUsage: async () => {},
+    });
+    const events = await readSse(await requestGateway(gateway, lease.token, { model: "model-a", input: "test", stream: true }));
+    expect(events.map(event => event.event)).toEqual(["response.created", "response.in_progress", "response.failed"]);
+  });
+
+  it("observes public Codex limits on the gateway without adding an internal usage event", async () => {
+    const requests: Record<string, unknown>[] = [];
+    const gateway = await startGateway({ fetch: async (_, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ id: "cut", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] });
+    } });
+    const onHarnessFinish = vi.fn(async () => {});
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "public-limit", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key", protocolMode: "native_responses", model: "model-a", toolPolicy: "none",
+      maxOutputTokens: 32000, onHarnessFinish,
+    });
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "question", stream: true });
+    await response.text();
+    expect(requests).toMatchObject([{ max_output_tokens: 32000 }]);
+    expect(onHarnessFinish).toHaveBeenCalledExactlyOnceWith("max_output_tokens");
+  });
+
+  it("streams a JSON-only truncated reply as text without completing a cut-off tool", async () => {
+    const fetch = vi.fn(async () => Response.json({
+      id: "cut", status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+      output: [
+        { type: "message", id: "msg-cut", role: "assistant", content: [{ type: "output_text", text: "Partial result" }] },
+        { type: "function_call", id: "tool-cut", name: "write", arguments: "{", call_id: "tool-cut" },
+      ],
+    }));
+    const gateway = await startGateway({ fetch });
+    const onHarnessFinish = vi.fn(async () => {});
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "json-cut", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "provider-key", protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin",
+      onHarnessUsage: async () => {}, onHarnessFinish,
+    });
+    const events = await readSse(await requestGateway(gateway, lease.token, { model: "model-a", input: "test", stream: true }));
+    expect(events.filter(e => e.event === "response.output_text.delta")).toMatchObject([{ data: { delta: "Partial result" } }]);
+    expect(events.filter(e => e.event.endsWith(".done"))).toHaveLength(0);
+    expect(events.at(-1)?.event).toBe("response.incomplete");
+    expect(onHarnessFinish).toHaveBeenCalledExactlyOnceWith("max_output_tokens");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["pi", "dsh"] as const)("omits synthetic %s SDK limits when the channel has no declared output ceiling", async harness => {
+    const requests: Record<string, unknown>[] = [];
+    const gateway = await startGateway({ fetch: async (_, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ id: "response", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "unknown-limit", revision: 1, model: "model-a", harness,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "test-provider-key", protocolMode: "native_responses",
+      toolPolicy: "harness-builtin", modelContextWindow: 128000, onHarnessUsage: async () => {},
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: "hello", reasoning: { effort: "high" }, max_output_tokens: 128000,
+    });
+    await response.text();
+    expect(requests).toMatchObject([{ reasoning: { effort: "high" } }]);
+    expect(requests[0]).not.toHaveProperty("max_output_tokens");
+  });
+
+  it("uses the model output limit and recalculates remaining context per request without changing reasoning", async () => {
+    const requests: Record<string, unknown>[] = [];
+    const gateway = await startGateway({ fetch: async (_, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ id: "response", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "budget", revision: 1, model: "model-a",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "test-provider-key", protocolMode: "native_responses",
+      toolPolicy: "harness-builtin", modelContextWindow: 50000, maxOutputTokens: 32000, onHarnessUsage: async () => {},
+    });
+    for (const input of ["hello", "hello ".repeat(30000)]) {
+      const response = await requestGateway(gateway, lease.token, {
+        model: "model-a", input, reasoning: { effort: "high" }, max_output_tokens: 50000,
+      });
+      await response.text();
+      expect(response.status).toBe(200);
+    }
+    expect(requests[0]).toMatchObject({ max_output_tokens: 32000, reasoning: { effort: "high" } });
+    expect(requests[1]?.max_output_tokens).toBeLessThan(21000);
+    expect(requests[1]?.max_output_tokens).toBeGreaterThan(16000);
   });
 
   it.each(["SSE", "JSON"])("forwards an incomplete %s chat completion without finalizing tools or losing memory usage", async (format) => {

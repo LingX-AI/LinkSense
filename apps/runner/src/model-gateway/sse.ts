@@ -56,9 +56,14 @@ export async function writeResponseChunk(
   if (response.destroyed || response.writableEnded) {
     throw new Error("model gateway client disconnected");
   }
-  if (response.write(chunk)) return;
+  // A chunked HTTP response can hit its own high-water mark while the
+  // socket stays writable. The chunk then flushes without a socket drain.
+  // Only allocate a waiter when write() actually applies backpressure.
+  let onFlushed: ((error?: Error | null) => void) | undefined;
+  if (response.write(chunk, (error) => onFlushed?.(error))) return;
   await new Promise<void>((resolve, reject) => {
     const cleanup = () => {
+      onFlushed = undefined;
       response.off("drain", onDrain);
       response.off("close", onClose);
       response.off("error", onError);
@@ -75,6 +80,7 @@ export async function writeResponseChunk(
       cleanup();
       reject(error);
     };
+    onFlushed = (error) => error ? onError(error) : onDrain();
     response.once("drain", onDrain);
     response.once("close", onClose);
     response.once("error", onError);

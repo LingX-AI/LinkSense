@@ -373,7 +373,7 @@ test('persists plain tool JSON and the literal text inside a result wrapper', as
 
 test('emits cumulative turn usage events with cache details and ignores malformed values', async () => {
   const f = await fixture()
-  f.route({ ...local, models: [{ ...local.models[0], contextWindow: 200_000 }] })
+  f.route({ ...local, models: [{ ...local.models[0], contextWindow: 200_000, maxOutputTokens: 8_192 }] })
   const usage: unknown[] = []
   const output: unknown[] = []
   const context: unknown[] = []
@@ -384,6 +384,7 @@ test('emits cumulative turn usage events with cache details and ignores malforme
   }
   const driver = f.make(async (_agent, options) => ({
     async stream({ emit }) {
+      assert.equal(options.maxOutputTokens, 8_192)
       emit({ type: 'usage', inputTokens: 100, outputTokens: 5 })
       emit({ type: 'usage', inputTokens: 1000, outputTokens: 20, cachedInputTokens: 900,
         cacheWriteTokens: 100, reasoningOutputTokens: 10, requestTotalTokens: 1021 })

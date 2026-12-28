@@ -1,5 +1,3 @@
-import { completedHarnessGoal } from "@linksense/shared";
-
 // Run in the private ACP profile. The service is required by the transport, so
 // it cannot accept a session before policy and native mode hooks are installed.
 export const name = "linksense-modes";
@@ -63,13 +61,15 @@ export async function apply(ctx, config) {
     }
   });
 
-  if (objective) trackGoal(ctx);
+  if (objective) await trackGoal(ctx);
   ctx.provide("linksenseModes", { ready: true });
 }
 
 // No goal-round-driver. LinkSense admits one round at a time after accounting
 // for usage and checking durable pause, cancellation and budget state.
-function trackGoal(ctx) {
+async function trackGoal(ctx) {
+  // DSH starts a fresh process per turn. Only goal sessions need this parser.
+  const { completedHarnessGoal } = await import("@linksense/shared");
   const turns = new WeakMap();
   ctx.on("session/event", (session, event) => {
     if (event.type === "turn/start") turns.set(session, { text: "" });

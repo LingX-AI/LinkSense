@@ -6,10 +6,7 @@ import type { ImagePreviewItem } from "@/components/media/image-preview"
 import type { LoadArtifactPreview } from "@/features/conversations/assistant-markdown-image"
 import { ConversationActivityItem } from "@/features/conversations/conversation-activity-item"
 import type { ActivitySummary } from "@/features/conversations/use-activity-summary"
-import {
-  NativeActivityDetails,
-  NativeActivityItem,
-} from "@/features/conversations/native-activity-item"
+import { NativeActivityDetails } from "@/features/conversations/native-activity-item"
 import { NativeActivityIcon } from "@/features/conversations/native-activity-icon"
 import {
   buildNativeActivityViewModel,
@@ -32,7 +29,7 @@ export type TurnActivitySource =
 
 export function TurnActivityItem({
   source,
-  progress,
+  showActive = false,
   reasoningSummary,
   stopped = false,
   open,
@@ -45,7 +42,7 @@ export function TurnActivityItem({
   onPreviewImage,
 }: {
   source: TurnActivitySource
-  progress?: "active" | "thinking"
+  showActive?: boolean
   reasoningSummary?: string
   stopped?: boolean
   open?: boolean
@@ -94,12 +91,8 @@ export function TurnActivityItem({
       ? buildNativeToolGroupViewModel(activeActivities)
       : buildNativeActivityViewModel(active.item, active.method)
     : null
-  const summaryModel = progress === "active" ? (activeModel ?? model) : model
-  // Compaction is a distinct lifecycle activity, including its completed and
-  // interrupted states. Generic reasoning must not replace that record.
-  const thinking =
-    (progress === "thinking" && !isContextCompaction) ||
-    source.kind === "thinking"
+  const summaryModel = showActive ? (activeModel ?? model) : model
+  const thinking = source.kind === "thinking"
   const nativeRunning = activeActivities.length > 0
   const label = thinking
     ? reasoningSummary?.trim() || t("conversation.thinking")
@@ -111,7 +104,7 @@ export function TurnActivityItem({
   const summary: ActivitySummary = {
     key: thinking
       ? "thinking"
-      : progress === "active"
+      : showActive
         ? `active:${source.kind === "legacy" ? source.id : activeActivities.map((activity) => activity.item.id).join(":")}`
         : "settled",
     label: label ?? "",
@@ -129,7 +122,7 @@ export function TurnActivityItem({
         method={
           isContextCompaction ? first.method : (active?.method ?? first.method)
         }
-        activityItems={(progress === "active"
+        activityItems={(showActive
           ? activeActivities
           : effectiveActivities
         ).map((activity) => activity.item)}
@@ -145,13 +138,13 @@ export function TurnActivityItem({
   return (
     <ConversationActivityItem
       summary={summary}
-      deferred={progress !== undefined && !isContextCompaction}
+      deferred={showActive && !isContextCompaction}
       className={
         source.kind === "legacy"
           ? "legacy-activity-item"
           : "native-activity-item"
       }
-      expandable={thinking ? effectiveActivities.length > 0 : model?.expandable}
+      expandable={model?.expandable}
       open={open}
       onOpenChange={onOpenChange}
       capabilityName={
@@ -161,47 +154,22 @@ export function TurnActivityItem({
         model?.commands.length ? "native-command-activity-details" : undefined
       }
     >
-      {thinking && effectiveActivities.length > 0 ? (
-        <ul
-          className="flex list-none flex-col gap-1"
-          data-slot="thinking-tool-list"
-        >
-          {effectiveActivities.map((activity) => (
-            <li key={activity.item.id}>
-              <NativeActivityItem
-                item={activity.item}
-                result={activity.result}
-                method={activity.method}
-                stopped={stopped}
-                artifactFilesById={artifactFilesById}
-                artifactIdsByChange={activity.artifactIdsByChange}
-                turnId={turnId}
-                onDownload={onDownload}
-                downloadingFileId={downloadingFileId}
-                loadArtifactPreview={loadArtifactPreview}
-                onPreviewImage={onPreviewImage}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        model && (
-          <NativeActivityDetails
-            model={model}
-            artifactFilesById={artifactFilesById}
-            turnId={turnId}
-            onDownload={onDownload}
-            downloadingFileId={downloadingFileId}
-            imageFileId={imageFileId}
-            imageFile={
-              imageFileId
-                ? artifactFilesById?.get(imageFileId.toLowerCase())
-                : undefined
-            }
-            loadArtifactPreview={loadArtifactPreview}
-            onPreviewImage={onPreviewImage}
-          />
-        )
+      {model && (
+        <NativeActivityDetails
+          model={model}
+          artifactFilesById={artifactFilesById}
+          turnId={turnId}
+          onDownload={onDownload}
+          downloadingFileId={downloadingFileId}
+          imageFileId={imageFileId}
+          imageFile={
+            imageFileId
+              ? artifactFilesById?.get(imageFileId.toLowerCase())
+              : undefined
+          }
+          loadArtifactPreview={loadArtifactPreview}
+          onPreviewImage={onPreviewImage}
+        />
       )}
     </ConversationActivityItem>
   )

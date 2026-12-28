@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type { HarnessV2, HarnessV2Skill } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
 import type { ModelMessage, ToolApprovalResponse, ToolSet } from "@ai-sdk/provider-utils";
-import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
+import { aiHarnessCapabilities, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type HarnessPlan, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
@@ -100,6 +100,7 @@ export const sessionConfigurationSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
+  maxOutputTokens: modelContextWindowSchema.optional(),
   reasoningEffort: harnessReasoningEffortSchema.optional(),
   mcpServers: mcpServerSchema.optional(),
 });
@@ -140,9 +141,11 @@ function toolIdentity(part: { toolCallId: string; toolName: string }) {
 
 export type HarnessTurnEvent =
   | { type: "stream-start" }
+  | { type: "finish-step" }
   | { type: "text-delta"; id: string; delta: string }
+  | { type: "reasoning-start" | "reasoning-end"; id: string }
   | { type: "reasoning-delta"; id: string; delta: string }
-  | ({ type: "tool-call"; canonicalKind?: string; preview?: HarnessToolPreview } & HarnessToolApproval)
+  | ({ type: "tool-call"; canonicalKind?: string; preview?: HarnessToolPreview; plan?: HarnessPlan } & HarnessToolApproval)
   | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; outcome: HarnessToolOutcome; output?: unknown }
   | { type: "file-change"; toolCallId: string; files: WorkspaceFileChange[] }
   | { type: "compaction"; toolCallId: string }
@@ -156,15 +159,17 @@ export type HarnessTurnEvent =
       requestTotalTokens?: number;
     }
   | { type: "context-usage"; usedTokens: number; modelContextWindow: number }
-  | { type: "finish"; finishReason: FinishReason };
+  | { type: "finish"; finishReason: FinishReason; rawFinishReason?: string };
 
 export type HarnessTurn = {
   isResume: boolean;
   stream(input: {
     prompt: HarnessPrompt;
     abortSignal?: AbortSignal;
+    isOutputLimited?: () => boolean;
     emit(part: HarnessTurnEvent): void;
     projectToolPreview?(tool: HarnessToolApproval & { toolMetadata?: unknown }): HarnessToolPreview | undefined;
+    projectToolPlan?(tool: HarnessToolApproval): HarnessPlan | undefined;
   }): Promise<void>;
   steer?: (text: string) => Promise<void>;
   exportCheckpoint(): Promise<{
@@ -340,7 +345,7 @@ export async function openHarnessV2Session(options: {
             await agent.steer({ session, prompt: text });
           },
         } : {}),
-        async stream({ prompt, abortSignal, emit, projectToolPreview }) {
+        async stream({ prompt, abortSignal, emit, isOutputLimited, projectToolPreview, projectToolPlan }) {
           if (state !== "idle" || !prompt) throw new Error("Expected one non-empty prompt");
           const signal = abortSignal ? AbortSignal.any([input.signal, abortSignal]) : input.signal;
           signal.throwIfAborted();
@@ -355,6 +360,7 @@ export async function openHarnessV2Session(options: {
             for (;;) {
               const result = await agent.stream({ session, prompt: nextPrompt, abortSignal: signal });
               let finishReason: FinishReason | undefined;
+              let rawFinishReason: string | undefined;
               const responses: ToolApprovalResponse[] = [];
               for await (const part of result.fullStream) {
                 signal.throwIfAborted();
@@ -365,18 +371,24 @@ export async function openHarnessV2Session(options: {
                   continue;
                 }
                 switch (part.type) {
+                  case "reasoning-start":
+                  case "reasoning-end":
+                    emit({ type: part.type, id: part.id });
+                    break;
                   case "reasoning-delta":
-                    if (input.host && part.text) emit({ type: part.type, id: part.id, delta: part.text });
+                    if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
                     break;
                   case "text-delta":
                     if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
                     break;
                   case "tool-call": {
                     const preview = projectToolPreview?.(part);
+                    const plan = projectToolPlan?.(part);
                     emit({
                       type: part.type, ...toolIdentity(part),
                       ...(input.host && { input: part.input }),
                       ...(preview && { preview }),
+                      ...(plan && { plan }),
                     });
                     break;
                   }
@@ -409,6 +421,7 @@ export async function openHarnessV2Session(options: {
                   case "abort":
                     throw new Error("Harness turn aborted");
                   case "finish-step": {
+                    emit({ type: "finish-step" });
                     if (!input.host) break;
                     const usage = stepUsageEvent(part.usage, options.harnessId);
                     if (usage) emit(usage);
@@ -416,18 +429,27 @@ export async function openHarnessV2Session(options: {
                   }
                   case "finish":
                     finishReason = part.finishReason;
+                    rawFinishReason = "rawFinishReason" in part && typeof part.rawFinishReason === "string"
+                      ? part.rawFinishReason
+                      : undefined;
                     break;
                 }
               }
               signal.throwIfAborted();
               if (!responses.length) {
                 if (!finishReason || finishReason === "error") throw new Error(`Incomplete harness turn (finishReason=${finishReason ?? "missing"})`);
-                emit({ type: "finish", finishReason });
+                emit({ type: "finish", finishReason, ...(rawFinishReason ? { rawFinishReason } : {}) });
                 break;
               }
               // A trailing tool message continues the suspended V2 turn without replaying its prompt.
               nextPrompt = [{ role: "tool", content: responses }];
             }
+            state = "finished";
+          } catch (error) {
+            if (signal.aborted || !isOutputLimited?.()) throw error;
+            // Some native drivers reject on exhausted output. Only their
+            // own exportCheckpoint can establish a valid resume point.
+            emit({ type: "finish", finishReason: "error" });
             state = "finished";
           } finally {
             signal.removeEventListener("abort", cancel);

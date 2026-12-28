@@ -407,7 +407,7 @@ describe("conversation stream render stability", () => {
     vi.useRealTimers()
   })
 
-  it("keeps one status row through thinking and rapid tool lifecycle changes", () => {
+  it("keeps a stable command row while thinking appears and disappears separately", () => {
     vi.useFakeTimers()
     const messages = [userMessage, firstCommentary]
     const started = nativeCommandLifecycleEvent({
@@ -440,8 +440,7 @@ describe("conversation stream render stability", () => {
         onDownload={vi.fn()}
       />
     )
-    const label = screen.getByText("正在思考", { exact: true })
-    const row = label.closest('[data-slot="marker"]')
+    const thinking = screen.getByText("正在思考", { exact: true })
     act(() => vi.advanceTimersByTime(100))
     rerender(
       <ConversationThread
@@ -449,7 +448,9 @@ describe("conversation stream render stability", () => {
         onDownload={vi.fn()}
       />
     )
-    expect(screen.getByText("正在思考", { exact: true })).toBe(label)
+    expect(thinking).not.toBeInTheDocument()
+    const label = screen.getByText("正在运行一个命令")
+    const row = label.closest('[data-slot="marker"]')
     act(() => vi.advanceTimersByTime(900))
     expect(screen.getByText("正在运行一个命令")).toBe(label)
     expect(label.closest('[data-slot="marker"]')).toBe(row)
@@ -460,8 +461,10 @@ describe("conversation stream render stability", () => {
         onDownload={vi.fn()}
       />
     )
-    expect(screen.queryByText("正在思考", { exact: true })).toBeNull()
-    expect(label).toHaveTextContent("正在运行一个命令")
+    const waiting = screen.getByText("正在思考", { exact: true })
+    expect(waiting.closest('[data-slot="marker"]')).not.toBe(row)
+    expect(label).toHaveTextContent("运行了一个命令")
+    expect(label.closest('[data-slot="marker"]')).toBe(row)
     act(() => vi.advanceTimersByTime(100))
     rerender(
       <ConversationThread
@@ -473,7 +476,8 @@ describe("conversation stream render stability", () => {
         onDownload={vi.fn()}
       />
     )
-    act(() => vi.advanceTimersByTime(800))
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(waiting).not.toBeInTheDocument()
     expect(screen.queryByText("正在思考", { exact: true })).toBeNull()
     expect(screen.getByText("正在运行一个命令")).toBe(label)
     expect(label.closest('[data-slot="marker"]')).toBe(row)
@@ -508,7 +512,7 @@ describe("conversation stream render stability", () => {
           onDownload={vi.fn()}
         />
       )
-      expect(screen.getByText("正在思考", { exact: true })).toBeVisible()
+      expect(screen.getByText("正在运行一个命令")).toBeVisible()
       rerender(
         <ConversationThread
           conversation={{
@@ -535,7 +539,7 @@ describe("conversation stream render stability", () => {
     }
   )
 
-  it("immediately removes a held thinking label when input is requested", () => {
+  it("keeps thinking hidden while a tool waits for user input", () => {
     vi.useFakeTimers()
     const messages = [userMessage, firstCommentary]
     const started = nativeCommandLifecycleEvent({
@@ -559,7 +563,7 @@ describe("conversation stream render stability", () => {
         onDownload={vi.fn()}
       />
     )
-    expect(screen.getByText("正在思考", { exact: true })).toBeVisible()
+    expect(screen.getByText("正在运行一个命令")).toBeVisible()
     rerender(
       <ConversationThread
         conversation={{
@@ -1068,12 +1072,16 @@ describe("conversation stream render stability", () => {
     )
 
     expect(
-      screen.getByText("正在调用工具").closest(".legacy-activity-item")
+      screen.getByText("工具调用已完成").closest(".legacy-activity-item")
     ).toBe(initialActivity)
+    expect(
+      screen.getByText("正在思考").closest(".legacy-activity-item")
+    ).toBeNull()
     act(() => vi.advanceTimersByTime(1_000))
-    expect(screen.getByText("正在思考").closest(".legacy-activity-item")).toBe(
-      initialActivity
-    )
+    expect(
+      screen.getByText("工具调用已完成").closest(".legacy-activity-item")
+    ).toBe(initialActivity)
+    expect(screen.getByText("正在思考")).toBeVisible()
   })
 
   it("keeps one empty activity shell from task startup through final completion", () => {

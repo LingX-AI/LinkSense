@@ -210,6 +210,7 @@ export type RunnerModelProviderRuntime = {
   apiKey: string;
   pricing?: ModelTokenPricing;
   modelContextWindow?: number;
+  maxOutputTokens?: number;
   modelAutoCompactTokenLimit?: number;
   supportsImageInput?: boolean;
   memoryExtraction?: MemoryExtractionRuntime;

@@ -1,3 +1,4 @@
+import { harnessLimitReasonSchema, type HarnessFinishReason } from "@linksense/shared";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   createServer,
@@ -62,6 +63,7 @@ import {
   buildChatCompletionRequest,
   chatCompletionStreamToResponses,
   chatCompletionToResponse,
+  responseMessageItem,
   rewriteResponsesPayload,
   translateResponsesRequest,
   type ResponsesStreamEvent,
@@ -171,7 +173,10 @@ function restrictHarnessTools(
 
 export type ModelGatewayLeaseInput = {
   /** Selects the adapter-specific protocol and tool names. */
-  harness?: "claude" | "codex";
+  harness?: "claude" | "codex" | "pi" | "dsh" | "ai-sdk";
+  modelContextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  onHarnessFinish?: (reason: HarnessFinishReason) => Promise<void>;
   reasoningEffort?: ReasoningEffort;
   /**
    * `none` is for runtimes that never expose executable tools to inference.
@@ -626,7 +631,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (
       !modelGatewaySupportsWebSockets(lease.protocolMode) ||
       lease.privacyMasking ||
-      lease.onHarnessUsage
+      observesHarness(lease)
     ) {
       rejectWebSocketUpgrade(socket, 426, "websocket_transport_unavailable");
       return;
@@ -1477,7 +1482,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     context.conversationId = lease.conversationId;
     context.leaseTurnCorrelation = lease.turnCorrelation;
     applyTurnCorrelation(context, lease.turnCorrelation.current);
-    context.memoryOperation = lease.onHarnessUsage ? null : memoryOperationFromHeaders(request.headers);
+    context.memoryOperation = observesHarness(lease) ? null : memoryOperationFromHeaders(request.headers);
 
     const upstreamAbort = createRequestAbort(context);
     const abortOnRequest = () => {
@@ -1653,6 +1658,9 @@ export class ModelGateway implements ModelGatewayRuntime {
         if (authorizedLease.protocolMode !== "chat_completions_bridge") {
           body = withPlaceholderNote(body);
         }
+      }
+      if (observesHarness(authorizedLease) && !context.localSensitiveDataRoute) {
+        applyOutputBudget(body, authorizedLease);
       }
       if (claude) {
         await this.forwardClaudeMessages(authorizedLease, lease.model, body, response, upstreamAbort, context, masker);
@@ -1839,6 +1847,18 @@ export class ModelGateway implements ModelGatewayRuntime {
       return;
     }
     copySafeUpstreamHeaders(upstream, response);
+    if (observesHarness(lease) && body.stream === true && upstream.body &&
+        !isEventStream(upstream.headers.get("content-type"))) {
+      const payload = await readJsonResponse(
+        upstream,
+        this.options.requestBodyLimit ?? DEFAULT_REQUEST_BODY_LIMIT,
+        this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
+        abort,
+      );
+      await this.captureHarnessUsage(lease, body, payload, context);
+      await writeCompletedResponseAsSse(response, payload);
+      return;
+    }
     response.writeHead(upstream.status);
     if (!upstream.body) {
       response.end();
@@ -1849,7 +1869,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
       abort,
     );
-    if (lease.onHarnessUsage) {
+    if (observesHarness(lease)) {
       if (isEventStream(upstream.headers.get("content-type"))) {
         for await (const event of parseSseStream(stream)) {
           if (event.data.trim() === "[DONE]") continue;
@@ -1948,7 +1968,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         const name =
           event.event ?? stringValue(payload.type) ?? "message";
         // Meter before the restorer can release a terminal event downstream.
-        if (lease.onHarnessUsage) {
+        if (observesHarness(lease)) {
           await this.captureHarnessEventUsage(lease, body, payload, context, name);
         }
         const outputs = restorer.restoreEvent(name, payload);
@@ -1979,7 +1999,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
       abort,
     );
-    if (lease.onHarnessUsage) {
+    if (observesHarness(lease)) {
       // Meter before the restored reply is written downstream.
       await this.captureHarnessUsage(lease, body, payload, context);
     }
@@ -2069,7 +2089,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         const payload = parseJsonObject(event.data);
         const rewritten = rewriteResponsesPayload(payload, context);
         if (!isRecord(rewritten)) continue;
-        if (lease.onHarnessUsage) {
+        if (observesHarness(lease)) {
           await this.captureHarnessEventUsage(
             lease,
             meteredRequestBody,
@@ -2099,7 +2119,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (!isRecord(rewritten)) {
       throw new Error("model provider returned an invalid response");
     }
-    if (lease.onHarnessUsage) {
+    if (observesHarness(lease)) {
       await this.captureHarnessUsage(
         lease,
         meteredRequestBody,
@@ -2206,7 +2226,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       )) {
         const rewritten = rewriteResponsesPayload(event.data, context);
         if (!isRecord(rewritten)) continue;
-        if (lease.onHarnessUsage) {
+        if (observesHarness(lease)) {
           await this.captureHarnessEventUsage(
             lease,
             meteredRequestBody,
@@ -2235,7 +2255,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (!isRecord(rewritten)) {
       throw new Error("model provider returned an invalid response");
     }
-    if (lease.onHarnessUsage) {
+    if (observesHarness(lease)) {
       await this.captureHarnessUsage(
         lease,
         meteredRequestBody,
@@ -2479,7 +2499,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     context: ModelGatewayRequestContext,
     eventType = stringValue(payload.type),
   ): Promise<void> {
-    if (!lease.onHarnessUsage || !isRecord(payload.response)) return;
+    if (!observesHarness(lease) || !isRecord(payload.response)) return;
     if (eventType === "response.completed" || eventType === "response.incomplete" ||
         (eventType === "response.failed" && readProviderTokenUsage(payload.response))) {
       await this.captureHarnessUsage(lease, requestBody, payload.response, context, eventType);
@@ -2493,10 +2513,20 @@ export class ModelGateway implements ModelGatewayRuntime {
     context: ModelGatewayRequestContext,
     eventType?: string,
   ): Promise<void> {
-    if (!lease.onHarnessUsage || context.harnessTokenUsage) return;
+    if (!observesHarness(lease) || context.harnessTokenUsage) return;
     const incomplete = eventType === "response.incomplete" || eventType === "response.failed" ||
       completedResponse.status === "incomplete" || completedResponse.status === "failed" ||
       completedResponse.incomplete_details != null;
+    const details = completedResponse.incomplete_details;
+    const reason = isRecord(details) ? details.reason : undefined;
+    // The Chat bridge translates length to max_output_tokens on the Responses
+    // wire. Keep the provider's original spelling in the task receipt.
+    const nativeReason = lease.protocolMode === "chat_completions_bridge" && reason === "max_output_tokens"
+      ? "length" : reason;
+    const finish = !incomplete ? "stop" : nativeReason === "content_filter"
+      ? "content_filter" : harnessLimitReasonSchema.safeParse(nativeReason).data ?? "incomplete";
+    await lease.onHarnessFinish?.(finish);
+    if (!lease.onHarnessUsage) return;
     const providerUsage = readProviderTokenUsage(completedResponse);
     const tokenUsage = providerUsage ?? estimateTokenUsage(requestBody, completedResponse);
     await lease.onHarnessUsage({
@@ -3083,8 +3113,15 @@ async function writeCompletedResponseAsSse(
 ): Promise<void> {
   beginSseResponse(response);
   let sequence = 0;
-  const incomplete = result.status === "incomplete";
-  const output = !incomplete && Array.isArray(result.output) ? result.output : [];
+  const failed = result.status === "failed" || result.error != null;
+  const incomplete = result.status === "incomplete" || result.incomplete_details != null;
+  const limited = incomplete && isRecord(result.incomplete_details) &&
+    harnessLimitReasonSchema.safeParse(result.incomplete_details.reason).success;
+  const items = Array.isArray(result.output) ? result.output : [];
+  const output = failed || (incomplete && !limited) ? []
+    : !items.length && typeof result.output_text === "string" && result.output_text
+      ? [responseMessageItem(result.output_text, incomplete ? "incomplete" : "completed")]
+      : items;
   const inProgress = {
     ...result,
     status: "in_progress",
@@ -3103,12 +3140,37 @@ async function writeCompletedResponseAsSse(
     response: inProgress,
   });
   for (const [outputIndex, item] of output.entries()) {
-    await writeSseEvent(response, "response.output_item.added", {
-      type: "response.output_item.added",
-      output_index: outputIndex,
-      sequence_number: sequence++,
-      item: isRecord(item) ? { ...item, status: "in_progress" } : item,
-    });
+    // Emit only assistant text for an incomplete reply. Never finalize a
+    // partial tool call or mistake a failure for an executable tool.
+    if (isRecord(item) && item.type === "message" &&
+        item.role === "assistant" && Array.isArray(item.content)) {
+      const id = stringValue(item.id) ?? "msg_" + outputIndex;
+      await writeSseEvent(response, "response.output_item.added", {
+        type: "response.output_item.added",
+        sequence_number: sequence++,
+        output_index: outputIndex,
+        item: { type: "message", id, status: "in_progress", role: "assistant", content: [] },
+      });
+      for (const [contentIndex, part] of item.content.entries()) {
+        if (!isRecord(part) || part.type !== "output_text" || typeof part.text !== "string" || !part.text) continue;
+        const indices = { item_id: id, output_index: outputIndex, content_index: contentIndex };
+        await writeSseEvent(response, "response.content_part.added", {
+          type: "response.content_part.added", sequence_number: sequence++, ...indices,
+          part: { type: "output_text", text: "", annotations: [] },
+        });
+        await writeSseEvent(response, "response.output_text.delta", {
+          type: "response.output_text.delta", sequence_number: sequence++, ...indices, delta: part.text,
+        });
+      }
+    } else if (!incomplete) {
+      await writeSseEvent(response, "response.output_item.added", {
+        type: "response.output_item.added",
+        output_index: outputIndex,
+        sequence_number: sequence++,
+        item: isRecord(item) ? { ...item, status: "in_progress" } : item,
+      });
+    }
+    if (incomplete) continue;
     await writeSseEvent(response, "response.output_item.done", {
       type: "response.output_item.done",
       output_index: outputIndex,
@@ -3116,11 +3178,11 @@ async function writeCompletedResponseAsSse(
       item,
     });
   }
-  const terminalEvent = incomplete ? "response.incomplete" : "response.completed";
+  const terminalEvent = failed ? "response.failed" : incomplete ? "response.incomplete" : "response.completed";
   await writeSseEvent(response, terminalEvent, {
     type: terminalEvent,
     sequence_number: sequence,
-    response: result,
+    response: output !== items && output.length ? { ...result, output } : result,
   });
   response.end();
 }
@@ -3382,6 +3444,39 @@ function estimateTokenUsage(
     output_tokens: outputTokens,
     reasoning_output_tokens: 0,
   };
+}
+
+function observesHarness(lease: ModelGatewayLeaseInput): boolean {
+  return Boolean(lease.onHarnessUsage || lease.onHarnessFinish);
+}
+
+/** Budget the final request, including history, tool schemas and previous results.
+ * Do not treat the reasoning effort or the compaction threshold as an output limit. */
+function applyOutputBudget(body: JsonObject, lease: ModelGatewayLeaseInput): void {
+  const declared = lease.maxOutputTokens;
+  const requested = tokenCount(body.max_output_tokens);
+  // Pi and DSH require a numeric SDK ceiling even for an unknown model. Never
+  // forward their placeholder as a provider capability or an artificial cap.
+  const managed = lease.harness === "pi" || lease.harness === "dsh";
+  if (managed && declared === undefined) {
+    delete body.max_output_tokens;
+    return;
+  }
+  const ceiling = managed ? declared : Math.min(declared ?? Infinity, requested || Infinity);
+  if (ceiling === undefined || !Number.isFinite(ceiling)) return;
+  const window = lease.modelContextWindow;
+  let budget = ceiling;
+  if (window) {
+    // A token has at least one byte. Skip tokenization for requests guaranteed
+    // to fit even under that conservative upper bound.
+    const serialized = JSON.stringify(body);
+    if (Buffer.byteLength(serialized) + budget > window) {
+      const remaining = window - estimateSerializedTokens(body);
+      if (remaining <= 0) throw new GatewayHttpError(400, "model_provider_invalid_request");
+      budget = Math.min(budget, remaining);
+    }
+  }
+  body.max_output_tokens = budget;
 }
 
 function estimateSerializedTokens(value: unknown): number {

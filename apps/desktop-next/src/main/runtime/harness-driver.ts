@@ -318,7 +318,7 @@ export class HarnessDriver implements NativeDriver {
       const turn = await this.openTurn(this.agent, {
         sessionId: this.sessionId, workspace: params.cwd, runtimeHome, nativeHistoryPath,
         gatewayBaseUrl: provider.baseUrl, gatewayToken: provider.apiKey,
-        model: provider.defaultModel, contextWindow: model?.contextWindow,
+        model: provider.defaultModel, contextWindow: model?.contextWindow, maxOutputTokens: model?.maxOutputTokens,
         reasoningEffort: this.effort(), signal, readableAttachmentPaths: attachments,
         collaborationMode: readOnly ? 'plan' : 'default',
         ...(this.persisted && { resumeFrom: this.persisted.data.resume }),

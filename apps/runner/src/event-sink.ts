@@ -182,6 +182,7 @@ export interface RunnerEventSink {
   }): Promise<unknown>;
   resumeConversation?(conversationId: string): Promise<void>;
   flushConversation?(conversationId: string, timeoutMs?: number): Promise<void>;
+  stopConversationDelivery?(conversationId: string): Promise<void>;
   alignConversationThread?(
     conversationId: string,
     codexThreadId: string,
@@ -292,6 +293,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
   async publishBatchWithDeliveryIds(
     conversationId: string,
     deliveries: readonly RunnerEventOutboxDeliveryInput[],
+    persistWatermark?: () => Promise<void>,
   ): Promise<void> {
     if (!this.accepting) {
       throw new Error("runner event sink is closing");
@@ -302,7 +304,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       return !activeThreadId || !eventThreadId || eventThreadId === activeThreadId;
     });
     if (current.length === 0) return;
-    await this.outbox.appendBatchWithDeliveryIds(conversationId, current);
+    await this.outbox.appendBatchWithDeliveryIds(conversationId, current, persistWatermark);
     this.startWorker(conversationId);
   }
 
@@ -354,9 +356,9 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     this.startWorker(conversationId);
   }
 
-  async restore(): Promise<void> {
+  async restore(readyConversations?: readonly string[]): Promise<void> {
     const [conversationIds, ownerIds] = await Promise.all([
-      this.workspaceManager.listConversationIds(),
+      readyConversations ?? this.workspaceManager.listConversationIds(),
       this.workspaceManager.listOwnerIds(),
     ]);
     await Promise.all([

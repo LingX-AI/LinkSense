@@ -103,7 +103,7 @@ export class RunnerEventOutboxStore {
     }
     // Validate and snapshot the entire input before starting any filesystem I/O.
     const records = events.map((event): PersistedOutboxEntry => this.persistedRecord(event, randomUUID()));
-    return this.appendRecords(conversationId, records, false);
+    return this.appendRecords(conversationId, records);
   }
 
   /**
@@ -114,6 +114,7 @@ export class RunnerEventOutboxStore {
   async appendBatchWithDeliveryIds(
     conversationId: string,
     deliveries: readonly RunnerEventOutboxDeliveryInput[],
+    persistWatermark?: () => Promise<void>,
   ): Promise<RunnerEventOutboxEntry[]> {
     if (deliveries.length === 0) return [];
     if (deliveries.length > RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT) {
@@ -128,7 +129,7 @@ export class RunnerEventOutboxStore {
       seen.add(normalized);
       return this.persistedRecord(event, normalized);
     });
-    return this.appendRecords(conversationId, records, true);
+    return this.appendRecords(conversationId, records, seen, persistWatermark);
   }
 
   private persistedRecord(
@@ -147,7 +148,8 @@ export class RunnerEventOutboxStore {
   private async appendRecords(
     conversationId: string,
     records: readonly PersistedOutboxEntry[],
-    idempotentDeliveryIds: boolean,
+    idempotentDeliveryIds?: ReadonlySet<string>,
+    persistWatermark?: () => Promise<void>,
   ): Promise<RunnerEventOutboxEntry[]> {
     return this.withAppendLock(conversationId, async () => {
       const directory = this.directoryFor(conversationId);
@@ -155,8 +157,11 @@ export class RunnerEventOutboxStore {
       const existing: RunnerEventOutboxEntry[] = [];
       const existingByDeliveryId = new Map<string, RunnerEventOutboxEntry>();
       if (idempotentDeliveryIds) {
-        for (const name of (await readdir(directory)).sort()) {
-          if (!outboxFilePattern.test(name)) continue;
+        // Names already index the delivery id. Only reopen candidates for
+        // full validation instead of parsing the entire backlog per fragment.
+        for (const name of await readdir(directory)) {
+          const id = outboxFilePattern.exec(name)?.[2];
+          if (!id || !idempotentDeliveryIds.has(id.toLowerCase())) continue;
           const entry = await this.readEntry(conversationId, directory, name);
           if (entry) existingByDeliveryId.set(entry.deliveryId.toLowerCase(), entry);
         }
@@ -182,7 +187,10 @@ export class RunnerEventOutboxStore {
           contents: JSON.stringify(record),
         });
       }
-      if (staged.length === 0) return existing;
+      if (staged.length === 0) {
+        await persistWatermark?.();
+        return existing;
+      }
       try {
         // Wait for every writer before cleanup, including when another fails.
         // Otherwise a late writer could recreate an abandoned temporary file.
@@ -214,6 +222,9 @@ export class RunnerEventOutboxStore {
         await Promise.allSettled(staged.map(({ temporaryPath }) => rm(temporaryPath, { force: true })));
         throw error;
       }
+      // peekBatch and removeBatch use this same lock. Do not allow an
+      // acknowledgement to discard the only record of a coalesced range.
+      await persistWatermark?.();
       return [...existing, ...staged.map(({ entry }) => entry)];
     });
   }

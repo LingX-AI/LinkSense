@@ -114,6 +114,8 @@ export function ModelSettingsFields({
   onChange,
   contextInput,
   onContextChange,
+  outputInput,
+  onOutputChange,
   showIdentity = true,
 }: {
   model: ManagedPricedModel
@@ -122,12 +124,15 @@ export function ModelSettingsFields({
   onChange: (model: ManagedPricedModel) => void
   contextInput: string
   onContextChange: (input: string) => void
+  outputInput: string
+  onOutputChange: (input: string) => void
   showIdentity?: boolean
 }) {
   const { t } = useTranslation()
   const id = useId()
   const parsedContext = parseContextWindow(contextInput)
   const contextValid = parsedContext.valid
+  const outputValid = parseContextWindow(outputInput).valid
   const efforts = model.kind === "chat" ? model.supported_reasoning_efforts : []
   return (
     <>
@@ -207,6 +212,7 @@ export function ModelSettingsFields({
               onChange={(kind) => {
                 onChange(changeModelKind(model, kind))
                 onContextChange("")
+                onOutputChange("")
               }}
             />
             {model.kind === "chat" && (
@@ -278,6 +284,26 @@ export function ModelSettingsFields({
                     ))}
                   </div>
                 </div>
+              </FieldShell>
+              <FieldShell
+                id={`${id}-output-tokens`}
+                label={t("admin.modelProvider.maxOutputTokens")}
+                error={
+                  outputValid
+                    ? undefined
+                    : t("admin.modelProvider.maxOutputTokensInvalid")
+                }
+              >
+                <Input
+                  id={`${id}-output-tokens`}
+                  inputMode="numeric"
+                  value={outputInput}
+                  aria-invalid={!outputValid}
+                  placeholder={t(
+                    "admin.modelProvider.maxOutputTokensPlaceholder"
+                  )}
+                  onChange={(event) => onOutputChange(event.target.value)}
+                />
               </FieldShell>
               <FieldShell
                 id={`${id}-efforts`}

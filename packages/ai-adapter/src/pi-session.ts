@@ -20,12 +20,14 @@ import {
   type HarnessTurn,
   type SessionInput,
 } from "./harness-v2-session.js";
+import { harnessModelLimits } from "./model-limits.js";
 import { createWorkspaceSandbox } from "./workspace-sandbox.js";
 
 export const DURABLE_PI_AGENT_ID = "linksense-pi-v1";
 
 export type DurablePiSessionContext = DurableHarnessSessionContextBase & {
   readonly contextWindow?: number | undefined;
+  readonly maxOutputTokens?: number | undefined;
 };
 export type DurablePiCallOptions = { sessionId: string };
 export type DurablePiAgent = DurableHarnessAgent;
@@ -63,8 +65,7 @@ export function createDurablePiAgent(options: {
               reasoning: true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
               input: ["text"],
-              contextWindow: context.contextWindow ?? 128_000,
-              maxTokens: 16_384,
+              ...harnessModelLimits(context),
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],
           },
@@ -131,7 +132,6 @@ export async function openPiSession(
     gatewayBaseUrl,
     gatewayToken,
     model,
-    contextWindow,
     reasoningEffort,
   } = configuration;
   if (reasoningEffort === "ultra") {
@@ -141,13 +141,17 @@ export async function openPiSession(
   if (planning && configuration.goal) {
     throw unsupported("A Pi planning turn cannot execute a goal");
   }
-  const effectiveContextWindow = contextWindow ?? 128_000;
-  const reserveTokens =
-    effectiveContextWindow - modelAutoCompactTokenLimitFor(effectiveContextWindow);
+  // A full-window placeholder makes Pi's overflow recovery buffer every streamed step.
+  const limits = harnessModelLimits({
+    contextWindow: configuration.contextWindow,
+    maxOutputTokens: configuration.maxOutputTokens ?? 16_384,
+  });
+  const reserveTokens = limits.contextWindow - modelAutoCompactTokenLimitFor(limits.contextWindow);
   const compaction = {
-    maxContextTokens: effectiveContextWindow,
+    maxContextTokens: limits.contextWindow,
     reserveTokens,
     keepRecentTokens: Math.min(20_000, reserveTokens),
+    recoverLength: configuration.maxOutputTokens === undefined,
   };
   const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
     inheritProcessEnvironment: false,
@@ -184,8 +188,7 @@ export async function openPiSession(
               reasoning: input.host ? reasoningEffort !== undefined : true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
               input: input.host?.imageInput ? ["text", "image"] : ["text"],
-              contextWindow: effectiveContextWindow,
-              maxTokens: 16_384,
+              ...limits,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],
           },

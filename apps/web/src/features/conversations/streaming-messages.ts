@@ -1,5 +1,9 @@
 import type { CodexMessagePhase } from "@linksense/shared"
-import type { ConversationMessage } from "@/api/contracts"
+import {
+  getHarnessActivity,
+  type ConversationEvent,
+  type ConversationMessage,
+} from "@/api/contracts"
 import {
   filterKnowledgeSourceMarkerDelta,
   type KnowledgeSourceMarkerFilterState,
@@ -222,6 +226,47 @@ export function applyStreamingMessageLifecycle(
   }
 }
 
+/** A later step confirms the previous provisional response was commentary. */
+export function removeHarnessCommentaryDraft(
+  current: StreamingAssistantMessages,
+  event: ConversationEvent
+): StreamingAssistantMessages {
+  const activity = getHarnessActivity(event)
+  if (activity?.kind !== "commentary") return current
+  const draft = current[activity.item_id]
+  if (
+    !draft ||
+    draft.turn_id !== event.turn_id ||
+    draft.last_applied_sequence_no > event.sequence_no
+  )
+    return current
+  const next = { ...current }
+  delete next[activity.item_id]
+  return next
+}
+
+export function selectHarnessCommentary(
+  events: readonly ConversationEvent[]
+): ConversationMessage[] {
+  const messages = new Map<string, ConversationMessage>()
+  for (const event of events) {
+    const activity = getHarnessActivity(event)
+    if (activity?.kind !== "commentary" || messages.has(activity.item_id))
+      continue
+    messages.set(activity.item_id, {
+      id: event.id,
+      item_id: activity.item_id,
+      turn_id: event.turn_id,
+      role: "assistant",
+      event_sequence_no: event.sequence_no,
+      created_at: event.created_at,
+      content: normalizeAssistantMessageContent(activity.text),
+      phase: "commentary",
+    })
+  }
+  return [...messages.values()]
+}
+
 export function completeLegacyStreamingMessage(
   current: StreamingAssistantMessages,
   update: {
@@ -254,6 +299,22 @@ export function completeLegacyStreamingMessage(
     sequence: update.sequence,
     completed: true,
   })
+}
+
+/** The SSE resume cursor can precede the first already persisted commentary. */
+export function persistedAssistantItemIds(
+  messages: readonly ConversationMessage[] = [],
+  events: readonly ConversationEvent[] = []
+): Set<string> {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    if (message.item_id) ids.add(message.item_id)
+  }
+  for (const event of events) {
+    const activity = getHarnessActivity(event)
+    if (activity?.kind === "commentary") ids.add(activity.item_id)
+  }
+  return ids
 }
 
 export function removePersistedStreamingMessages(

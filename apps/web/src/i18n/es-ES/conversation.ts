@@ -184,6 +184,11 @@ export const conversationMessages = {
     zoomOut: "Alejar",
     zoomIn: "Acercar",
     previewLoading: "Cargando la imagen {{name}}",
+    continueGeneration: "Seguir generando",
+    continueGenerationPrompt: "Continúa desde donde te detuviste. Revisa el progreso y los archivos existentes. Completa solo lo que falte sin repetir acciones ya realizadas.",
+    continueGenerationWithExcerpt: "{{prompt}}\n\nLa respuesta anterior terminaba en «{{excerpt}}».",
+    generationIncomplete: "Sin terminar",
+    generationLimited: "Se alcanzó el límite de generación. El resultado puede estar incompleto.",
     previewLoadFailed:
       "No se puede mostrar la vista previa de la imagen {{name}}",
     inlineImage: "imagen del mensaje",

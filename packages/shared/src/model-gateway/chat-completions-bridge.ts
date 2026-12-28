@@ -740,7 +740,7 @@ function chatToolCallToResponseItem(source: JsonObject, status: TerminalStatus, 
   };
 }
 
-function responseMessageItem(text: string, status: TerminalStatus): JsonObject {
+export function responseMessageItem(text: string, status: TerminalStatus): JsonObject {
   return {
     id: itemId("msg"),
     type: "message",

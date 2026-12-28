@@ -1,4 +1,12 @@
-import { getNativeCodexPayload, type ConversationEvent } from "@/api/contracts"
+import {
+  AI_HARNESS_OUTPUT_LIMIT,
+  maxHarnessToolEvents,
+} from "@linksense/shared"
+import {
+  getHarnessActivity,
+  getNativeCodexPayload,
+  type ConversationEvent,
+} from "@/api/contracts"
 
 const LIVE_EVENT_LIMIT = 200
 const STREAM_ONLY_NATIVE_METHODS = new Set([
@@ -18,6 +26,44 @@ export function appendConversationLiveEvent(
   current: ConversationEvent[],
   event: ConversationEvent
 ): ConversationEvent[] {
+  if (
+    event.type === "conversation.status.changed" &&
+    typeof event.payload === "object" &&
+    event.payload !== null &&
+    "error_code" in event.payload &&
+    event.payload.error_code === AI_HARNESS_OUTPUT_LIMIT
+  ) {
+    return current.some((value) => value.id === event.id)
+      ? current
+      : [...current, event].slice(-maxHarnessToolEvents)
+  }
+  const activity = getHarnessActivity(event)
+  if (activity) {
+    const samePlan = (value: ConversationEvent) =>
+      activity.kind === "plan" &&
+      value.turn_id === event.turn_id &&
+      getHarnessActivity(value)?.kind === "plan"
+    if (
+      current.some(
+        (value) =>
+          value.id === event.id ||
+          (samePlan(value) && value.sequence_no >= event.sequence_no)
+      )
+    )
+      return current
+    const retained =
+      activity.kind === "plan"
+        ? current.filter((value) => !samePlan(value))
+        : current
+    const next = [...retained, event]
+    if (next.length > maxHarnessToolEvents) {
+      const index = next.findIndex(
+        (value) => getHarnessActivity(value)?.kind !== "plan"
+      )
+      next.splice(Math.max(0, index), 1)
+    }
+    return next
+  }
   const native = getNativeCodexPayload(event)
   if (!native || STREAM_ONLY_NATIVE_METHODS.has(native.method)) return current
 

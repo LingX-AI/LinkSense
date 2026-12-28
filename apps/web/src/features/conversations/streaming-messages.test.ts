@@ -9,9 +9,53 @@ import {
   projectVisibleConversationMessages,
   removeStreamingMessageItems,
   removePersistedStreamingMessages,
+  persistedAssistantItemIds,
 } from "@/features/conversations/streaming-messages"
 
 describe("streaming assistant messages", () => {
+  it("discards a replayed commentary draft already present in a loaded timeline without losing the next answer", () => {
+    const createdAt = "2026-07-11T08:00:03.000Z"
+    const items = persistedAssistantItemIds(
+      [],
+      [
+        {
+          type: "conversation.harness.activity",
+          turn_id: "turn",
+          id: "commentary",
+          created_at: createdAt,
+          sequence_no: 2,
+          payload: {
+            schema_version: 1,
+            kind: "commentary",
+            item_id: "draft",
+            text: "I will check",
+            index: 1,
+          },
+        },
+      ]
+    )
+    const first = appendStreamingMessageDelta(
+      {},
+      {
+        itemId: "draft",
+        turnId: "turn",
+        delta: "I will",
+        createdAt,
+        sequence: 1,
+      }
+    )
+    const next = appendStreamingMessageDelta(first, {
+      itemId: "answer",
+      turnId: "turn",
+      delta: "Done",
+      createdAt,
+      sequence: 3,
+    })
+    expect(
+      Object.keys(removePersistedStreamingMessages(next, new Set(), items))
+    ).toEqual(["answer"])
+  })
+
   it("keeps an optimistic user message before the first streamed assistant item in its turn", () => {
     const result = projectVisibleConversationMessages(
       [

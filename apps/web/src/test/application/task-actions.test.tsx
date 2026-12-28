@@ -286,6 +286,123 @@ describe("LinkSense application", () => {
     })}\n\n`
   }
 
+  it("retains a limit over SSE and reload and sends one explicit continuation without replaying the task", async () => {
+    const payload = {
+      schema_version: 1,
+      turn_id: localTurnId,
+      turn_status: "failed",
+      conversation_execution_status: "failed",
+      finish_reason: "max-tokens",
+      error_code: "AI_HARNESS_OUTPUT_LIMIT",
+      can_continue: true,
+    }
+    const { requests } = installApiMock({
+      eventStreamBody: event(43, "conversation.status.changed", payload),
+      conversationGetResponse: async (call) =>
+        json({
+          success: true,
+          data: {
+            ...conversation,
+            ai_harness: "dsh",
+            messages: [{ ...conversation.messages[0], turn_id: localTurnId }],
+            execution_status: call === 1 ? "running" : "failed",
+            running_turn:
+              call === 1 ? { id: localTurnId, status: "running" } : null,
+            turns: [
+              {
+                id: localTurnId,
+                status: call === 1 ? "running" : "failed",
+                ...(call === 1 ? {} : { error_code: payload.error_code }),
+              },
+            ],
+            ...(call === 1
+              ? {}
+              : {
+                  last_event_id: "c1:43",
+                  events: [
+                    {
+                      id: "61000000-0000-4000-8000-000000000043",
+                      turn_id: localTurnId,
+                      type: "conversation.status.changed",
+                      payload,
+                      sequence_no: 43,
+                      created_at: "2026-08-29T08:00:43.000Z",
+                    },
+                  ],
+                }),
+          },
+        }),
+    })
+    const starts = () =>
+      requests.filter(
+        (request) =>
+          request.method === "POST" && request.path.endsWith("/turns")
+      )
+    const first = renderApp()
+    expect(await screen.findByText(/本次生成已达到长度上限/)).toBeVisible()
+    expect(starts()).toHaveLength(0)
+    first.unmount()
+    renderApp()
+    const button = await screen.findByRole("button", { name: "继续生成" })
+    expect(starts()).toHaveLength(0)
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(starts()).toHaveLength(1))
+    expect(starts()[0]?.body).toMatchObject({
+      idempotency_key: localTurnId,
+      input_text: expect.stringContaining("从上次中断的位置继续生成"),
+    })
+  })
+
+  it("moves a replayed harness draft into the timeline once and keeps its next answer separate", async () => {
+    const running = { id: localTurnId, status: "running" }
+    const first = {
+      schema_version: 1,
+      role: "assistant",
+      message_id: localTurnId,
+      item_id: localTurnId,
+    }
+    installApiMock({
+      eventStreamBody: [
+        event(40, "conversation.message.delta", {
+          ...first,
+          delta: "我先检查文件。",
+        }),
+        event(41, "conversation.harness.activity", {
+          schema_version: 1,
+          index: 1,
+          kind: "commentary",
+          item_id: localTurnId,
+          text: "我先检查文件。",
+        }),
+        event(42, "conversation.message.delta", {
+          ...first,
+          item_id: localTurnId + ":1",
+          delta: "检查已完成。",
+        }),
+      ].join(""),
+      conversationGetResponse: async () =>
+        json({
+          success: true,
+          data: {
+            ...conversation,
+            ai_harness: "pi",
+            execution_status: "running",
+            running_turn: running,
+            turns: [running],
+          },
+        }),
+    })
+    renderApp()
+    expect(await screen.findByText("检查已完成。")).toBeVisible()
+    expect(
+      screen.getByText("我先检查文件。").closest(".process-commentary")
+    ).toBeVisible()
+    expect(
+      screen.getByText("检查已完成。").closest(".process-commentary")
+    ).toBeNull()
+  })
+
   it.each(["恢复后的正式回答", ""])(
     "replaces an echoed draft with the recovered answer %j on refresh and remount",
     async (content) => {

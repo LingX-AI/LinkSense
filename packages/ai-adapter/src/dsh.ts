@@ -32,6 +32,7 @@ export const dshCloseReceiptName = "dsh-closed-session";
 export const dshCompletedSessionEnvironment = "LINKSENSE_DSH_COMPLETED_SESSION_ID";
 const sourceBindHost = 'host: "0.0.0.0"';
 const sourceStopHook = "onStop: () => session == null ? {} : { sessionId: session.sessionId },";
+const sourceRelayShutdownHook = "await mcpEndpoint?.close();\n\t\t\t\tawait closeServer({ server });";
 const sourceStartHook = "await runBridge({\n\tbridgeType,\n\tbridgeStateDir,";
 const sourceExitHook = "\t\t\tsession?.dispose();\n\t\t\tconnection?.close();\n\t\t\tchild?.kill();\n\t\t\tprocess.exit(0);";
 const sourceColdRestoreHook = '} else if (start.recoveryMode?.type === "cold-restore") {\n\t\trecoveredSessionId = start.recoveryMode.acpSessionId;';
@@ -169,9 +170,14 @@ function reapDshChild() {
 process.once("SIGTERM", reapDshChild);
 ${sourceStartHook}`);
   const stopped = replaceBridgeHook(reapable, sourceExitHook, "\t\t\treapDshChild();");
-  // A completed private journal can resume through native ACP with freshly
-  // authorized MCP servers. It has no Vercel host tools or in-flight turn.
-  const desktop = replaceBridgeHook(stopped,
+  // On bridge exit the private tool relay has finished serving MCP, but its
+  // client can reconnect before server.close(). Stop listening first, then
+  // release those sockets so exit need not wait for the native one-second timer.
+  const closed = replaceBridgeHook(stopped, sourceRelayShutdownHook, `await mcpEndpoint?.close();
+        const relayClosed = closeServer({ server });
+        server.closeAllConnections();
+        await relayClosed;`);
+  const desktop = replaceBridgeHook(closed,
     "child = spawn(bridgeConfiguration.agent.command, [...bridgeConfiguration.agent.args], {",
     `const desktop = env.LINKSENSE_DSH_DESKTOP === "1";
     const executable = desktop ? process.execPath : bridgeConfiguration.agent.command;
@@ -179,6 +185,8 @@ ${sourceStartHook}`);
       ? [fileURLToPath(new URL("./node_modules/@deepseek-ai/dsh/lib/bin.js", import.meta.url)), ...bridgeConfiguration.agent.args]
       : bridgeConfiguration.agent.args;
     child = spawn(executable, [...args], {`);
+  // A completed private journal can resume through native ACP with freshly
+  // authorized MCP servers. It has no Vercel host tools or in-flight turn.
   const content = replaceBridgeHook(desktop, sourceColdRestoreHook, `} else if (start.recoveryMode?.type === "cold-restore" || env.${dshCompletedSessionEnvironment} != null) {
     recoveredSessionId = start.recoveryMode?.type === "cold-restore"
       ? start.recoveryMode.acpSessionId

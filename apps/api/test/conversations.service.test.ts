@@ -596,7 +596,10 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.preflight.ensureUserHome).toHaveBeenCalledWith(OWNER_ID, undefined);
     expect(fixture.runner.prewarmWorker).not.toHaveBeenCalled();
     expect(fixture.runner.prepareRuntime).toHaveBeenCalledWith(conversationId, OWNER_ID, "workspace", undefined);
+    expect(fixture.runner.inspectRuntime).toHaveBeenCalledExactlyOnceWith(conversationId, OWNER_ID, { workspacePath: "workspace" });
+    expect(fixture.runner.prepareRuntime).toHaveBeenCalledBefore(fixture.runner.inspectRuntime);
     expect(fixture.runner.prewarmConversation).not.toHaveBeenCalled();
+    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
     expect(fixture.prisma.conversation.create).not.toHaveBeenCalled();
     expect(fixture.redis.acquireUserRuntimeLease).toHaveBeenCalledWith(OWNER_ID, 120_000);
   });
@@ -645,8 +648,22 @@ describe("ConversationService ownership and draft lifecycle", () => {
     fixture.redis.isConversationPrewarmCurrent.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     await fixture.service.executePrewarm(input);
     expect(fixture.runner.prepareRuntime).toHaveBeenCalledOnce();
+    expect(fixture.runner.inspectRuntime).not.toHaveBeenCalled();
     expect(fixture.runner.prewarmConversation).not.toHaveBeenCalled();
   });
+
+  it.each([null, { runtimeGeneration: "80000000-0000-4000-8000-000000000002", agentsTemplateVersion: "v1" }])(
+    "rejects a missing or stale Worker generation during prewarm (%j)", async (ready) => {
+      const fixture = await conversationFixture();
+      fixture.prisma.conversation.findUnique.mockResolvedValueOnce(conversationRow());
+      fixture.runner.inspectRuntime.mockResolvedValueOnce(ready);
+      await expect(fixture.service.executePrewarm({
+        ownerId: OWNER_ID, conversationId: CONVERSATION_ID, collaborationMode: "default",
+      })).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
+      expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+      expect(fixture.redis.acquireTurnSlot).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not run unreserved jobs for missing tasks or reservation jobs for claimed tasks", async () => {
     const fixture = await conversationFixture();
@@ -665,6 +682,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.preflight.resolve).not.toHaveBeenCalled();
     expect(fixture.runner.prewarmConversation).not.toHaveBeenCalled();
     expect(fixture.applicationResolver.prepareDebugRuntime).not.toHaveBeenCalled();
+    expect(fixture.runner.inspectRuntime).not.toHaveBeenCalled();
   });
 
   it("starts a prepared debug snapshot with the same isolated scope at resolution and admission", async () => {
@@ -719,6 +737,19 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.preflight.resolve).not.toHaveBeenCalled();
     expect(fixture.runner.prewarmConversation).not.toHaveBeenCalled();
   });
+
+  it.each(["codex", "pi", "claude", "dsh", "ai-sdk"] as const)(
+    "warms the existing %s task's own Worker without starting a model or taking a slot",
+    async (aiHarness) => {
+      const fixture = await conversationFixture();
+      fixture.prisma.conversation.findUnique.mockResolvedValueOnce(conversationRow({ aiHarness }));
+      await fixture.service.executePrewarm({ ownerId: OWNER_ID, conversationId: CONVERSATION_ID, collaborationMode: "default" });
+      expect(fixture.runner.inspectRuntime).toHaveBeenCalledExactlyOnceWith(CONVERSATION_ID, OWNER_ID, { workspacePath: "workspace" });
+      expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+      expect(fixture.runner.startTurn).not.toHaveBeenCalled();
+      expect(fixture.redis.acquireTurnSlot).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not prewarm a revoked application or another user's task", async () => {
     const fixture = await conversationFixture();
@@ -3617,9 +3648,14 @@ describe("ConversationService ownership and draft lifecycle", () => {
     fixture.prisma.conversationEvent.findMany
       .mockResolvedValueOnce(Array.from({ length: 200 }, (_, i) => tool(201 - i)))
       .mockImplementation(async (query?: { where?: { sequenceNo?: { lt?: bigint } } }) =>
-        query?.where?.sequenceNo?.lt === 2n ? [tool(1)] : []);
+        query?.where?.sequenceNo?.lt === 2n ? [tool(1), eventRow({
+          id: "50000000-0000-4000-8000-000000000000", turnId: TURN_ID, sequenceNo: 0n,
+          eventType: "conversation.harness.activity", sseEventId: CONVERSATION_ID + ":0",
+          payloadJson: { schema_version: 1, kind: "reasoning", item_id: "thought-1", streaming: false, index: 1, text: "Checking" },
+        })] : []);
     const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
-    expect(result.events).toHaveLength(200);
+    expect(result.events).toHaveLength(201);
+    expect(result.events[0]).toMatchObject({ event_type: "conversation.harness.activity", payload: { text: "Checking" } });
     expect(result.activities).toHaveLength(201);
     expect(result.activities[0]).toMatchObject({
       type: "conversation.tool.started", sequence_no: 1, tool_activity: "command",
@@ -3628,10 +3664,10 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.prisma.conversationEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         conversationId: CONVERSATION_ID, turnId: { in: [TURN_ID] }, sequenceNo: { lt: 2n },
-        eventType: { in: ["conversation.tool.started", "conversation.tool.completed"] },
+        eventType: { in: ["conversation.tool.started", "conversation.tool.completed", "conversation.harness.activity"] },
         visibility: { in: ["user_visible", "user_collapsed"] },
       },
-      take: 1800,
+      take: 3800,
     }));
   });
 
@@ -6892,6 +6928,78 @@ describe("ConversationService pending and turn materialization", () => {;;;
       });
     },
   );
+
+  it.each(["codex", "ai-sdk", "pi", "claude", "dsh"] as const)(
+    "projects a successful %s start receipt immediately without polling or another submission",
+    async (harness) => {
+      const fixture = await conversationFixture();
+      fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: harness }));
+      const service = createService(fixture, fixture.root, undefined, undefined, harness);
+      const transaction = transactionFixture();
+      transaction.conversationTurn.create.mockImplementationOnce(async ({ data }) => turnRow(data));
+      useStartProjectionTransaction(fixture, transaction);
+      fixture.runner.acceptStartTurn.mockImplementationOnce(async (input) => ({
+        conversationId: input.conversationId,
+        projectionTurnId: input.projectionTurnId,
+        status: "succeeded",
+        result: { harness, codexThreadId: null, codexTurnId: null },
+        createdAt: NOW.toISOString(),
+        updatedAt: NOW.toISOString(),
+      }));
+      const result = await service.acceptTurn(OWNER_ID, CONVERSATION_ID, {
+        inputText: "Quick reply", priorityCapabilityIds: [], submitMode: "normal",
+      }, {});
+      expect(result).toMatchObject({ accepted: true, status: "running" });
+      expect(transaction.conversationTurn.create).toHaveBeenCalledExactlyOnceWith({
+        data: expect.objectContaining({ id: result.turn_id, status: "running" }),
+      });
+      expect(fixture.runner.acceptStartTurn).toHaveBeenCalledOnce();
+      expect(fixture.runner.inspectStartOperation).not.toHaveBeenCalled();
+      expect(fixture.runner.startTurn).not.toHaveBeenCalled();
+      expect(fixture.redis.acquireRecoveryLock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("recovers an accepted turn after a projection failure without releasing the slot or resubmitting", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow());
+    const transaction = transactionFixture();
+    transaction.conversationTurn.create.mockRejectedValueOnce(new Error("projection unavailable"));
+    useStartProjectionTransaction(fixture, transaction);
+    const recover = vi.spyOn(fixture.service, "recoverStartIntent").mockResolvedValue("projected");
+    fixture.runner.acceptStartTurn.mockImplementationOnce(async (input) => ({
+      conversationId: input.conversationId, projectionTurnId: input.projectionTurnId,
+      status: "succeeded", result: { harness: "codex", codexThreadId: null, codexTurnId: null },
+      createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+    }));
+    const receipt = await fixture.service.acceptTurn(OWNER_ID, CONVERSATION_ID, {
+      inputText: "Recover accepted turn", priorityCapabilityIds: [], submitMode: "normal",
+    }, {});
+    expect(receipt.status).toBe("starting");
+    expect(transaction.conversationTurn.create).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(recover).toHaveBeenCalledExactlyOnceWith(receipt.turn_id, { resubmitNonTerminal: false }));
+    expect(fixture.runner.acceptStartTurn).toHaveBeenCalledOnce();
+    expect(fixture.runner.startTurn).not.toHaveBeenCalled();
+    expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
+  });
+
+  it.each(["starting", "succeeded"] as const)("keeps the accepted slot on a mismatched %s receipt", async (status) => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow());
+    fixture.runner.acceptStartTurn.mockImplementationOnce(async (input) => ({
+      conversationId: input.conversationId, projectionTurnId: "40000000-0000-4000-8000-000000000099",
+      ...(status === "starting" ? { status } : {
+        status, result: { harness: "codex" as const, codexThreadId: null, codexTurnId: null },
+      }),
+      createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+    }));
+    await expect(fixture.service.acceptTurn(OWNER_ID, CONVERSATION_ID, {
+      inputText: "Check receipt", priorityCapabilityIds: [], submitMode: "normal",
+    }, {})).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(fixture.runner.acceptStartTurn).toHaveBeenCalledOnce();
+    expect(fixture.runner.startTurn).not.toHaveBeenCalled();
+    expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
+  });
 
   it("returns a starting receipt once the durable runner operation is accepted and tracks projection recovery", async () => {
     const fixture = await conversationFixture();

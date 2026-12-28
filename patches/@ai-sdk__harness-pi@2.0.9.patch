@@ -1,8 +1,8 @@
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index c5c0c41..b8dad81 100644
+index c5c0c41..9022bdb 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -235,6 +235,27 @@ declare const PI_BUILTIN_TOOLS: {
+@@ -235,6 +235,29 @@ declare const PI_BUILTIN_TOOLS: {
   */
  type PiCacheRetention = 'none' | 'short' | 'long';
  //#endregion
@@ -25,12 +25,14 @@ index c5c0c41..b8dad81 100644
 +   * Approximate number of recent tokens kept verbatim after compaction.
 +   */
 +  readonly keepRecentTokens: number;
++  /** Whether length stops may trigger recovery. Defaults to true. */
++  readonly recoverLength?: boolean;
 +};
 +//#endregion
  //#region src/pi-harness.d.ts
  /**
   * Configuration settings for `createPi()`.
-@@ -245,13 +266,18 @@ type PiHarnessSettings = {
+@@ -245,13 +268,18 @@ type PiHarnessSettings = {
     * register custom models and their API protocol without coupling model
     * metadata to authentication environment variables.
     */
@@ -50,7 +52,7 @@ index c5c0c41..b8dad81 100644
  };
  /**
   * Creates the Pi harness adapter, which drives durable `HarnessAgent`
-@@ -446,5 +472,5 @@ export declare const pi: HarnessV2<{
+@@ -446,5 +474,5 @@ export declare const pi: HarnessV2<{
   */
  export declare const VERSION: string;
  //#endregion
@@ -59,7 +61,7 @@ index c5c0c41..b8dad81 100644
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index 676af17..14ed866 100644
+index 676af17..a3cb0ac 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -10,7 +10,7 @@ import { isJSONObject } from "@ai-sdk/provider";
@@ -533,7 +535,7 @@ index 676af17..14ed866 100644
 +	shouldRecoverContext(options) {
 +		if (this.compaction == null) return false;
 +		const { message, model } = options;
-+		if (message.stopReason === "length") return isRecoverableLength(message, model.maxTokens);
++		if (message.stopReason === "length") return this.compaction.recoverLength !== false && isRecoverableLength(message, model.maxTokens);
 +		return message.stopReason === "error" && isContextOverflow(message, model.contextWindow);
 +	}
 +	async recoverWithinEffect(options) {
@@ -972,10 +974,10 @@ index 0000000..7e8c338
 +}
 diff --git a/src/pi-compaction.ts b/src/pi-compaction.ts
 new file mode 100644
-index 0000000..f9a8845
+index 0000000..3ca8cb7
 --- /dev/null
 +++ b/src/pi-compaction.ts
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,414 @@
 +import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core';
 +import {
 +  calculateContextTokens,
@@ -1006,6 +1008,8 @@ index 0000000..f9a8845
 +   * Approximate number of recent tokens kept verbatim after compaction.
 +   */
 +  readonly keepRecentTokens: number;
++  /** Whether length stops may trigger recovery. Defaults to true. */
++  readonly recoverLength?: boolean;
 +};
 +
 +/**
@@ -1389,7 +1393,7 @@ index 0000000..f9a8845
 +  };
 +}
 diff --git a/src/pi-drive.ts b/src/pi-drive.ts
-index ce9d0b8..bec466d 100644
+index ce9d0b8..eadd1ba 100644
 --- a/src/pi-drive.ts
 +++ b/src/pi-drive.ts
 @@ -26,7 +26,7 @@ import {
@@ -1996,7 +2000,7 @@ index ce9d0b8..bec466d 100644
 +    if (this.compaction == null) return false;
 +    const { message, model } = options;
 +    if (message.stopReason === 'length') {
-+      return isRecoverableLength(message, model.maxTokens);
++      return this.compaction.recoverLength !== false && isRecoverableLength(message, model.maxTokens);
 +    }
 +    return (
 +      message.stopReason === 'error' &&

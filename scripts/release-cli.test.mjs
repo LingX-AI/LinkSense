@@ -2008,6 +2008,31 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  for (const edition of ["core", "full"]) {
+    cliTest(`reports initialization failures on ${edition} restart and recovers when the initializer succeeds`, async () => {
+      const fixture = await createFixture({ edition })
+      try {
+        const failed = await runCli(fixture, ["restart"], {
+          environment: { MOCK_MINIO_INIT_FAILS: "true" },
+        })
+        assert.notEqual(failed.status, 0, failed.stdout)
+        assert.match(failed.stderr, /minio-init.*exit 1/u)
+        assert.doesNotMatch(failed.stdout, /LinkSense restarted/u)
+
+        await writeFile(fixture.dockerLog, "")
+        const restarted = await runCli(fixture, ["restart"])
+        assert.equal(restarted.status, 0, restarted.stderr)
+        assert.match(restarted.stdout, /LinkSense restarted/u)
+        const log = await readFile(fixture.dockerLog, "utf8")
+        assert.match(log, /^compose .* stop -t 60\ncompose .* start$/mu)
+        assert.doesNotMatch(log, /\b(?:restart -t 60|up -d)\b/u)
+        assert.doesNotMatch(log, unsafeDockerCommand)
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
   cliTest(
     "status, start, stop, restart, logs, and diagnostics use the installed Compose project",
     async () => {
@@ -2031,7 +2056,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
         const dockerLog = await readFile(fixture.dockerLog, "utf8")
         assert.match(dockerLog, /compose .* ps --all/u)
         assert.match(dockerLog, /compose .* up -d --remove-orphans/u)
-        assert.match(dockerLog, /compose .* restart -t 60/u)
+        assert.match(dockerLog, /^compose .* start$/mu)
         assert.match(dockerLog, /compose .* logs --tail 200 api/u)
         assert.match(dockerLog, /volume inspect linksense-postgres/u)
         assert.match(dockerLog, /compose .* stop -t 60/u)
@@ -2846,14 +2871,14 @@ exec /usr/bin/sed "$@"
       assert.equal(first.status, 0, first.stderr)
       const firstLog = await readFile(fixture.dockerLog, "utf8")
       assert.match(firstLog, /up -d --remove-orphans/u)
-      assert.doesNotMatch(firstLog, /restart -t 60/u)
+      assert.doesNotMatch(firstLog, /^compose .* start$/mu)
       assert.match(firstLog, /--profile world run --rm world-db-init/u)
 
       await writeFile(fixture.dockerLog, "")
       const second = await runCli(fixture, ["restart"], { environment: { MOCK_WORLD_SERVICES: "true" } })
       assert.equal(second.status, 0, second.stderr)
       const secondLog = await readFile(fixture.dockerLog, "utf8")
-      assert.match(secondLog, /restart -t 60/u)
+      assert.match(secondLog, /^compose .* start$/mu)
       assert.doesNotMatch(secondLog, /up -d --remove-orphans/u)
     } finally {
       await fixture.cleanup()
@@ -2900,7 +2925,7 @@ exec /usr/bin/sed "$@"
       assert.equal(env.WORKFLOW_POSTGRES_PASSWORD, undefined)
       assert.equal(env.WORKFLOW_POSTGRES_MANAGED, undefined)
       const log = await readFile(external.dockerLog, "utf8")
-      assert.match(log, /restart -t 60/u)
+      assert.match(log, /^compose .* start$/mu)
       assert.doesNotMatch(log, /up -d --remove-orphans/u)
     } finally {
       await external.cleanup()
@@ -3552,6 +3577,12 @@ case "$1:$2" in
     exit 0 ;;
 esac
 case "$*" in
+  *" start")
+    if [ "\${MOCK_MINIO_INIT_FAILS:-}" = true ]; then
+      printf '%s\\n' 'Dependency minio-init did not complete successfully: exit 1' >&2
+      exit 1
+    fi
+    ;;
   *"up -d --remove-orphans"*)
     if [ -n "\${MOCK_COMPOSE_HARNESS_LOG:-}" ]; then
       printf '%s:%s\\n' "\${LINKSENSE_AI_HARNESS-unset}" "\${LINKSENSE_INSTALLED_AI_HARNESS-unset}" > "$MOCK_COMPOSE_HARNESS_LOG"

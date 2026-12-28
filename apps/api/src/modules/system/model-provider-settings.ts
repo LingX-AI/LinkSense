@@ -99,6 +99,10 @@ export interface ModelProviderMetadataClient {
     baseUrl: string
     apiKey: string
   }): Promise<ReadonlyMap<string, number>>
+  readCatalogOutputLimits?(input: {
+    provider: ModelServiceProvider
+    models: readonly { id: string; display_name: string }[]
+  }): Promise<ReadonlyMap<string, number>>
   readCatalogContextWindows?(input: {
     provider: ModelServiceProvider
     models: readonly { id: string; display_name: string }[]
@@ -324,6 +328,7 @@ export type ResolvedModelRuntime = {
     apiKey: string
     pricing?: ModelTokenPricing
     modelContextWindow?: number
+    maxOutputTokens?: number
     modelAutoCompactTokenLimit?: number
     /** An absent declaration preserves the model's previous image behavior. */
     supportsImageInput?: boolean
@@ -1384,6 +1389,20 @@ export class ModelProviderSettingsService
     )
   }
 
+  private async readCatalogOutputLimits(
+    provider: ModelServiceProvider,
+    models: readonly { id: string; display_name: string }[]
+  ): Promise<ReadonlyMap<string, number>> {
+    if (!models.length || !this.modelMetadataClient.readCatalogOutputLimits) return new Map()
+    try {
+      return await this.modelMetadataClient.readCatalogOutputLimits({
+        provider, models: models.map(({ id, display_name }) => ({ id, display_name })),
+      })
+    } catch {
+      return new Map()
+    }
+  }
+
   private async readCatalogContextWindows(
     provider: ModelServiceProvider,
     models: readonly { id: string; display_name: string }[]
@@ -1431,7 +1450,8 @@ export class ModelProviderSettingsService
     const canReadReasoning = Boolean(
       this.modelMetadataClient.readCatalogReasoningProfiles
     )
-    if (!canReadContext && !canReadReasoning) return stored
+    const canReadOutput = Boolean(this.modelMetadataClient.readCatalogOutputLimits)
+    if (!canReadContext && !canReadReasoning && !canReadOutput) return stored
     let filled = false
     const providers = await Promise.all(
       stored.providers.map(async (provider) => {
@@ -1444,25 +1464,28 @@ export class ModelProviderSettingsService
         const genericProfiles = canReadReasoning
           ? chatModels.filter((model) => usesGenericReasoningProfile(model))
           : []
-        if (missingContext.length === 0 && genericProfiles.length === 0) {
+        if (!canReadOutput && missingContext.length === 0 && genericProfiles.length === 0) {
           return provider
         }
-        const [windows, profiles] = await Promise.all([
+        const [limits, windows, profiles] = await Promise.all([
+          this.readCatalogOutputLimits(provider.provider, chatModels),
           this.readCatalogContextWindows(provider.provider, missingContext),
           this.readCatalogReasoningProfiles(
             provider.provider,
             genericProfiles
           ),
         ])
-        if (windows.size === 0 && profiles.size === 0) return provider
+        if (windows.size === 0 && profiles.size === 0 && limits.size === 0) return provider
         filled = true
         return {
           ...provider,
           models: provider.models.map((model) => {
             if (model.kind !== "chat") return model
             const profile = profiles.get(model.id)
+            const limit = limits.get(model.id)
             return {
               ...model,
+              ...(limit ? { max_output_tokens: Math.min(limit, model.max_output_tokens ?? limit) } : {}),
               ...(model.context_window === null && windows.has(model.id)
                 ? { context_window: windows.get(model.id) ?? null }
                 : {}),
@@ -1799,6 +1822,9 @@ function migrateVersion6Settings(
 }
 
 const defaultModelProviderMetadataClient: ModelProviderMetadataClient = {
+  async readCatalogOutputLimits(input) {
+    return defaultModelCatalog.resolveOutputLimits(input.provider, input.models)
+  },
   async readCatalogContextWindows(input) {
     return defaultModelCatalog.resolveContextWindows(
       input.provider,
@@ -2056,6 +2082,7 @@ function projectRuntime(
       ...(selectedModel.supports_image_input === undefined
         ? {}
         : { supportsImageInput: selectedModel.supports_image_input }),
+      ...(selectedModel.max_output_tokens ? { maxOutputTokens: selectedModel.max_output_tokens } : {}),
       ...(selectedModel.context_window === null
         ? {}
         : { modelContextWindow: selectedModel.context_window }),
@@ -2128,6 +2155,7 @@ function projectModelTransitionRuntime(
       ...(selectedModel.supports_image_input === undefined
         ? {}
         : { supportsImageInput: selectedModel.supports_image_input }),
+      ...(selectedModel.max_output_tokens ? { maxOutputTokens: selectedModel.max_output_tokens } : {}),
       ...(selectedModel.context_window === null
         ? {}
         : { modelContextWindow: selectedModel.context_window }),

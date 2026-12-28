@@ -25,11 +25,12 @@ const base = {
   model: "vendor/model",
 };
 
-function profile(desktop: boolean, contextWindow: number) {
+function profile(desktop: boolean, contextWindow: number, maxOutputTokens?: number) {
   const parsed = profileSchema.parse(JSON.parse(toolProfile(
     {
       ...base,
       contextWindow,
+      maxOutputTokens,
       ...(desktop
         ? { desktopApproval: { url: "http://127.0.0.1:4322/approval", token: "b".repeat(43) } }
         : {}),
@@ -69,6 +70,18 @@ it("keeps DSH compaction retention below the threshold for small context windows
   expect(retainTokens).toBeGreaterThan(0);
   expect(retainTokens).toBeLessThan(threshold);
   expect(basic?.config?.maxTokens).toBe(7_296);
+});
+
+it("uses the configured model output limit for requests and the compaction reserve", () => {
+  const rows = profile(true, 32_000, 24_000);
+  const provider = rows.find(row => row.id === "llm-pi-ai");
+  expect(provider?.config?.providers).toMatchObject({
+    linksense: { models: [{ contextWindow: 32_000, maxTokens: 24_000 }] },
+  });
+  expect(rows.find(row => row.id === "compaction-basic")?.config).toMatchObject({
+    maxTokens: 3_488,
+    retainTokens: 3_488,
+  });
 });
 
 it("omits DSH compaction plugins when the window cannot fit the output reserve", () => {

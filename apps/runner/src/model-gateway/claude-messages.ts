@@ -300,7 +300,10 @@ export class ClaudeMessage {
     if (this.streamedLength && hasOutputText && (remaining || !terminalHash.digest().equals(this.streamedHash.digest()))) {
       throw new Error("Model stream and terminal text disagree");
     }
-    if ((!content.length && !this.streamedLength && !truncated) || (refused && ids.size)) {
+    // A confirmed, empty stop is meaningful. The task may have produced
+    // files, and the final projection distinguishes those from no output.
+    if ((!content.length && !this.streamedLength && !truncated && result.status !== "completed") ||
+        (refused && ids.size)) {
       throw new Error("Invalid model response");
     }
     const stop = refused ? "refusal" : truncated ? "max_tokens" : ids.size ? "tool_use" : "end_turn";

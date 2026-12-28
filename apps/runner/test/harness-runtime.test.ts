@@ -20,6 +20,8 @@ import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
 import * as codexVersion from "../src/codex/runtime-version.js";
 import {
+  harnessChildOutputSchema,
+  maxHarnessDeltaCharacters,
   maxHarnessTextCharacters,
   type HarnessChildInput,
   type HarnessChildOutput,
@@ -308,7 +310,7 @@ it("seeds persisted history only when Codex starts a new V2 session", async () =
     text: expect.stringContaining("prior-user: before migration"),
   });
   first.emit({
-    type: "complete",
+    type: "complete", finishReason: "stop",
     resumeFrom: {
       type: "resume-session",
       harnessId: "codex",
@@ -424,7 +426,7 @@ it("preserves the previous completed checkpoint after rejecting a Pi compact", a
     type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2",
     data: { fixture: "last completed" },
   } as const;
-  first.emit({ type: "complete", resumeFrom });
+  first.emit({ type: "complete", finishReason: "stop", resumeFrom });
   first.close();
   await vi.waitFor(() => expect(runtime.size).toBe(0));
   const compact = { ...input, text: "", operationKind: "compact" as const, projectionTurnId: randomUUID() };
@@ -569,7 +571,7 @@ it("starts a queued next turn after terminal delivery starts, retaining only com
     type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2",
     data: { fixture: "completed" },
   } as const;
-  first.emit({ type: "complete", resumeFrom });
+  first.emit({ type: "complete", finishReason: "stop", resumeFrom });
   first.close();
   await expect(started.promise).resolves.toMatchObject({ status: "starting" });
   const second = await childAt(children, 1);
@@ -622,7 +624,7 @@ it("preserves native history beyond the pipe limit across a worker restart", asy
   const history = Buffer.alloc(17 * 1024 * 1024, 97);
   await writeFile(join(child.home, "native-history"), history, { mode: 0o600 });
   child.emit({ type: "text", delta: "Done" });
-  child.emit({ type: "complete", resumeFrom, historyOnDisk: true });
+  child.emit({ type: "complete", finishReason: "stop", resumeFrom, historyOnDisk: true });
   child.close();
   await vi.waitFor(async () => {
     await expect(runtime.status(input.conversationId, { ...input, harness: "pi" }))
@@ -651,7 +653,7 @@ it("refuses a linked history file and restores the last successful checkpoint", 
   await vi.waitFor(() => expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
   await symlink(stored, join(child.home, "native-history"));
   child.emit({
-    type: "complete", historyOnDisk: true,
+    type: "complete", finishReason: "stop", historyOnDisk: true,
     resumeFrom: { ...previous, data: { historyOnDisk: true } },
   });
   child.close();
@@ -721,7 +723,7 @@ it("keeps a single active Codex prompt alive past three minutes until native com
   }
   child.emit({ type: "tool", toolCallId: "one", kind: "command", status: "completed" });
   child.emit({
-    type: "complete",
+    type: "complete", finishReason: "stop",
     resumeFrom: {
       type: "resume-session", harnessId: "codex", specificationVersion: "harness-v2",
       data: { runId: "codex-run", data: { cursor: 1 } },
@@ -734,6 +736,35 @@ it("keeps a single active Codex prompt alive past three minutes until native com
   const terminal = (await outbox.list(input.conversationId))
     .filter(({ event }) => "harness" in event && event.eventType === "conversation.status.changed");
   expect(terminal).toMatchObject([{ event: { payload: { turn_status: "completed" } } }]);
+});
+
+it("rejects a saved child checkpoint with no model finish reason", () => {
+  expect(harnessChildOutputSchema.safeParse({
+    type: "complete",
+    resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {} },
+  }).success).toBe(false);
+});
+
+it("preserves a gateway length error without promising a missing child checkpoint", async () => {
+  const { input, runtime, outbox, children, modelGateway } = await fixture({ harness: "codex" });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+  child.emit({ type: "text", delta: "Interrupted answer" });
+  await modelGateway.issueLease.mock.calls[0]?.[0].onHarnessFinish("max_output_tokens");
+  child.emit({ type: "failed" });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  const events = (await outbox.list(input.conversationId)).map(row => row.event);
+  expect(events.slice(-2)).toMatchObject([
+    { eventType: "conversation.message.completed", payload: { text: "Interrupted answer", partial: true } },
+    { eventType: "conversation.status.changed", payload: {
+      turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: "max_output_tokens",
+    } },
+  ]);
+  expect(events.at(-1)).not.toHaveProperty("payload.can_continue");
+  expect(children).toHaveLength(1);
 });
 
 it("forwards only a recognized model error from the child and never replays the failed prompt", async () => {
@@ -762,7 +793,7 @@ it("keeps tool failures and denials distinct without failing a recovered turn", 
   }
   child.emit({ type: "text", delta: "Recovered" });
   child.emit({
-    type: "complete",
+    type: "complete", finishReason: "stop",
     resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {} },
   });
   child.close();
@@ -774,6 +805,60 @@ it("keeps tool failures and denials distinct without failing a recovered turn", 
   ]);
   expect(events.at(-1)).toMatchObject({ payload: { turn_status: "completed" } });
 });
+
+it.each(["dsh", "ai-sdk", "pi", "claude", "codex"] as const)(
+  "streams the first %s child fragment immediately and combines only adjacent pending text",
+  async (harness) => {
+    const { input, runtime, children, sink } = await fixture({ harness });
+    const writing = deferred<void>();
+    const release = deferred<void>();
+    const events: RunnerHarnessTurnEvent[] = [];
+    sink.publishBatch = async (_id, batch) => {
+      events.push(...batch);
+      if (events.length === 1) {
+        writing.resolve();
+        await release.promise;
+      }
+    };
+    await runtime.beginStartOperation(input);
+    const child = await childAt(children, 0);
+    child.emit({ type: "ready" });
+    await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
+    child.emit({ type: "text", delta: "first" });
+    await writing.promise;
+    const delta = "字🚀";
+    const full = "a".repeat(maxHarnessDeltaCharacters);
+    try {
+      for (let i = 0; i < 200; i++) child.emit({ type: "text", delta });
+      child.emit({ type: "tool", toolCallId: "find", status: "started", kind: "command" });
+      child.emit({ type: "reasoning", id: "step", delta: "Review" });
+      child.emit({ type: "reasoning", id: "step", delta: " changes" });
+      child.emit({ type: "text", delta: full });
+      child.emit({ type: "text", delta: "end" });
+      child.emit({ type: "complete", finishReason: "stop", resumeFrom: {
+        type: "resume-session", harnessId: harness,
+        specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: {},
+      } });
+      child.close();
+      await vi.waitFor(() => expect(child.output.readableEnded).toBe(true));
+      expect(events).toMatchObject([{ eventType: "conversation.message.delta", payload: { delta: "first" } }]);
+    } finally {
+      release.resolve();
+    }
+    await vi.waitFor(() => expect(runtime.size).toBe(0));
+    expect(events).toMatchObject([
+      { eventType: "conversation.message.delta", payload: { delta: "first" } },
+      { eventType: "conversation.message.delta", payload: { delta: delta.repeat(200) } },
+      { eventType: "conversation.harness.activity", payload: { kind: "commentary", text: "first" + delta.repeat(200) } },
+      { eventType: "conversation.tool.started" },
+      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Review changes" } },
+      { eventType: "conversation.message.delta", payload: { delta: full } },
+      { eventType: "conversation.message.delta", payload: { delta: "end" } },
+      { eventType: "conversation.message.completed", payload: { text: full + "end" } },
+      { eventType: "conversation.status.changed", payload: { turn_status: "completed" } },
+    ]);
+  },
+);
 
 it("reports harness tool calls as sanitized activity events and completes the turn", async () => {
   const { input, runtime, outbox, children } = await fixture();
@@ -793,7 +878,7 @@ it("reports harness tool calls as sanitized activity events and completes the tu
   child.emit({
     type: "tool", toolCallId: "call_bash_1", status: "completed", kind: "command",
   });
-  child.emit({ type: "complete", resumeFrom });
+  child.emit({ type: "complete", finishReason: "stop", resumeFrom });
   child.close();
 
   await vi.waitFor(async () => {
@@ -911,7 +996,7 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
 
   child.emit({ type: "text", delta: "Done" });
   child.emit({
-    type: "complete",
+    type: "complete", finishReason: "stop",
     resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {} },
   });
   child.close();
@@ -936,7 +1021,8 @@ it.each(["pi", "dsh", "claude"] as const)("initializes an empty destination proj
     text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
   });
   const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: {} } as const;
-  first.emit({ type: "complete", resumeFrom });
+  first.emit({ type: "text", delta: "Ready to move." });
+  first.emit({ type: "complete", finishReason: "stop", resumeFrom });
   first.close();
   await vi.waitFor(() => expect(runtime.size).toBe(0));
   await expect(runtime.status(input.conversationId, { ...input, harness })).resolves.toEqual({ status: "completed" });
@@ -1094,7 +1180,7 @@ it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restri
   child.emit({ type: "text", delta: "Draft...\n<proposed_" });
   child.emit({ type: "text", delta: "plan>\n" + planMarkdown + "\n</proposed_plan>" });
   const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: {} } as const;
-  child.emit({ type: "complete", resumeFrom });
+  child.emit({ type: "complete", finishReason: "stop", resumeFrom });
   child.close();
   await vi.waitFor(() => expect(runtime.size).toBe(0));
   expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([
@@ -1138,7 +1224,7 @@ it.each([
   child.emit({ type: "ready" });
   await vi.waitFor(() => expect(child.messages[1]).toBeDefined());
   child.emit({ type: "text", delta: answer });
-  child.emit({ type: "complete", resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {} } });
+  child.emit({ type: "complete", finishReason: "stop", resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {} } });
   child.close();
   await vi.waitFor(() => expect(runtime.size).toBe(0));
   expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([
@@ -1165,7 +1251,7 @@ it.each([
   await vi.waitFor(() => expect(child.messages[1]).toMatchObject({ text: expect.stringContaining(goal.objective) }));
   child.emit({ type: "text", delta: "Result" + suffix.slice(0, 9) });
   if (suffix.length > 9) child.emit({ type: "text", delta: suffix.slice(9) });
-  child.emit({ type: "complete", resumeFrom: { type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: {} } });
+  child.emit({ type: "complete", finishReason: "stop", resumeFrom: { type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: {} } });
   child.close();
   await vi.waitFor(() => expect(runtime.size).toBe(0));
   expect((await outbox.list(input.conversationId)).map(({ event }) => event)).toMatchObject([
@@ -1192,7 +1278,7 @@ it.each([
   expect(prompt.text).toContain("never shown to the user");
   expect(prompt.text).toContain("\nREADY\n<goal_outcome>complete</goal_outcome>\n");
   child.emit({ type: "text", delta: reply + suffix });
-  child.emit({ type: "complete", resumeFrom: {
+  child.emit({ type: "complete", finishReason: "stop", resumeFrom: {
     type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: {},
   } });
   child.close();
@@ -1203,6 +1289,59 @@ it.each([
   ]);
   expect(child.messages.map(({ type }) => type)).toEqual(["open", "prompt"]);
   expect(children).toHaveLength(1);
+});
+
+it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+  "saves an exhausted %s turn and resumes its exact checkpoint only on a follow-up", async harness => {
+    const { input, runtime, children, outbox, createRuntime } = await fixture({ harness });
+    await runtime.beginStartOperation(input);
+    const child = await childAt(children, 0);
+    child.emit({ type: "ready" });
+    await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
+    const finishReason = harness === "dsh" ? "max-tokens" : "length";
+    const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: { round: 1 } } as const;
+    child.emit({ type: "text", delta: "Partial answer" });
+    child.emit({ type: "complete", finishReason, resumeFrom });
+    child.close();
+    await vi.waitFor(() => expect(runtime.size).toBe(0));
+    const batch = await outbox.list(input.conversationId);
+    expect(batch.slice(-2).map(e => e.event)).toMatchObject([
+      { eventType: "conversation.message.completed", payload: { text: "Partial answer", partial: true } },
+      { eventType: "conversation.status.changed", payload: {
+        turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", finish_reason: finishReason, can_continue: true,
+      } },
+    ]);
+    await outbox.removeBatch(batch);
+    await runtime.closeAll();
+    expect(children).toHaveLength(1);
+    const restarted = createRuntime();
+    await restarted.beginStartOperation({ ...input, text: "Continue", projectionTurnId: randomUUID() });
+    const next = await childAt(children, 1);
+    expect(next.messages[0]).toMatchObject({ resumeFrom });
+    next.emit({ type: "ready" });
+    await vi.waitFor(() => expect(next.messages[1]?.type).toBe("prompt"));
+    next.emit({ type: "text", delta: "Rest." });
+    next.emit({ type: "complete", finishReason: "stop", resumeFrom });
+    next.close();
+    await vi.waitFor(() => expect(restarted.size).toBe(0));
+    expect((await outbox.list(input.conversationId)).at(-1)?.event).toMatchObject({ payload: { turn_status: "completed" } });
+  });
+
+it.each(["length", "stop"] as const)("never calls a reasoning-only %s turn successful", async finishReason => {
+  const { input, runtime, children, outbox } = await fixture({ harness: "pi" });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
+  child.emit({ type: "reasoning", delta: "Reasoning only", id: "r" });
+  child.emit({ type: "complete", finishReason, resumeFrom: { type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {} } });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  const batch = await outbox.list(input.conversationId);
+  expect(batch.at(-1)?.event).toMatchObject({ payload: {
+    turn_status: "failed", error_code: finishReason === "stop" ? "AI_HARNESS_NO_OUTPUT" : "AI_HARNESS_OUTPUT_LIMIT",
+  } });
+  expect(batch.some(e => "eventType" in e.event && e.event.eventType === "conversation.message.completed")).toBe(false);
 });
 
 it.each(["pi", "dsh", "claude"] as const)("starts a %s Goal continuation immediately after terminal enqueue and reuses its durable checkpoint once", async (harness) => {
@@ -1225,7 +1364,7 @@ it.each(["pi", "dsh", "claude"] as const)("starts a %s Goal continuation immedia
     child.emit({ type: "ready" });
     await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
     child.emit({ type: "text", delta: `Result\n<goal_outcome>${outcome}</goal_outcome>` });
-    child.emit({ type: "complete", resumeFrom: {
+    child.emit({ type: "complete", finishReason: "stop", resumeFrom: {
       type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: { round: index + 1 },
     } });
     child.close();
@@ -1253,7 +1392,7 @@ it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before
   else {
     if (ending === "tool") {
       child.emit({ type: "tool", status: "started", kind: "read", toolCallId: "tool-1" });
-      child.emit({ type: "complete", resumeFrom: {
+      child.emit({ type: "complete", finishReason: "stop", resumeFrom: {
         type: "resume-session", harnessId: "pi", specificationVersion: "harness-v2", data: {},
       } });
     } else child.emit({ type: "failed" });
@@ -1890,6 +2029,94 @@ async function childAt(children: Array<ReturnType<typeof createChild>>, index: n
   if (!child) throw new Error("harness child was not started");
   return child;
 }
+
+// CI runs the bundled engines. The Codex smoke additionally requires the
+// matching app-server executable, supplied by the runtime package.
+const nativeLimitHarnesses: AiHarnessKind[] = ["ai-sdk", "claude"];
+if (process.env.LINKSENSE_TEST_CODEX_BIN) nativeLimitHarnesses.push("codex");
+
+it.each(nativeLimitHarnesses)(
+  "settles native %s output limits and continues an exported session",
+  { timeout: 45_000 },
+  async harness => {
+    const { input, sink, outbox, workspaceManager } = await fixture({ harness });
+    const logger = pino({ enabled: false });
+    const requests: string[] = [];
+    let phase = 0;
+    let expectedRequests = 0;
+    const gateway = new ModelGateway({
+      logger,
+      fetch: async (_, init) => {
+        const index = requests.push(String(init?.body)) - 1;
+        if (index > 14) return new Response(null, { status: 400 });
+        const limited = phase < 2 || (phase === 4 && index === expectedRequests);
+        const text = ["First portion", "", "Final portion", "", limited ? "" : "Recovered"][phase];
+        const status = limited ? "incomplete" : "completed";
+        const item = { type: "message", id: "msg_" + index, role: "assistant", status,
+          content: [{ type: "output_text", text, annotations: [] }] };
+        const base = { id: "resp_" + index, object: "response", model: input.model, created_at: 1 };
+        const events: object[] = [];
+        const send = (type: string, body: object) => events.push({ type, sequence_number: events.length, ...body });
+        send("response.created", { response: { ...base, status: "in_progress", output: [] } });
+        if (text) {
+          send("response.output_item.added", { output_index: 0, item: { ...item, status: "in_progress", content: [] } });
+          send("response.output_text.delta", { output_index: 0, content_index: 0, item_id: item.id, delta: text });
+          if (!limited) send("response.output_item.done", { output_index: 0, item });
+        }
+        send("response." + status, { response: {
+          ...base, status, output: text ? [item] : [],
+          ...(limited ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
+          usage: { input_tokens: 11, output_tokens: 16384, total_tokens: 16395,
+            output_tokens_details: { reasoning_tokens: text ? 16000 : 16384 } },
+        } });
+        return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""),
+          { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    const runtime = new HarnessRuntime({
+      harness, dshBootstrapDirectory: "/unused", processLimit: 1, workspaceManager, modelGateway: gateway,
+      ...(harness === "codex" && process.env.LINKSENSE_TEST_CODEX_BIN ? { codexBin: process.env.LINKSENSE_TEST_CODEX_BIN } : {}),
+      eventSink: sink, logger, runtimeEnvironmentForOwner: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+    });
+    cleanup.push(async () => {
+      await runtime.closeAll();
+      await gateway.close();
+    });
+    await gateway.start();
+    const followUp = harness === "codex" ? 'Keep going after “First portion”' : "Keep going";
+    const prompts = ["First prompt", followUp, "Finish it", "Empty stop"];
+    if (harness === "claude") prompts.push("Recover within this submission");
+    for (const [index, text] of prompts.entries()) {
+      phase = index;
+      const projectionTurnId = randomUUID();
+      await runtime.beginStartOperation({ ...input, text, projectionTurnId });
+      await vi.waitFor(() => expect(runtime.size).toBe(0), { timeout: 12_000 });
+      const events = (await outbox.list(input.conversationId)).map(row => row.event)
+        .filter((event): event is RunnerHarnessTurnEvent => "harness" in event && event.turnId === projectionTurnId);
+      // Claude Code makes up to three native continuation requests. No
+      // extra LinkSense submission or tool invocation should be introduced.
+      // An empty stop also gets one native follow-up, as does the recovered case.
+      const expected = harness === "claude" ? [4, 4, 1, 2, 2][index] ?? 0 : 1;
+      expectedRequests += expected;
+      expect(requests).toHaveLength(expectedRequests);
+      expect(events.filter(e => e.eventType === "linksense/harness/usage")).toHaveLength(expected);
+      expect(events.at(-1)).toMatchObject({ payload: index < 2 ? {
+        turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT", can_continue: true,
+      } : index === 3 ? { turn_status: "failed", error_code: "AI_HARNESS_NO_OUTPUT" } :
+        { turn_status: "completed" } });
+      if (index === 2) {
+        expect(requests.at(-1)).toContain("First prompt");
+        expect(requests.at(-1)).toContain("First portion");
+        expect(requests.at(-1)).toContain("Keep going");
+      }
+      const messages = events.filter(e => e.eventType === "conversation.message.completed");
+      if (index === 1 || index === 3) expect(messages).toHaveLength(0);
+      else expect(messages).toMatchObject([{ payload: index === 0
+        ? { text: "First portion", partial: true }
+        : { text: index === 4 ? "Recovered" : "Final portion" } }]);
+    }
+  },
+);
 
 it("routes real Claude through the local gateway with a metered file tool, private checkpoint, Plan and Goal", {
   timeout: 45_000,
