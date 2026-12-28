@@ -69,6 +69,33 @@ describe("harness turn events", () => {
     expect(runnerEventBatchSchema.parse(batch)).toEqual(batch);
   });
 
+  it.each(AI_HARNESS_KINDS)("rejects inconsistent truncation and continuation signals for %s", (harness) => {
+    const status = { ...base, harness, eventType: "conversation.status.changed" };
+    const valid = { schema_version: 1, turn_status: "failed", error_code: "AI_HARNESS_OUTPUT_LIMIT",
+      finish_reason: "max-tokens", can_continue: true };
+    expect(runnerHarnessTurnEventSchema.parse({ ...status, payload: valid }).payload).toEqual(valid);
+    for (const payload of [
+      { schema_version: 1, turn_status: "completed", finish_reason: "length" },
+      { schema_version: 1, turn_status: "interrupted", can_continue: true },
+      { ...valid, error_code: "AI_HARNESS_NO_OUTPUT", finish_reason: "stop" },
+      { ...valid, finish_reason: "stop" },
+      { ...valid, finish_reason: "private provider message" },
+    ]) expect(runnerHarnessTurnEventSchema.safeParse({ ...status, payload }).success).toBe(false);
+  });
+
+  it.each(AI_HARNESS_KINDS)("preserves only the public timeline fields for %s", (harness) => {
+    const event = { ...base, harness, visibility: "user_collapsed", eventType: "conversation.harness.activity" };
+    for (const activity of [
+      { kind: "reasoning", item_id: "thought-1", streaming: false, text: "Inspecting files" },
+      { kind: "commentary", text: "I will check.", item_id: turnId },
+      { kind: "plan", plan: [{ step: "Read", status: "inProgress" }] },
+    ]) {
+      const payload = { schema_version: 1, index: 1, ...activity };
+      expect(runnerHarnessTurnEventSchema.parse({ ...event, payload }).payload).toEqual(payload);
+      expect(runnerHarnessTurnEventSchema.safeParse({ ...event, payload: { ...payload, raw: {} } }).success).toBe(false);
+    }
+  });
+
   it.each(AI_HARNESS_KINDS)("accepts only bounded tool previews for %s without raw inputs or unredacted paths", (harness) => {
     const tool = { ...base, harness, eventType: "conversation.tool.started" };
     const payload = { schema_version: 1, item_id: "harness-tool:one", activity: "command" };
@@ -238,6 +265,9 @@ const payloads: Record<string, Record<string, unknown>> = {
     status: "resolved",
     decision: "implement",
     follow_up_turn_id: entityId,
+  },
+  "conversation.harness.activity": {
+    schema_version: 1, index: 1, kind: "reasoning", item_id: "thought-1", streaming: false, text: "Checking the options",
   },
   "conversation.message.delta": {
     schema_version: 1,

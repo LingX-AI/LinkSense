@@ -52,6 +52,7 @@ const legacyConversationEventTypeValues = [
   "conversation.pending_request.cancelled",
   "conversation.user_input_request.updated",
   "conversation.plan_review.updated",
+  "conversation.harness.activity",
   "conversation.message.delta",
   "conversation.message.completed",
   "conversation.title.updated",
@@ -116,7 +117,33 @@ const safeSummarySchema = z.string().max(2_000);
 export const harnessCompactionOutcomeSchema = z.enum(["compacted", "not_needed"]);
 
 export const AI_HARNESS_TURN_FAILED = "AI_HARNESS_TURN_FAILED";
-export const harnessFailureCodeSchema = z.literal(AI_HARNESS_TURN_FAILED).or(modelGatewayFailureCodeSchema);
+export const AI_HARNESS_OUTPUT_LIMIT = "AI_HARNESS_OUTPUT_LIMIT";
+export const AI_HARNESS_NO_OUTPUT = "AI_HARNESS_NO_OUTPUT";
+export const harnessFailureCodeSchema = z.enum([
+  AI_HARNESS_TURN_FAILED, AI_HARNESS_OUTPUT_LIMIT, AI_HARNESS_NO_OUTPUT,
+]).or(modelGatewayFailureCodeSchema);
+
+// A provider's free-form error and response body must not enter public events.
+export const harnessLimitReasonSchema = z.enum(["length", "max-tokens", "max_tokens", "max_output_tokens"]);
+export const harnessFinishReasonSchema = harnessLimitReasonSchema.or(z.enum([
+  "stop", "end_turn", "end-turn", "completed", "content_filter", "content-filter",
+  "tool-calls", "error", "other", "incomplete", "cancelled",
+]));
+export type HarnessFinishReason = z.infer<typeof harnessFinishReasonSchema>;
+const harnessFinishFields = {
+  finish_reason: harnessFinishReasonSchema.optional(),
+  can_continue: z.literal(true).optional(),
+};
+
+function consistentHarnessFinish(payload: {
+  error_code?: string | undefined;
+  finish_reason?: HarnessFinishReason | undefined;
+  can_continue?: boolean | undefined;
+}): boolean {
+  const limited = payload.error_code === AI_HARNESS_OUTPUT_LIMIT;
+  return (!payload.can_continue || limited) &&
+    limited === harnessLimitReasonSchema.safeParse(payload.finish_reason).success;
+}
 
 const statusChangedEventSchema = z.strictObject({
   ...eventBaseShape,
@@ -127,8 +154,9 @@ const statusChangedEventSchema = z.strictObject({
     turn_status: turnStatusSchema.nullable(),
     conversation_execution_status: conversationExecutionStatusSchema,
     error_code: harnessFailureCodeSchema.optional(),
+    ...harnessFinishFields,
     compaction_outcome: harnessCompactionOutcomeSchema.optional(),
-  }).refine(
+  }).refine(consistentHarnessFinish, { message: "invalid_harness_finish" }).refine(
     (payload) => !payload.error_code || (payload.turn_id !== null && payload.turn_status === "failed" && payload.conversation_execution_status === "failed"),
     { path: ["error_code"], message: "error_code_requires_failed_turn" },
   ).refine(
@@ -182,6 +210,30 @@ const planReviewUpdatedEventSchema = z.strictObject({
   }),
 });
 
+export const maxHarnessReasoningCharacters = 64 * 1024;
+const harnessActivityBase = {
+  ...schemaVersionShape,
+  index: z.number().int().positive().max(2_147_483_647),
+};
+export const harnessPlanSchema = z.array(z.strictObject({
+  step: z.string().trim().min(1).max(1024),
+  status: z.enum(["pending", "inProgress", "completed"]),
+})).max(200);
+
+export const harnessActivitySchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...harnessActivityBase, kind: z.literal("reasoning"), item_id: z.string().min(1).max(160),
+    text: z.string().max(maxHarnessReasoningCharacters), streaming: z.boolean(),
+  }),
+  z.strictObject({
+    ...harnessActivityBase, kind: z.literal("commentary"),
+    item_id: z.string().min(1).max(160), text: z.string().max(10_000_000),
+  }),
+  z.strictObject({ ...harnessActivityBase, kind: z.literal("plan"), plan: harnessPlanSchema }),
+]);
+export type HarnessActivity = z.infer<typeof harnessActivitySchema>;
+export type HarnessPlan = z.infer<typeof harnessPlanSchema>;
+
 const messageDeltaEventSchema = z.strictObject({
   ...eventBaseShape,
   event_type: z.literal("conversation.message.delta"),
@@ -189,6 +241,7 @@ const messageDeltaEventSchema = z.strictObject({
     ...schemaVersionShape,
     message_id: uuidSchema,
     role: conversationMessageRoleSchema,
+    item_id: z.string().min(1).max(160).optional(),
     delta: z.string(),
   }),
 });
@@ -201,6 +254,7 @@ const messageCompletedEventSchema = z.strictObject({
     message_id: uuidSchema,
     role: conversationMessageRoleSchema,
     item_id: z.string().min(1).max(240).optional(),
+    partial: z.literal(true).optional(),
     usage_type: z.literal("steer_current_turn").optional(),
   }),
 });
@@ -222,7 +276,9 @@ export const harnessToolActivitySchema = z.enum([
 export type HarnessToolActivity = z.infer<typeof harnessToolActivitySchema>;
 export const harnessToolOutcomeSchema = z.enum(["completed", "failed", "denied"]);
 export type HarnessToolOutcome = z.infer<typeof harnessToolOutcomeSchema>;
+const harnessToolStepSchema = z.number().int().positive().max(2_147_483_647);
 export const harnessToolFieldsSchema = z.object({
+  tool_step: harnessToolStepSchema.optional(),
   tool_activity: harnessToolActivitySchema.optional(),
   tool_outcome: harnessToolOutcomeSchema.optional(),
   tool_preview: z.lazy(() => harnessToolPreviewSchema).optional(),
@@ -247,7 +303,8 @@ function progressEventSchema(
       capability_name: z.string().min(1).max(240).optional(),
       safe_summary: safeSummarySchema,
       ...harnessToolFieldsSchema.shape,
-    }).refine(({ tool_activity, tool_outcome, tool_preview }) =>
+    }).refine(({ tool_activity, tool_outcome, tool_preview, tool_step }) =>
+      (tool_step === undefined || (tool_activity !== undefined && eventType === "conversation.tool.started")) &&
       (tool_activity === undefined || eventType === "conversation.tool.started" || eventType === "conversation.tool.completed") &&
       (tool_preview === undefined || (tool_activity !== undefined && eventType === "conversation.tool.started")) &&
       (tool_outcome === undefined || (tool_activity !== undefined && eventType === "conversation.tool.completed")),
@@ -371,6 +428,11 @@ export const legacyConversationEventSchema = z.discriminatedUnion(
     pendingCancelledEventSchema,
     userInputRequestUpdatedEventSchema,
     planReviewUpdatedEventSchema,
+    z.strictObject({
+      ...eventBaseShape,
+      event_type: z.literal("conversation.harness.activity"),
+      payload: harnessActivitySchema,
+    }),
     messageDeltaEventSchema,
     messageCompletedEventSchema,
     titleUpdatedEventSchema,
@@ -533,6 +595,11 @@ export type RunnerHarnessUsage = z.infer<typeof runnerHarnessUsageSchema>;
 
 export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
   runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("conversation.harness.activity"),
+    visibility: z.literal("user_collapsed"),
+    payload: harnessActivitySchema,
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("linksense/harness/usage"),
     visibility: z.literal("internal_sanitized"),
     payload: runnerHarnessUsageSchema,
@@ -545,12 +612,15 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.message.completed"),
     visibility: z.literal("user_visible"),
-    payload: runnerMessageCompletedPayloadSchema,
+    payload: runnerMessageCompletedPayloadSchema.extend({ partial: z.literal(true).optional() }),
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.tool.started"),
     visibility: z.literal("user_visible"),
-    payload: runnerHarnessToolPayloadSchema.extend({ preview: z.lazy(() => harnessToolPreviewSchema).optional() }),
+    payload: runnerHarnessToolPayloadSchema.extend({
+      preview: z.lazy(() => harnessToolPreviewSchema).optional(),
+      step: harnessToolStepSchema.optional(),
+    }),
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.tool.completed"),
@@ -566,7 +636,8 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
       goal_outcome: harnessGoalOutcomeSchema.optional(),
       compaction_outcome: harnessCompactionOutcomeSchema.optional(),
       error_code: harnessFailureCodeSchema.optional(),
-    }).refine(
+      ...harnessFinishFields,
+    }).refine(consistentHarnessFinish, { message: "invalid_harness_finish" }).refine(
       (payload) => payload.goal_outcome === undefined || payload.turn_status === "completed",
       { path: ["goal_outcome"], message: "goal_outcome_requires_completed_turn" },
     ).refine(

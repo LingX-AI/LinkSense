@@ -10,7 +10,7 @@ import {
   modelProviderProtocolModeSchema,
 } from "./model-provider.js";
 import { modelTokenPricingSchema } from "./model-pricing.js";
-import { conversationEventSchema } from "./events.js";
+import { AI_HARNESS_NO_OUTPUT, AI_HARNESS_OUTPUT_LIMIT, conversationEventSchema } from "./events.js";
 import { publicKnowledgeOutputLimit } from "./public-knowledge-output.js";
 
 export const publicKnowledgeConcurrencyLimit = 20;
@@ -210,6 +210,7 @@ export const publicKnowledgeRunnerInputSchema = z.strictObject({
     protocolMode: modelProviderProtocolModeSchema,
     pricing: modelTokenPricingSchema.optional(),
     modelContextWindow: z.number().int().positive().optional(),
+    maxOutputTokens: z.number().int().positive().optional(),
     modelAutoCompactTokenLimit: z.number().int().positive().optional(),
     supportsImageInput: z.boolean().optional(),
   }),
@@ -218,6 +219,7 @@ export const publicKnowledgeRunnerResultSchema = z.strictObject({
   threadId: z.string().min(1).max(200).nullable(),
   turnId: z.string().min(1).max(200).nullable(),
   status: z.enum(["completed", "failed", "interrupted"]),
+  errorCode: z.enum([AI_HARNESS_NO_OUTPUT, AI_HARNESS_OUTPUT_LIMIT]).optional(),
   outputText: z.string().max(publicKnowledgeOutputLimit),
 });
 export type PublicKnowledgeRunnerInput = z.input<

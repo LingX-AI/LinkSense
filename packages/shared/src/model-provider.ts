@@ -157,6 +157,7 @@ export const managedConversationModelSchema = z
     output_price_per_million: modelTokenPricePerMillionSchema.default("0"),
     supports_image_input: z.boolean().optional(),
     context_window: modelContextWindowSchema.nullable().default(null),
+    max_output_tokens: modelContextWindowSchema.nullable().optional(),
     ...conversationReasoningShape,
   })
   .superRefine((model, context) => {
@@ -284,6 +285,7 @@ export const discoveredProviderModelSchema = z.strictObject({
   id: modelIdentifierSchema,
   display_name: z.string().trim().min(1).max(120),
   context_window: modelContextWindowSchema.nullable(),
+  max_output_tokens: modelContextWindowSchema.optional(),
   supports_image_input: z.boolean().nullable(),
 })
 

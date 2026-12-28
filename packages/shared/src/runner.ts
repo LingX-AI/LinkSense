@@ -223,6 +223,7 @@ export const runnerModelProviderRuntimeSchema = z.strictObject({
   apiKey: z.string().min(1).max(16_384),
   pricing: modelTokenPricingSchema.optional(),
   modelContextWindow: modelContextWindowSchema.optional(),
+  maxOutputTokens: modelContextWindowSchema.optional(),
   modelAutoCompactTokenLimit: modelContextWindowSchema.optional(),
   supportsImageInput: z.boolean().optional(),
   privacyMasking: privacyMaskingRuntimeSchema.optional(),
