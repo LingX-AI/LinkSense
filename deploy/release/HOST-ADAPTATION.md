@@ -501,6 +501,12 @@ registry performance separately on a clean host.
 `linksense upgrade --check` fetches the latest release manifest and reports
 whether the installed version is current without changing state.
 
+On Linux, the updated launcher handles `linksense <command> --help` before sudo.
+Use the [current upgrade bootstrap](../install/upgrade.sh) on the first upgrade
+from an older launcher. If the bundled `linksense upgrade` already installed a
+release with this feature, rerun `linksense upgrade` with that release version
+to refresh its launcher without a backup or service restart.
+
 ### Uninstall and recover
 
 `linksense uninstall` stops services and workers, removes their containers
