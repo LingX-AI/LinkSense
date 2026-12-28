@@ -166,6 +166,23 @@ async function createChannelFixture(options: {
 }
 
 describe("harness worker sandbox channel", () => {
+  it("closes safely before the caller waits for a spawned process", async () => {
+    const fixture = await createChannelFixture();
+    const closed = deferred<void>();
+    const sandbox = await HarnessWorkerSandbox.connect(fixture.endpoint, fixture.headers(), {
+      sessionId: randomUUID(),
+      onClose: () => closed.resolve(),
+    });
+    cleanups.push(() => sandbox.destroy());
+    const child = await sandbox.spawn({ command: "sleep 60" });
+
+    fixture.revoke();
+    await closed.promise;
+    // Let Node report any unhandled rejection before attaching the caller's wait.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(child.wait()).rejects.toThrow("worker sandbox channel closed");
+  });
+
   it("allows takeover at the same revision only after the Worker installs the new turn fence", async () => {
     const fixture = await createChannelFixture();
     const first = await fixture.connect(7);
