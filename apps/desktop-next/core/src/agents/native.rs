@@ -763,6 +763,7 @@ mod tests {
             }))
         };
         let conn = Connection {
+            generation: 1,
             ctx: ctx.clone(),
             task_id: task.id.clone(),
             agent: "codex".into(),
@@ -780,6 +781,15 @@ mod tests {
         };
         let (commands, mut incoming) = mpsc::unbounded_channel();
         let (cancel, mut cancels) = mpsc::unbounded_channel();
+        ctx.agents.handles.lock().unwrap().insert(
+            (task.id.clone(), "codex".into()),
+            Handle {
+                generation: conn.generation,
+                task_id: task.id.clone(),
+                commands: commands.clone(),
+                cancel: cancel.clone(),
+            },
+        );
         let mut queued = VecDeque::new();
         let simulation = async {
             let config = |id: &str, value: &str| {
@@ -907,6 +917,7 @@ mod tests {
                     break;
                 }
             }
+            ctx.agents.handles.lock().unwrap().clear();
             drop(commands);
         };
         let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {

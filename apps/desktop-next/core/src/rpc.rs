@@ -321,7 +321,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                 // Existing sessions keep their original working directory. Stop them so
                 // the next connect starts cleanly inside the updated source folder.
                 for task in store.list_tasks(Some(&p.project_id))? {
-                    ctx.agents.drop_task(&task.id);
+                    ctx.agents.drop_task(&ctx.out, &task.id);
                 }
             }
             json!(project)
@@ -330,7 +330,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             let p: ProjectId = parse(params)?;
             // Sessions serving any Chat in this Project go with it.
             for task in store.list_tasks(Some(&p.project_id))? {
-                ctx.agents.drop_task(&task.id);
+                ctx.agents.drop_task(&ctx.out, &task.id);
             }
             if !store.delete_project(&p.project_id)? {
                 return Err(RpcError::invalid_params("unknown project_id"));
@@ -435,7 +435,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         "task.delete" => {
             let p: TaskId = parse(params)?;
             // Sessions serving the task go with it; their adapters exit.
-            ctx.agents.drop_task(&p.task_id);
+            ctx.agents.drop_task(&ctx.out, &p.task_id);
             if !store.delete_task(&p.task_id)? {
                 return Err(RpcError::invalid_params("unknown task_id"));
             }
@@ -597,7 +597,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                     p.agent
                 )));
             }
-            ctx.agents.drop_agent(&p.agent);
+            ctx.agents.drop_agent(&ctx.out, &p.agent);
             json!({})
         }
         "agent.set_config" => {
@@ -1097,7 +1097,7 @@ async fn chat_send(ctx: &Arc<Ctx>, p: ChatSend) -> Result<Value, RpcError> {
         })?;
     if messages.is_new {
         if task.message_count == 0 {
-            ctx.agents.release_other_draft_agents(&task.id, &p.agent);
+            ctx.agents.release_other_draft_agents(&ctx.out, &task.id, &p.agent);
         }
         // The agent connection assembles the prompt against its existing session.
         ctx.agents.send(
@@ -1137,7 +1137,7 @@ async fn chat_edit(ctx: &Arc<Ctx>, p: ChatEdit) -> Result<Value, RpcError> {
     let parts = message_parts(p.text, p.attachments)?;
     let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
 
-    ctx.agents.drop_task(&task.id);
+    ctx.agents.drop_task(&ctx.out, &task.id);
     if !store.truncate_messages_from(&task.id, &target.id)? {
         return Err(RpcError::invalid_params("unknown message_id"));
     }
@@ -1181,7 +1181,7 @@ async fn chat_retry(ctx: &Arc<Ctx>, p: ChatRetry) -> Result<Value, RpcError> {
     let user_message_id = user.id.clone();
     let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
 
-    ctx.agents.drop_task(&task.id);
+    ctx.agents.drop_task(&ctx.out, &task.id);
     if !store.archive_reply_and_truncate_from(&task.id, &user_message_id, &target.id)? {
         return Err(RpcError::invalid_params("unknown message_id"));
     }

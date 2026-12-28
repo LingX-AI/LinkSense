@@ -30,6 +30,7 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 
 use crate::handoff;
+use crate::rpc::Outbound;
 use crate::store::{
     harness_session_key, new_id, MessageCompletion, Part, SessionCheckpoint, Store,
 };
@@ -397,6 +398,7 @@ impl AgentPool {
         drop(handles);
 
         let conn = Connection {
+            generation,
             ctx: ctx.clone(),
             task_id: task_id.to_string(),
             agent: agent.to_string(),
@@ -651,33 +653,34 @@ impl AgentPool {
 
     /// Model selection can prepare several workers before a first send. Once
     /// accepted, only the chosen worker can receive prompts for this task.
-    pub fn release_other_draft_agents(&self, task_id: &str, agent: &str) {
-        self.handles
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(task, provider), _| task != task_id || provider == agent);
+    pub fn release_other_draft_agents(&self, out: &Outbound, task_id: &str, agent: &str) {
+        self.drop_connections(out, |task, provider| task == task_id && provider != agent);
     }
 
-    /// Forget every connection serving the task. Dropping the handles closes their
-    /// command channels, so each connection finishes what is in flight and exits.
-    pub fn drop_task(&self, task_id: &str) {
-        let mut handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
-        for h in handles.values().filter(|h| h.task_id == task_id) {
-            let _ = h.cancel.send(());
-        }
-        handles.retain(|_, h| h.task_id != task_id);
+    /// Disconnect every worker serving the task.
+    pub fn drop_task(&self, out: &Outbound, task_id: &str) {
+        self.drop_connections(out, |task, _| task == task_id);
     }
 
-    /// Forget every connection for one provider. This is used when the user disables a
-    /// local provider in Settings, so no adapter process remains active in LinkSense.
-    pub fn drop_agent(&self, agent: &str) {
+    /// Disconnect this agent across all tasks when it is disabled in Settings.
+    pub fn drop_agent(&self, out: &Outbound, agent: &str) {
+        self.drop_connections(out, |_, worker| worker == agent);
+    }
+
+    fn drop_connections(&self, out: &Outbound, matches: impl Fn(&str, &str) -> bool) {
         let mut handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
-        for ((_, handle_agent), handle) in handles.iter() {
-            if handle_agent == agent {
-                let _ = handle.cancel.send(());
+        handles.retain(|(task_id, agent), handle| {
+            if !matches(task_id, agent) {
+                return true;
             }
-        }
-        handles.retain(|(_, handle_agent), _| handle_agent != agent);
+            let _ = handle.cancel.send(());
+            // Publish the disconnect before a replacement can take ownership.
+            out.notify(
+                "agent.status",
+                json!({"task_id": task_id, "agent": agent, "state": "exited"}),
+            );
+            false
+        });
     }
 
     /// Cancel any in-flight prompt for the task, on every agent serving it.
@@ -912,6 +915,7 @@ fn select_option_json(o: &SessionConfigSelectOption, group: Option<&str>) -> Val
 
 #[derive(Clone)]
 struct Connection {
+    generation: u64,
     ctx: Arc<Ctx>,
     task_id: String,
     agent: String,
@@ -942,12 +946,28 @@ impl Connection {
         live
     }
 
+    fn notify_session(&self, method: &str, params: Value) {
+        let key = (self.task_id.clone(), self.agent.clone());
+        let handles = self
+            .ctx
+            .agents
+            .handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if handles
+            .get(&key)
+            .is_some_and(|handle| handle.generation == self.generation)
+        {
+            self.ctx.out.notify(method, params);
+        }
+    }
+
     fn status(&self, state: &str, detail: Option<String>) {
         let mut params = json!({ "task_id": self.task_id, "agent": self.agent, "state": state });
         if let Some(d) = detail {
             params["detail"] = json!(d);
         }
-        self.ctx.out.notify("agent.status", params);
+        self.notify_session("agent.status", params);
     }
 
     fn runtime_model_source(&self) -> anyhow::Result<(Option<String>, Option<String>)> {
@@ -1575,7 +1595,7 @@ impl Connection {
             .resolved_model_provider(&self.task_id, &self.agent)
             .ok()
             .flatten();
-        self.ctx.out.notify(
+        self.notify_session(
             "agent.config",
             json!({ "task_id": self.task_id, "agent": self.agent, "options": options, "provider_id": provider_id }),
         );
@@ -2289,6 +2309,60 @@ mod tests {
         serde_json::from_str(&rx.try_recv().expect("a line for the app")).unwrap()
     }
 
+    #[test]
+    fn retired_worker_cannot_publish_status_or_config_for_its_replacement() {
+        let (ctx, mut notices) = test_ctx();
+        let task = ctx.store.create_task(None, "Retry").unwrap();
+        let key = (task.id.clone(), "codex".into());
+        let (commands, _command_rx) = mpsc::unbounded_channel();
+        let (cancel, _cancel_rx) = mpsc::unbounded_channel();
+        ctx.agents.handles.lock().unwrap().insert(
+            key.clone(),
+            Handle {
+                generation: 1,
+                task_id: task.id.clone(),
+                commands,
+                cancel,
+            },
+        );
+        let retired = Connection {
+            generation: 1,
+            ctx: ctx.clone(),
+            task_id: task.id,
+            agent: key.1.clone(),
+            cwd: String::new(),
+            live: Arc::default(),
+            options: Arc::default(),
+            loading: Arc::default(),
+        };
+
+        retired.status("ready", None);
+        assert_eq!(next_line(&mut notices)["params"]["state"], "ready");
+        ctx.agents
+            .handles
+            .lock()
+            .unwrap()
+            .get_mut(&key)
+            .unwrap()
+            .generation = 2;
+        let replacement = Connection {
+            generation: 2,
+            ..retired.clone()
+        };
+        replacement.status("ready", None);
+        assert_eq!(next_line(&mut notices)["params"]["state"], "ready");
+
+        retired.status("exited", Some("old worker exited".into()));
+        retired.emit_config();
+        assert_eq!(notices.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+
+        replacement.status("exited", Some("current worker exited".into()));
+        assert_eq!(
+            next_line(&mut notices)["params"]["detail"],
+            "current worker exited"
+        );
+    }
+
     fn chunk(s: &str) -> ContentChunk {
         ContentChunk::new(ContentBlock::Text(TextContent::new(s)))
     }
@@ -2388,6 +2462,7 @@ mod tests {
         for agent in ["codex", "claude", "pi", "dsh"] {
             let task = ctx.store.create_task(None, "Draft").unwrap();
             let connection = Connection {
+                generation: 0,
                 ctx: ctx.clone(),
                 task_id: task.id.clone(),
                 agent: agent.into(),
@@ -2522,7 +2597,12 @@ mod tests {
             );
             receivers.push(rx);
         }
-        pool.release_other_draft_agents("draft", "pi");
+        let (out, mut notices) = mpsc::unbounded_channel();
+        pool.release_other_draft_agents(&Outbound(out), "draft", "pi");
+        assert_eq!(
+            next_line(&mut notices)["params"],
+            json!({"task_id": "draft", "agent": "codex", "state": "exited"})
+        );
         assert!(!receivers[0].is_closed());
         assert!(receivers[1].is_closed());
         assert!(!receivers[2].is_closed());
@@ -2557,7 +2637,12 @@ mod tests {
             );
         }
 
-        pool.drop_agent("codex");
+        let (out, mut notices) = mpsc::unbounded_channel();
+        pool.drop_agent(&Outbound(out), "codex");
+        assert_eq!(
+            next_line(&mut notices)["params"],
+            json!({"task_id": "task-a", "agent": "codex", "state": "exited"})
+        );
 
         let handles = pool.handles.lock().unwrap();
         assert!(!handles.contains_key(&("task-a".into(), "codex".into())));
@@ -2911,6 +2996,7 @@ mod tests {
         let p = ctx.store.create_project("demo", "/tmp/demo").unwrap();
         let t = ctx.store.create_task(Some(&p.id), "chat").unwrap();
         let conn = Connection {
+            generation: 0,
             ctx: ctx.clone(),
             task_id: t.id.clone(),
             agent: "claude".into(),
@@ -2963,6 +3049,7 @@ mod tests {
         let p = ctx.store.create_project("demo", "/tmp/demo").unwrap();
         let t = ctx.store.create_task(Some(&p.id), "chat").unwrap();
         let conn = Connection {
+            generation: 0,
             ctx,
             task_id: t.id,
             agent: "claude".into(),
@@ -3028,6 +3115,7 @@ mod tests {
             .insert_message(&task.id, "assistant", Some("codex"), &[], "streaming")
             .unwrap();
         let conn = Connection {
+            generation: 0,
             ctx: ctx.clone(),
             task_id: task.id.clone(),
             agent: "codex".into(),
@@ -3074,6 +3162,7 @@ mod tests {
         let p = ctx.store.create_project("demo", "/tmp/demo").unwrap();
         let t = ctx.store.create_task(Some(&p.id), "chat").unwrap();
         let conn = Connection {
+            generation: 0,
             ctx: ctx.clone(),
             task_id: t.id.clone(),
             agent: "claude".into(),
@@ -3196,6 +3285,7 @@ mod tests {
             .begin_session(&task.id, "codex:native-v1", "original-thread", false)
             .unwrap();
         let connection = Connection {
+            generation: 0,
             ctx: ctx.clone(),
             task_id: task.id,
             agent: "codex".into(),
