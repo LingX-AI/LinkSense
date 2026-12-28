@@ -348,8 +348,8 @@ importers:
         specifier: ^14.1.1
         version: 14.1.1(supports-color@8.1.1)
       '@googleapis/drive':
-        specifier: ^27.1.0
-        version: 27.1.0(supports-color@8.1.1)
+        specifier: ^28.0.0
+        version: 28.0.0(supports-color@8.1.1)
       '@googleapis/gmail':
         specifier: ^22.2.0
         version: 22.2.0(supports-color@8.1.1)
@@ -3622,8 +3622,8 @@ packages:
     resolution: {integrity: sha512-trSnsaDWDIt+nZDUMn0sSuSwBzLvic2QOplmWogJgMX3pcDLadyw8G72UZKfmYQFZzt6ObUy5lcd95lJJUgajQ==}
     engines: {node: '>=22.0.0'}
 
-  '@googleapis/drive@27.1.0':
-    resolution: {integrity: sha512-z+CMvbc9vBE/M3C2GtYI4JVUre/BWkr5UM1z/Qtun+NTVWmd8KKM+ZGAOj5Jv8XWjPEwmV438HlX8Kc3pz8qiw==}
+  '@googleapis/drive@28.0.0':
+    resolution: {integrity: sha512-GoQ153rwqsGl6Xc3mqxARVKgJmSusC+AfZdnyasRdjADsvjK6VvEuHHT9uQ/uQxVvlyxk5d4yQ+r+oT4GMBc4A==}
     engines: {node: '>=22.0.0'}
 
   '@googleapis/gmail@22.2.0':
@@ -17237,7 +17237,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@googleapis/drive@27.1.0(supports-color@8.1.1)':
+  '@googleapis/drive@28.0.0(supports-color@8.1.1)':
     dependencies:
       googleapis-common: 9.4.2(supports-color@8.1.1)
     transitivePeerDependencies:
