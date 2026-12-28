@@ -17,6 +17,7 @@ export class OrderedBatchQueue<T> {
   constructor(
     private readonly process: (values: readonly T[]) => Promise<void>,
     private readonly limits: { maxCount: number; maxBytes: number },
+    private readonly combine?: (last: T, next: T) => T | undefined,
   ) {
     if (!Number.isSafeInteger(limits.maxCount) || limits.maxCount < 1 || !Number.isSafeInteger(limits.maxBytes) || limits.maxBytes < 1) {
       throw new RangeError("invalid ordered batch queue limits");
@@ -28,10 +29,15 @@ export class OrderedBatchQueue<T> {
       return Promise.reject(new RangeError("invalid queued event size"));
     }
     const pending = this.pending;
-    if (key !== null && pending?.key === key && pending.values.length < this.limits.maxCount && pending.bytes + bytes <= this.limits.maxBytes) {
-      pending.values.push(value);
-      pending.bytes += bytes;
-      return pending.completion;
+    if (key !== null && pending?.key === key && pending.bytes + bytes <= this.limits.maxBytes) {
+      const last = pending.values.at(-1);
+      const combined = last === undefined ? undefined : this.combine?.(last, value);
+      if (combined !== undefined || pending.values.length < this.limits.maxCount) {
+        if (combined === undefined) pending.values.push(value);
+        else pending.values[pending.values.length - 1] = combined;
+        pending.bytes += bytes;
+        return pending.completion;
+      }
     }
     const values = [value];
     const completion = this.enqueueOperation(async () => {

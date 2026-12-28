@@ -37,6 +37,20 @@ describe("OrderedBatchQueue", () => {
     await expect((await request).response).resolves.toBe("approved");
   });
 
+  it("combines the pending tail within size limits, preserving operation and key boundaries", async () => {
+    const calls: string[][] = [];
+    const queue = new OrderedBatchQueue<string>(async values => { calls.push([...values]); },
+      { maxCount: 2, maxBytes: 4 }, (last, next) => last.length < 2 ? last + next : undefined);
+    await Promise.all([
+      queue.enqueue("a", "one", 1), queue.enqueue("b", "one", 1),
+      queue.enqueue("c", "one", 1), queue.enqueue("d", "one", 1),
+      queue.enqueue("e", "one", 1), queue.enqueue("f", "two", 1),
+      queue.enqueueOperation(async () => { calls.push(["boundary"]); }),
+      queue.enqueue("g", "two", 1),
+    ]);
+    expect(calls).toEqual([["ab", "cd"], ["e"], ["f"], ["boundary"], ["g"]]);
+  });
+
   it("bounds groups by count and bytes and does not join different stream identities", async () => {
     const process = vi.fn<(values: readonly string[]) => Promise<void>>(async () => undefined);
     const queue = new OrderedBatchQueue(process, { maxCount: 2, maxBytes: 5 });
