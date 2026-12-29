@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { SystemUpdateNotice } from "@/features/admin/system-update-notice"
 import { systemUpdateQueryKey } from "@/features/admin/system-update-query"
+import { telemetryFixture } from "@/features/admin/telemetry-fixture"
 import i18n, { supportedLanguages } from "@/i18n"
 import { enUS } from "@/i18n/en-US"
 import { esES } from "@/i18n/es-ES"
@@ -38,6 +39,9 @@ const authState = vi.hoisted(() => ({
 const priorityState = vi.hoisted(() => ({
   clientUpdate: null as string | null,
   bootstrap: null as {
+    initialized?: boolean
+    initial_setup_required?: boolean
+    telemetry_available?: boolean
     maintenance?: { active: boolean }
     ai_harness?: AiHarnessKind
     default_ai_harness_inherited?: boolean
@@ -145,6 +149,167 @@ describe("system update notice", () => {
     queryClients.length = 0
     vi.restoreAllMocks()
     await i18n.changeLanguage("zh-CN")
+  })
+
+  it.each([
+    ["Escape", null],
+    ["关闭", null],
+    ["暂不参与", "disable"],
+    ["同意参与", "enable"],
+  ] as const)(
+    "claims one upgrade invitation before showing it and respects %s",
+    async (choice, action) => {
+      priorityState.bootstrap = { initialized: true, telemetry_available: true }
+      const writes: unknown[] = []
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (path, init) => {
+          if (path === "/api/v1/admin/system-update")
+            return envelope(checkFailed)
+          if (path !== "/api/v1/admin/telemetry")
+            throw new Error("Unexpected URL")
+          if (init?.method !== "PATCH") {
+            return envelope({ ...telemetryFixture, invite: true, revision: 0 })
+          }
+          writes.push(JSON.parse(String(init.body)))
+          if (writes.length === 1) return envelope(telemetryFixture)
+          return envelope({
+            ...telemetryFixture,
+            revision: 2,
+            enabled: action === "enable",
+            status: action === "enable" ? "pending" : "off",
+          })
+        })
+      renderNotice()
+      const dialog = await screen.findByRole("dialog", {
+        name: "一起了解 LinkSense 的社区规模",
+      })
+      const decline = within(dialog).getByRole("button", { name: "暂不参与" })
+      await waitFor(() => expect(decline).toHaveFocus())
+      const claim = { action: "claim", expected_revision: 0 }
+      expect(writes).toEqual([claim])
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "查看发送内容" })
+      )
+      expect(within(dialog).getByText("v0.3.16")).toBeVisible()
+      expect(
+        within(dialog).getByRole("link", { name: "查看统计看板" })
+      ).toHaveAttribute("href", "https://stats.linksense.org/?lang=zh")
+      expect(fetch).toHaveBeenCalledTimes(3)
+      if (choice === "Escape") await userEvent.keyboard("{Escape}")
+      else
+        await userEvent.click(
+          within(dialog).getByRole("button", { name: choice })
+        )
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      )
+      expect(writes).toEqual(
+        action ? [claim, { action, expected_revision: 1 }] : [claim]
+      )
+    }
+  )
+
+  it("does not open the invitation when a claim response still offers it", async () => {
+    priorityState.bootstrap = { initialized: true, telemetry_available: true }
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (path) => {
+        if (path === "/api/v1/admin/system-update") return envelope(checkFailed)
+        return envelope({ ...telemetryFixture, invite: true })
+      })
+    const { queryClient } = renderNotice()
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(queryClient.isMutating()).toBe(0)
+    })
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+
+  it.each(["claim", "enable"])(
+    "refetches the winning decision without repeating a stale %s request",
+    async (failedAction) => {
+      priorityState.bootstrap = { initialized: true, telemetry_available: true }
+      let reads = 0
+      const actions: unknown[] = []
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init) => {
+        if (path === "/api/v1/admin/system-update") return envelope(checkFailed)
+        if (init?.method !== "PATCH") {
+          reads++
+          return envelope({
+            ...telemetryFixture,
+            invite: reads === 1,
+            revision: reads === 1 ? 0 : 2,
+          })
+        }
+        const body = JSON.parse(String(init.body))
+        actions.push(body.action)
+        if (body.action !== failedAction) return envelope(telemetryFixture)
+        return Response.json(
+          { success: false, error_code: "CONFLICT" },
+          { status: 409 }
+        )
+      })
+      renderNotice()
+      if (failedAction === "enable") {
+        await userEvent.click(
+          await screen.findByRole("button", { name: "同意参与" })
+        )
+      }
+      await waitFor(() => expect(reads).toBe(2))
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      )
+      expect(actions).toEqual(
+        failedAction === "claim" ? ["claim"] : ["claim", "enable"]
+      )
+    }
+  )
+
+  it.each([
+    { initialized: true },
+    { initialized: true, telemetry_available: false },
+    { initialized: false, telemetry_available: true },
+    {
+      initialized: true,
+      telemetry_available: true,
+      initial_setup_required: true,
+    },
+    {
+      initialized: true,
+      telemetry_available: true,
+      maintenance: { active: true },
+    },
+  ])("skips invitations for ineligible bootstrap %j", async (bootstrap) => {
+    priorityState.bootstrap = bootstrap
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => envelope(checkFailed))
+    const view = renderNotice()
+    await waitFor(() =>
+      expect(view.queryClient.getQueryState(systemUpdateQueryKey)?.status).toBe(
+        "success"
+      )
+    )
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/v1/admin/system-update")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+
+  it("reserves the visit for the release dialog even after dismissal", async () => {
+    priorityState.bootstrap = { initialized: true, telemetry_available: true }
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => envelope(updateAvailable))
+    renderNotice()
+    await userEvent.click(
+      await screen.findByRole("button", { name: "稍后再说" })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/v1/admin/system-update")
   })
 
   it("guides upgraded administrators to settings without changing or downloading an Agent", async () => {
@@ -456,6 +621,8 @@ describe("system update notice", () => {
     async (user) => {
       authState.user = user ? { id: userId, ...user } : null
       priorityState.bootstrap = {
+        initialized: true,
+        telemetry_available: true,
         default_ai_harness_inherited: true,
         ai_harness: "codex",
       }
