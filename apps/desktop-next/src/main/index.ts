@@ -23,7 +23,11 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
-import { sideChatActionSchema, sideChatActionResultSchema, sideChatRequestSchema } from '../shared/side-chat'
+import {
+  sideChatActionSchema, sideChatActionResultSchema, sideChatRequestSchema, sideChatTimeoutCode,
+  type SideChatRequest, type SideChatResult,
+} from '../shared/side-chat'
+import { waitWithSignal } from './wait-with-signal'
 import { pastedImageExtension, pastedImageLimit } from '../shared/linksense'
 import { localAgentIdSchema, requiresCli, type AgentId, type RuntimeSummary } from '../shared/local-agents'
 import { LocalRuntimes } from './local-runtimes'
@@ -1213,15 +1217,31 @@ ipcMain.handle('file:remember-selection', async (event, file: unknown) => {
   await rememberAttachmentSelection(file)
 })
 
-ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
+ipcMain.handle('side-chat:ask', async (event, value: unknown): Promise<SideChatResult> => {
   assertBrowserSender(event)
   const input = sideChatRequestSchema.parse(value)
   if (sideChatRuns.has(input.requestId) || sideChatRuns.size >= 3) throw new Error('SIDE_CHAT_BUSY')
   const controller = new AbortController()
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5 * 60_000)])
   sideChatRuns.set(input.requestId, controller)
+  try {
+    signal.throwIfAborted()
+    const reply = await waitWithSignal(runSideChat(event.sender, input, signal), signal)
+    return { state: 'done', reply }
+  } catch (error) {
+    // The first abort wins, even if a transport reports a different error during cleanup.
+    if (signal.aborted && signal.reason === controller.signal.reason) return { state: 'stopped' }
+    if (signal.reason?.name === 'TimeoutError' || (error instanceof Error && error.name === 'TimeoutError'))
+      return { state: 'failed', errorCode: sideChatTimeoutCode }
+    return { state: 'failed' }
+  } finally {
+    sideChatRuns.delete(input.requestId)
+  }
+})
+
+async function runSideChat(sender: Electron.WebContents, input: SideChatRequest, signal: AbortSignal): Promise<string> {
   const report = (text: string) => {
-    if (!signal.aborted && !event.sender.isDestroyed()) event.sender.send('side-chat:reply', { requestId: input.requestId, text })
+    if (!signal.aborted && !sender.isDestroyed()) sender.send('side-chat:reply', { requestId: input.requestId, text })
   }
   let localToolHost: SideChatToolHost | null = null
   try {
@@ -1234,27 +1254,26 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
     const client = core
     const { paths } = await runtimes.snapshot()
     if (requiresCli(input.agent) && !paths[input.agent]) throw new Error('SIDE_CHAT_UNAVAILABLE')
-    const history = await client.request('chat.history', { task_id: input.taskId })
-    const references = await sideChatReferences(input, (method, params) => client.request(method, params))
+    const history = await client.request('chat.history', { task_id: input.taskId }, signal)
+    const references = await sideChatReferences(input, (method, params) => client.request(method, params, signal))
     signal.throwIfAborted()
     if (client !== core) throw new Error('CORE_CHANGED')
     const cwd = path.join(runtimeHomePath(capabilityDirs.dataDir), 'side-chat')
     mkdirSync(cwd, { recursive: true, mode: 0o700 })
     const env = { ...inventoryEnv, LINKSENSE_CODEX_BIN: paths.codex, LINKSENSE_CLAUDE_BIN: paths.claude }
     const source = taskModelSource.parse(
-      await client.request('agent.model_source', { task_id: input.taskId, agent: input.agent }))
+      await client.request('agent.model_source', { task_id: input.taskId, agent: input.agent }, signal))
     const resolveModel = () => resolveSharedModelConfig(capabilityDirs.dataDir, input.agent,
       source.provider_id ?? undefined, localProviderGateway, currentServerProvider(), source.model_id ?? undefined)
     const { runLocalSideChat } = await import('./local-side-chat')
     localToolHost = new SideChatToolHost(text =>
-      deliverSideChatToMain(event.sender, input.requestId, text, signal))
+      deliverSideChatToMain(sender, input.requestId, text, signal))
     await localToolHost.start()
     return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url(), references)
   } finally {
     await localToolHost?.close()
-    sideChatRuns.delete(input.requestId)
   }
-})
+}
 
 ipcMain.handle('side-chat:stop', (event, requestId: unknown) => {
   assertBrowserSender(event)

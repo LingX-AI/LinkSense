@@ -291,7 +291,7 @@ try {
       'linksense:cloud:list': { items: [conversation], nextCursor: null }, 'linksense:cloud:get': detail,
       'linksense:cloud:start-events': undefined, 'linksense:cloud:stop-events': undefined,
       'linksense:cloud:mark-read': undefined, 'linksense:cloud:session-stats': null,
-      'side-chat:ask': 'Cloud side reply',
+      'side-chat:ask': { state: 'done', reply: 'Cloud side reply' },
     }
     for (const [key, value] of Object.entries(responses)) {
       ipcMain.removeHandler(key)

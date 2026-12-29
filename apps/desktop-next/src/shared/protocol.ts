@@ -499,7 +499,7 @@ export interface LinkSenseApi {
   pickDirectory(): Promise<string | null>
   /** Files and/or folders chosen in the OS dialog; empty when cancelled. */
   pickFiles(filesOnly?: boolean): Promise<string[]>
-  askSideChat(input: import('./side-chat').SideChatRequest): Promise<string>
+  askSideChat(input: import('./side-chat').SideChatRequest): Promise<import('./side-chat').SideChatResult>
   stopSideChat(requestId: string): Promise<void>
   nextStepSuggestion(
     input: import('./next-step-suggestion').NextStepSuggestionInput,

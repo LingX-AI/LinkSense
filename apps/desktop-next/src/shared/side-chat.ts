@@ -5,6 +5,11 @@ import { mentionSpan, sideChatMentionLimit, validMentions } from './project-ment
 const ulid = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/u)
 const sourceText = z.string().trim().min(1).max(sideChatSelectionMaximumLength)
 export const sideChatHistoryLimit = 8
+export const sideChatTimeoutCode = 'SIDE_CHAT_TIMEOUT'
+export type SideChatResult =
+  | { state: 'done'; reply: string }
+  | { state: 'stopped' }
+  | { state: 'failed'; errorCode?: typeof sideChatTimeoutCode }
 export const sideChatReplyLimit = 24_000
 export const sideChatMainMessageLimit = 12_000
 const question = z.string().max(12_000)

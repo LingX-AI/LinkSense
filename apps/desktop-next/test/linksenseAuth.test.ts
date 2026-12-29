@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 
 import { desktopLoginRedirectUri } from '@linksense/shared/desktop-login'
 
@@ -86,6 +87,76 @@ test('only a matching cancellation at the fixed callback can end the pending log
   assert.equal(client.status().signedIn, false)
   assert.equal(await store.load(), null)
 })
+
+for (const cause of ['expiring token', '401 response']) {
+  test(`side chat can time out during refresh after ${cause} without losing the rotated session`, async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'linksense-refresh-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const store = new LinkSenseSessionStore(dir)
+    await store.save({
+      version: 1, origin: 'https://linksense.example.com', instanceId: descriptor.instance_id,
+      displayName: descriptor.display_name, loginPath: descriptor.desktop_login_path, refreshToken,
+      minimumDesktopVersion: descriptor.minimum_desktop_version,
+    })
+    let time = now
+    let rotations = 0
+    let sends = 0
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const client = new LinkSenseAuthClient(store, {
+      now: () => time,
+      openExternal: async () => {},
+      fetcher: async (url, init) => {
+        const route = new URL(String(url)).pathname
+        if (route === '/api/v1/system/bootstrap') return json({ data: { initialized: true } })
+        if (route === '/side-chat') {
+          sends++
+          return new Response(null, { status: 401 })
+        }
+        if (route === '/other') return json({ ok: true })
+        assert.equal(route, '/api/v1/auth/refresh')
+        if (rotations++ > 0) {
+          started.resolve()
+          await release.promise
+          assert.equal(init?.signal?.aborted, false)
+        }
+        return json({ data: {
+          access_token: accessToken, access_token_expires_at: new Date(time + 120_000).toISOString(),
+          refresh_session_expires_at: '2027-01-10T12:00:00.000Z', user,
+        } }, rotations === 1 ? {} : { 'set-cookie': `linksense_refresh=${rotatedRefreshToken}; HttpOnly` })
+      },
+    })
+    const scope = linkSenseAccountScope(await client.restore())
+    assert.ok(scope)
+    const saving = Promise.withResolvers<void>()
+    const finishSave = Promise.withResolvers<void>()
+    const save = store.save.bind(store)
+    store.save = async session => {
+      saving.resolve()
+      await finishSave.promise
+      await save(session)
+    }
+    if (cause === 'expiring token') time += 90_000
+    const controller = new AbortController()
+    const timeout = new DOMException('Deadline reached', 'TimeoutError')
+    const waiting = client.authorizedRequest('/side-chat', { signal: controller.signal }, scope)
+      .catch(error => error)
+    await started.promise
+    controller.abort(timeout)
+    const outcome = await Promise.race([waiting, setImmediate('still waiting')])
+    time = now + 90_000
+    const other = client.authorizedRequest('/other', {}, scope)
+    release.resolve()
+    await saving.promise
+    const duringSave = client.authorizedRequest('/other', {}, scope)
+    finishSave.resolve()
+    assert.deepEqual((await Promise.all([other, duringSave])).map(response => response.ok), [true, true])
+    assert.equal(outcome, timeout)
+    assert.equal(rotations, 2)
+    assert.equal(sends, cause === 'expiring token' ? 0 : 1)
+    assert.equal((await store.load())?.refreshToken, rotatedRefreshToken)
+  })
+}
 
 test('PKCE login and a separate editor session leave the desktop credential isolated', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'linksense-auth-'))

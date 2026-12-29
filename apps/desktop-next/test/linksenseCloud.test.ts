@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import type { ConversationEvent } from '@linksense/shared'
 
-import { linkSenseAccountScope, type LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
+import { LinkSenseSessionExpiredError, linkSenseAccountScope, type LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
 import { CLOUD_TURN_OPERATION_TIMEOUT_MS, cloudSendInputSchema, LinkSenseCloudClient } from '../src/main/linksense-cloud.ts'
 
 const conversationId = '00000000-0000-4000-8000-000000000501'
@@ -716,7 +716,118 @@ test('cloud attention events are identified for a detail refresh', async () => {
   )
 })
 
+test('a timed-out cloud side chat interrupts its child turn with a fresh signal', async () => {
+  const child = '00000000-0000-4000-8000-000000000506'
+  const controller = new AbortController()
+  const timeout = new DOMException('Deadline reached', 'TimeoutError')
+  const interrupts: Array<[string, boolean | undefined, string | undefined]> = []
+  const auth = {
+    authorizedRequest: async (path: string, init?: RequestInit, scope?: string) => {
+      if (path.endsWith('/side-chat')) {
+        return envelope({ conversation_id: child, parent_conversation_id: conversationId, reference: {
+          id: fileId, source_conversation_id: conversationId, source_message_id: messageId,
+          selection_text: 'Excerpt', include_recent_messages: true, source_title: 'Cloud task', recent_messages: [],
+        } })
+      }
+      if (path.endsWith('/turns')) {
+        return Response.json({ data: { turn_id: turnId, accepted: true, status: 'starting' } }, { status: 202 })
+      }
+      if (path.endsWith('/interrupt')) {
+        interrupts.push([path, init?.signal?.aborted, scope])
+        return new Response(null, { status: 202 })
+      }
+      assert.equal(init?.signal, controller.signal)
+      controller.abort(timeout)
+      throw timeout
+    },
+  } as unknown as LinkSenseAuthClient
+  await assert.rejects(new LinkSenseCloudClient(auth).askSideChat({
+    location: 'cloud', taskId: conversationId, requestId: fileId, accountScope: 'active',
+    source: { messageId, text: 'Excerpt' }, question: 'Explain this',
+  }, controller.signal, () => {}), error => error === timeout)
+  assert.deepEqual(interrupts, [[`/api/v1/conversations/${child}/turns/${turnId}/interrupt`, false, 'active']])
+})
+
+test('a cloud side chat aborted before its send receipt only interrupts a matching active child turn', async t => {
+  const parentPath = `/api/v1/conversations/${conversationId}`
+  const child = '00000000-0000-4000-8000-000000000506'
+  const childPath = `/api/v1/conversations/${child}`
+  const interruptPath = `${childPath}/turns/${turnId}/interrupt`
+  const running = {
+    ...detail().turns[0], conversation_id: child, idempotency_key: fileId, status: 'running', completed_at: null,
+  }
+  const starting = {
+    turn_id: turnId, task_kind: 'turn', idempotency_key: fileId,
+    input_text: 'Explain this', created_at: running.created_at, message_display: null, attachments: [],
+  }
+  const childDetail = { ...detail(), conversation: { ...conversation(), id: child }, turns: [], messages: [] }
+  const scenarios = [
+    { name: 'deadline after a running turn is accepted', data: { turns: [running] }, interrupts: true },
+    { name: 'manual stop while reading a starting turn receipt', data: { starting_turn: starting }, interrupts: true, duringReceipt: true },
+    { name: 'only completed or unrelated turns', data: {
+      starting_turn: { ...starting, turn_id: messageId, idempotency_key: 'another-request' },
+      turns: [
+        { ...running, status: 'completed', completed_at: running.updated_at },
+        { ...running, id: ownerId, idempotency_key: 'another-running-request', sequence_no: 2 },
+        { ...running, id: messageId, conversation_id: conversationId, sequence_no: 3 },
+      ],
+    }, interrupts: false },
+    { name: 'no accepted submission', data: {}, interrupts: false },
+    { name: 'a different conversation is returned', data: { conversation: conversation(), turns: [running] }, interrupts: false },
+    { name: 'the caller is no longer signed into the account', data: null, interrupts: false },
+  ]
+
+  for (const { name, data, interrupts, duringReceipt } of scenarios) {
+    await t.test(name, async () => {
+      const controller = new AbortController()
+      const reason = duringReceipt ? new DOMException('Stopped', 'AbortError') : new DOMException('Deadline reached', 'TimeoutError')
+      const requests: { path: string; scope?: string; signal?: AbortSignal | null; aborted?: boolean }[] = []
+      const auth = {
+        authorizedRequest: async (path: string, init?: RequestInit, scope?: string) => {
+          requests.push({ path, scope, signal: init?.signal, aborted: init?.signal?.aborted })
+          if (path === `${parentPath}/side-chat`) {
+            return envelope({ conversation_id: child, parent_conversation_id: conversationId, reference: {
+              id: fileId, source_conversation_id: conversationId, source_message_id: messageId,
+              selection_text: 'Excerpt', include_recent_messages: true, source_title: 'Cloud task', recent_messages: [],
+            } })
+          }
+          if (path === `${childPath}/turns`) {
+            assert.equal(JSON.parse(String(init?.body)).idempotency_key, fileId)
+            if (duringReceipt) return new Response(new ReadableStream({
+              pull(stream) {
+                controller.abort(reason)
+                stream.error(reason)
+              },
+            }), { status: 202 })
+            controller.abort(reason)
+            throw reason
+          }
+          if (path === childPath) {
+            if (!data) throw new LinkSenseSessionExpiredError()
+            return envelope({ ...childDetail, ...data })
+          }
+          if (path === interruptPath) return new Response(null, { status: 202 })
+          assert.fail(`Unexpected request ${path}`)
+        },
+      } as unknown as LinkSenseAuthClient
+
+      await assert.rejects(new LinkSenseCloudClient(auth).askSideChat({
+        location: 'cloud', taskId: conversationId, requestId: fileId, accountScope: 'active',
+        source: { messageId, text: 'Excerpt' }, question: 'Explain this',
+      }, controller.signal, () => {}), error => error === reason)
+      assert.deepEqual(requests.map(({ path }) => path),
+        [`${parentPath}/side-chat`, `${childPath}/turns`, childPath, ...(interrupts ? [interruptPath] : [])])
+      assert.ok(requests.every(({ scope }) => scope === 'active'))
+      assert.ok(requests[2].signal instanceof AbortSignal)
+      assert.notEqual(requests[2].signal, controller.signal)
+      assert.equal(requests[2].aborted, false)
+      if (interrupts) assert.equal(requests[3].signal, requests[2].signal)
+    })
+  }
+})
+
 test('cloud side chat submits a reference to the child thread and reads only its own reply', async () => {
+  const signal = AbortSignal.timeout(1_000)
   const child = '00000000-0000-4000-8000-000000000506'
   const reference = '00000000-0000-4000-8000-000000000507'
   const calls: string[] = []
@@ -737,6 +848,7 @@ test('cloud side chat submits a reference to the child thread and reads only its
       }
       assert.ok(path.startsWith(`/api/v1/conversations/${child}`))
       if (path.endsWith('/attachments')) {
+        assert.equal(init?.signal, signal)
         assert.equal(init?.method, 'POST')
         assert.ok(init?.body instanceof FormData)
         const file = init.body.get('file')
@@ -783,7 +895,7 @@ test('cloud side chat submits a reference to the child thread and reads only its
     location: 'cloud', taskId: conversationId, requestId: fileId, accountScope: 'active',
     source: { messageId, text: 'The source excerpt' }, question: 'Explain this',
     attachments: [{ type: 'image', name: 'screen.png', mime_type: 'image/png', data: 'QUJD' }],
-  }, AbortSignal.timeout(1_000), text => updates.push(text))
+  }, signal, text => updates.push(text))
   assert.equal(result, 'Finished.')
   assert.deepEqual(updates, ['Finished.'])
   assert.deepEqual(calls, [

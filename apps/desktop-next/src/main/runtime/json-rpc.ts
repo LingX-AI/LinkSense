@@ -11,7 +11,6 @@ export class JsonRpcProcess {
     {
       resolve: (v: ObjectValue) => void
       reject: (e: Error) => void
-      timer: ReturnType<typeof setTimeout>
     }
   >()
   private failure: Error | null = null
@@ -44,8 +43,6 @@ export class JsonRpcProcess {
       }
       const pending = this.pending.get(message.id as number)
       if (!pending) return
-      this.pending.delete(message.id as number)
-      clearTimeout(pending.timer)
       if (message.error)
         pending.reject(
           new Error(
@@ -58,11 +55,7 @@ export class JsonRpcProcess {
     const fail = (error: Error) => {
       if (this.failure) return
       this.failure = error
-      for (const p of this.pending.values()) {
-        clearTimeout(p.timer)
-        p.reject(error)
-      }
-      this.pending.clear()
+      for (const p of this.pending.values()) p.reject(error)
       this.onExit(error)
     }
     this.child.on('error', fail)
@@ -74,17 +67,21 @@ export class JsonRpcProcess {
     if (!this.failure && this.child.stdin.writable)
       this.child.stdin.write(`${JSON.stringify(value)}\n`)
   }
-  request(method: string, params: unknown = {}, timeoutMs = 60_000): Promise<ObjectValue> {
-    if (this.failure) return Promise.reject(this.failure)
+  async request(method: string, params: unknown = {}, signal = AbortSignal.timeout(60_000)): Promise<ObjectValue> {
+    if (this.failure) throw this.failure
+    signal.throwIfAborted()
     const id = ++this.counter
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new Error(`${method} timed out`))
-      }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
-      this.send({ id, method, params })
-    })
+    const abort = () => this.pending.get(id)?.reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      return await new Promise<ObjectValue>((resolve, reject) => {
+        this.pending.set(id, { resolve, reject })
+        this.send({ id, method, params })
+      })
+    } finally {
+      this.pending.delete(id)
+      signal.removeEventListener('abort', abort)
+    }
   }
   close() {
     this.child.stdin.end()

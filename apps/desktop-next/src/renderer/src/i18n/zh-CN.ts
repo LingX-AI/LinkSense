@@ -15,6 +15,7 @@ export const zhCN: Messages = {
     question: "问一个简短的问题",
     unsupported: "当前 Agent 不支持侧聊。",
     failed: "侧聊未能完成，请重试。",
+    timeout: "侧聊请求超时。",
     attachFiles: "添加文件或图片",
     attachFolder: "添加文件夹",
     commands: "斜杠命令",

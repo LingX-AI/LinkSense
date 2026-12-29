@@ -4,6 +4,7 @@ import { ArrowUp, Forward, MessagesSquare, Square, X } from 'lucide-react'
 import {
   sideChatHistoryLimit,
   sideChatReplyLimit,
+  type SideChatResult,
   type SideChatAttachment,
   type SideChatHistory,
   type SideChatTarget,
@@ -30,15 +31,14 @@ import { Button, IconButton } from '@/components/ui/button'
 import { AnimatePresence, motion } from 'motion/react'
 import { motionTransition } from '@/lib/motion'
 
-interface SideTurn {
+type SideTurn = {
   id: string
   question: string
   attachments: AttachmentDraft[]
   reply: string
-  state: 'running' | 'done' | 'failed' | 'stopped'
   created_at: string
   duration_ms?: number
-}
+} & ({ state: 'running' } | SideChatResult)
 
 const ignoreEdit = async () => false
 const ignoreMessage = () => undefined
@@ -105,6 +105,7 @@ export function SideChatPanel({
   const setQuestion = (question: string) => setDraft(current => ({ ...current, question }))
   const [turns, setTurns] = useState<SideTurn[]>([])
   const running = useRef<string | null>(null)
+  const hasNextDraft = useRef(false)
   const input = useRef<HTMLElement>(null)
   const composerRef = useRef<HTMLFormElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -126,6 +127,9 @@ export function SideChatPanel({
     dismissNotice,
   } = useComposerAttachments({ inputRef: input })
 
+  useLayoutEffect(() => {
+    hasNextDraft.current = pending && Boolean(question || attachments.length || preparing)
+  }, [pending, question, attachments.length, preparing])
   useLayoutEffect(() => {
     if (!hidden) input.current?.focus({ preventScroll: true })
   }, [hidden])
@@ -158,10 +162,6 @@ export function SideChatPanel({
   function stop() {
     const requestId = running.current
     if (!requestId) return
-    running.current = null
-    setTurns(current => current.map(turn => turn.id === requestId ? {
-      ...turn, state: 'stopped', duration_ms: Math.max(0, Date.now() - Date.parse(turn.created_at)),
-    } : turn))
     void window.linksense.stopSideChat(requestId).catch(() => undefined)
   }
 
@@ -216,6 +216,7 @@ export function SideChatPanel({
     setTurns(current => [...current, {
       id: requestId, question: text, attachments: outgoing, reply: '', state: 'running', created_at: createdAt,
     }])
+    let result: SideChatResult
     try {
       const request = {
         requestId,
@@ -223,22 +224,19 @@ export function SideChatPanel({
         attachments: sideChatAttachments(outgoing),
         ...target,
       }
-      const reply = await window.linksense.askSideChat(request.location === 'local'
+      result = await window.linksense.askSideChat(request.location === 'local'
         ? { ...request, question, mentions, history } : request)
-      if (running.current === requestId)
-        setTurns(current => current.map(turn => turn.id === requestId ? {
-          ...turn, reply, state: 'done', duration_ms: Math.max(0, Date.now() - Date.parse(turn.created_at)),
-        } : turn))
     } catch {
-      if (running.current === requestId) {
-        setTurns(current => current.map(turn => turn.id === requestId ? {
-          ...turn, state: 'failed', duration_ms: Math.max(0, Date.now() - Date.parse(turn.created_at)),
-        } : turn))
-        setDraft(current => current.question ? current : draft)
-        restoreAttachments(outgoing)
-      }
-    } finally {
-      if (running.current === requestId) running.current = null
+      result = { state: 'failed' }
+    }
+    if (running.current !== requestId) return
+    running.current = null
+    setTurns(current => current.map(turn => turn.id === requestId ? {
+      ...turn, ...result, duration_ms: Math.max(0, Date.now() - Date.parse(turn.created_at)),
+    } : turn))
+    if (result.state === 'failed' && !hasNextDraft.current) {
+      setDraft(draft)
+      restoreAttachments(outgoing)
     }
   }
 
@@ -273,6 +271,7 @@ export function SideChatPanel({
             parts: turn.reply ? [{ type: 'text', text: turn.reply }] : [],
             duration_ms: turn.duration_ms ?? null,
           }
+          if (turn.state === 'failed' && turn.errorCode) assistantMessage.parts.push({ type: 'error', message: turn.errorCode })
           const extraActions = turn.reply.trim() && turn.state !== 'running' && onBringToMain ? (
             <Button bare type="button" className="msg-action msg-action-wide"
               onClick={() => onBringToMain(turn.reply.trim())}>

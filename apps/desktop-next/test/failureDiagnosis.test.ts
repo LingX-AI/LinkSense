@@ -66,6 +66,12 @@ test('unknown failures keep the raw message and offer a retry hint', () => {
     'translated:settings.localProviders.connectionInterrupted')
 })
 
+test('a side-chat timeout has a specific localized reason and can be retried', () => {
+  const timeout = diagnoseFailure('SIDE_CHAT_TIMEOUT')
+  assert.equal(timeout.key, 'conversationActions.timeout')
+  assert.equal(timeout.recovery, 'retry')
+})
+
 test('recovery categories map to suggestion keys', () => {
   assert.equal(failureSuggestionKey('models'), 'chat.failure.suggestionModels')
   assert.equal(failureSuggestionKey('retry'), 'chat.failure.suggestionRetry')

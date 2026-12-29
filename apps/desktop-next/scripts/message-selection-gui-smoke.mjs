@@ -49,7 +49,7 @@ try {
   const later = new Date(Date.parse(now) + 1000).toISOString()
   const longPrompt = [longProse, longToken, 'Short quote text'].map(text => '> ' + text).join('\n\n')
   insert.run('long-quote-user', task.id, 'user', 'codex', JSON.stringify([{ type: 'text', text: longPrompt }]), 'done', later)
-  insert.run('long-quote-assistant', task.id, 'assistant', 'codex',
+  insert.run('01ARZ3NDEKTSV4RRFFQ69G5FAV', task.id, 'assistant', 'codex',
     JSON.stringify([{ type: 'text', text: 'Long side-chat source reply with 中文 and an unbroken token ' + 'Z'.repeat(900) }]), 'done', later)
   database.close()
 
@@ -311,6 +311,55 @@ try {
   const side = page.getByRole('complementary', { name: 'Side chat', exact: true })
   await side.locator('.side-chat-composer .sent-quote').waitFor()
   await quoteBounds(side.locator('.side-chat-composer'), 'side-chat composer')
+
+  // Expire the real side-chat deadline immediately, before any provider is needed.
+  await app.evaluate(() => {
+    const timeout = AbortSignal.timeout
+    AbortSignal.timeout = ms => {
+      if (ms !== 300_000) return timeout.call(AbortSignal, ms)
+      AbortSignal.timeout = timeout
+      return AbortSignal.abort(new DOMException('Deadline reached', 'TimeoutError'))
+    }
+  })
+  const question = side.locator('.side-chat-composer').getByRole('textbox')
+  await question.fill('Which file?')
+  await question.evaluate(input => {
+    const clipboardData = new DataTransfer()
+    const pixels = document.createElement('canvas')
+    pixels.width = pixels.height = 1
+    const image = Uint8Array.from(atob(pixels.toDataURL().split(',')[1]), c => c.charCodeAt(0))
+    clipboardData.items.add(new File([image], 'question.png', { type: 'image/png' }))
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  const attached = side.getByRole('button', { name: 'Remove question.png' })
+  await attached.waitFor()
+  await question.press('Enter')
+  await side.getByText('The side chat request timed out.', { exact: true }).waitFor()
+  assert.equal(await side.getByRole('alert').count(), 1)
+  assert.equal(await question.innerText(), 'Which file?')
+  await attached.waitFor()
+
+  // A Stop click in transit must not replace a deadline that fired first.
+  await app.evaluate(({ ipcMain }) => {
+    let finish
+    ipcMain.removeHandler('side-chat:ask')
+    ipcMain.handle('side-chat:ask', (event, { requestId }) => new Promise(resolve => {
+      finish = resolve
+      event.sender.send('side-chat:reply', { requestId, text: 'Partial answer' })
+    }))
+    ipcMain.removeHandler('side-chat:stop')
+    ipcMain.handle('side-chat:stop', () => finish({ state: 'failed', errorCode: 'SIDE_CHAT_TIMEOUT' }))
+  })
+  await question.press('Enter')
+  const partial = side.locator('.side-chat-turn').filter({ hasText: 'Partial answer' })
+  await partial.waitFor()
+  await attached.waitFor({ state: 'detached' })
+  await question.fill('Another question')
+  await side.locator('.send.stop').click()
+  await side.locator('.side-chat-turn[aria-busy="false"]').filter({ hasText: 'Partial answer' }).waitFor()
+  assert.equal(await partial.getByText('The side chat request timed out.', { exact: true }).count(), 1)
+  assert.equal(await question.innerText(), 'Another question')
+  assert.equal(await attached.count(), 0, 'A timeout must not add the previous attachment to a new draft')
 
   const piTask = await page.evaluate(async () =>
     window.linksense.request('task.create', { title: 'Pi quote fixture', project_id: null }))

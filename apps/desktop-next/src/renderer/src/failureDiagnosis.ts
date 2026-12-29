@@ -1,5 +1,6 @@
 import { knownAgentFailure } from './localAgentPresentation.ts'
 import { splitFailureMessage } from '../../shared/failure-message.ts'
+import { sideChatTimeoutCode } from '../../shared/side-chat.ts'
 
 export type FailureRecovery = 'models' | 'retry' | 'setup'
 
@@ -29,6 +30,8 @@ export function diagnoseFailure(message: string): FailureDiagnosis {
         : known.actions.includes('retry') ? 'retry' : 'setup',
     }
   }
+  if (code === sideChatTimeoutCode)
+    return { key: 'conversationActions.timeout', code, detail: detail || raw, message: raw, recovery: 'retry' }
   if (code === 'CLAUDE_EFFORT_NOT_APPLIED')
     return { key: 'chat.model.save', code, detail: detail || raw, message: raw, recovery: 'retry' }
   if (code === 'CONTEXT_COMPACTION_UNAVAILABLE')

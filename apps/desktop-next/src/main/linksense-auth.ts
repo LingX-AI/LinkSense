@@ -25,6 +25,7 @@ import type {
   LinkSenseConnectionState,
 } from '../shared/linksense'
 import { inspectLinkSenseInstance } from './linksense-instance.ts'
+import { waitWithSignal } from './wait-with-signal.ts'
 import {
   LinkSenseSessionStore,
   type StoredLinkSenseSession,
@@ -146,6 +147,7 @@ async function readJson(response: Response): Promise<unknown> {
 
 export class LinkSenseAuthClient {
   private stored: StoredLinkSenseSession | null = null
+  private readonly refreshes = new WeakMap<StoredLinkSenseSession, Promise<void>>()
   private descriptor: DesktopInstanceDescriptor | null = null
   private user: AuthUser | null = null
   private accessToken: string | null = null
@@ -454,11 +456,23 @@ export class LinkSenseAuthClient {
     return refreshToken
   }
 
-  private async refreshAccessToken(): Promise<void> {
+  private async refreshAccessToken(signal?: AbortSignal | null): Promise<void> {
     const stored = this.stored
     if (!stored) throw new LinkSenseSessionExpiredError()
+    signal?.throwIfAborted()
+    // The server rotates the cookie. Cancel only this caller's wait, never a shared rotation.
+    let refresh = this.refreshes.get(stored)
+    if (!refresh) {
+      refresh = this.rotateAccessToken(stored).finally(() => this.refreshes.delete(stored))
+      this.refreshes.set(stored, refresh)
+    }
+    return signal ? waitWithSignal(refresh, signal) : refresh
+  }
+
+  private async rotateAccessToken(stored: StoredLinkSenseSession): Promise<void> {
     const response = await this.fetcher(new URL('/api/v1/auth/refresh', stored.origin), {
       method: 'POST',
+      signal: AbortSignal.timeout(30_000),
       headers: {
         ...desktopHeaders(),
         cookie: `${REFRESH_COOKIE}=${stored.refreshToken}`,
@@ -483,17 +497,17 @@ export class LinkSenseAuthClient {
     if (this.stored !== stored) throw new LinkSenseSessionExpiredError()
     const rotated = refreshTokenFrom(response.headers)
     if (rotated) {
-      this.stored = { ...stored, refreshToken: rotated }
-      const next = this.stored
-      await this.store.save(next)
-      if (this.stored !== next) throw new LinkSenseSessionExpiredError()
+      // Keep the same refresh key until the rotated credential is durable.
+      stored.refreshToken = rotated
+      await this.store.save(stored)
+      if (this.stored !== stored) throw new LinkSenseSessionExpiredError()
     }
     this.user = session.user
     this.accessToken = session.access_token
     this.accessExpiresAt = Date.parse(session.access_token_expires_at)
   }
 
-  private async ensureAccessToken(): Promise<void> {
+  private async ensureAccessToken(signal?: AbortSignal | null): Promise<void> {
     if (!this.stored) throw new LinkSenseSessionExpiredError()
     if (
       this.accessToken &&
@@ -501,7 +515,7 @@ export class LinkSenseAuthClient {
     ) {
       return
     }
-    await this.refreshAccessToken()
+    await this.refreshAccessToken(signal)
   }
 
   private async authorizedRequestInternal(pathname: string, init: RequestInit = {}, scope?: string): Promise<Response> {
@@ -511,7 +525,7 @@ export class LinkSenseAuthClient {
       init.signal?.throwIfAborted()
     }
     assertScope()
-    await this.ensureAccessToken()
+    await this.ensureAccessToken(init.signal)
     const stored = this.stored
     if (!stored || !this.accessToken) throw new LinkSenseSessionExpiredError()
     const request = () => {
@@ -530,7 +544,7 @@ export class LinkSenseAuthClient {
     let response = await request()
     if (response.status === 401 || (response.status === 403 && scope === undefined)) {
       assertScope()
-      await this.refreshAccessToken()
+      await this.refreshAccessToken(init.signal)
       response = await request()
     }
     return response

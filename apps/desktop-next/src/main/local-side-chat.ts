@@ -56,20 +56,15 @@ export async function runLocalSideChat(
       ...(mainChatToolUrl && { LINKSENSE_SIDE_CHAT_MCP_URL: mainChatToolUrl }),
     },
   )
-  const abort = () => opened.close()
-  signal.addEventListener('abort', abort, { once: true })
-  if (signal.aborted) abort()
   try {
-    await opened.request('session.open', { cwd, config: { model: input.model, thought_level: input.effort } })
-    signal.throwIfAborted()
-    await opened.request('turn.start', { input: sideChatPromptBlocks(text, input.attachments ?? []) }, 300_000)
+    await opened.request('session.open', { cwd, config: { model: input.model, thought_level: input.effort } }, signal)
+    await opened.request('turn.start', { input: sideChatPromptBlocks(text, input.attachments ?? []) }, signal)
     signal.throwIfAborted()
     const result = reply().trim()
     if (!result) throw new Error('SIDE_CHAT_EMPTY_REPLY')
     return result
   } finally {
     clearTimeout(reportTimer)
-    signal.removeEventListener('abort', abort)
     opened.close()
   }
 }

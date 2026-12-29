@@ -412,15 +412,8 @@ export class LinkSenseCloudClient {
   }
 
   async get(conversationId: string, scope?: string, signal?: AbortSignal, historyWindow?: { aroundTurn?: number }): Promise<LinkSenseCloudDetail> {
-    const id = UUID.parse(conversationId)
-    const aroundTurn = historyWindow?.aroundTurn
-    const query = aroundTurn === undefined ? '' : `?around_turn=${aroundTurn}`
-    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}${query}`, { signal }, scope)
-    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
-    const detail = conversationDetailSchema.parse(
-      envelopeSchema.parse(await readJson(response)).data,
-    )
-    if (detail.conversation.id !== id) throw new Error('Invalid conversation detail')
+    const detail = await this.readConversationDetail(conversationId, scope, signal, historyWindow?.aroundTurn)
+    const id = detail.conversation.id
     const usage = detail.model_context_usage
     const breakdown = usage && contextBreakdownSchema.safeParse({
       inputTokens: usage.input_tokens,
@@ -476,6 +469,18 @@ export class LinkSenseCloudClient {
       } : null,
       lastEventId: detail.last_event_id ?? null,
     }
+  }
+
+  private async readConversationDetail(
+    conversationId: string, scope?: string, signal?: AbortSignal, aroundTurn?: number,
+  ): Promise<z.infer<typeof conversationDetailSchema>> {
+    const id = UUID.parse(conversationId)
+    const query = aroundTurn === undefined ? '' : `?around_turn=${aroundTurn}`
+    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}${query}`, { signal }, scope)
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    const detail = conversationDetailSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+    if (detail.conversation.id !== id) throw new Error('Invalid conversation detail')
+    return detail
   }
 
   async exportHistory(conversationId: string, accountScope: string): Promise<LinkSenseCloudDetail> {
@@ -568,6 +573,7 @@ export class LinkSenseCloudClient {
           name,
           await openAsBlob(attachment.path),
           accountScope,
+          signal,
         )
         continue
       }
@@ -581,23 +587,27 @@ export class LinkSenseCloudClient {
         `image-${randomUUID().slice(0, 8)}.${extension}`,
         new Blob([bytes], { type: attachment.mime_type }),
         accountScope,
+        signal,
       )
     }
     const requestText = (question || attachments.map(attachment => attachment.name).join(', ')).slice(0, 20_000)
     if (!requestText) throw new Error('SIDE_CHAT_EMPTY')
-    const submitted = await this.auth.authorizedRequest(`/api/v1/conversations/${childId}/turns`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, signal,
-      body: JSON.stringify({
-        idempotency_key: requestId,
-        message_display: { kind: 'conversation_reference', reference_id: side.reference.id, request: requestText },
-      }),
-    }, accountScope)
-    if (submitted.status !== 202) throw new Error('SIDE_CHAT_SEND_FAILED')
-    const { turn_id: turnId } = sendReceiptSchema.parse(envelopeSchema.parse(await readJson(submitted)).data)
-    const reply = (detail: LinkSenseCloudDetail) => detail.messages.filter(message => message.turn_id === turnId && message.role === 'assistant')
-      .map(message => message.content_text).join('\n\n').slice(0, sideChatReplyLimit)
-    const terminal = (detail: LinkSenseCloudDetail) => detail.turns.find(turn => turn.id === turnId && turn.status !== 'running')
+    signal.throwIfAborted()
+    let acceptedTurnId: string | undefined
     try {
+      const submitted = await this.auth.authorizedRequest(`/api/v1/conversations/${childId}/turns`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, signal,
+        body: JSON.stringify({
+          idempotency_key: requestId,
+          message_display: { kind: 'conversation_reference', reference_id: side.reference.id, request: requestText },
+        }),
+      }, accountScope)
+      if (submitted.status !== 202) throw new Error('SIDE_CHAT_SEND_FAILED')
+      const { turn_id: turnId } = sendReceiptSchema.parse(envelopeSchema.parse(await readJson(submitted)).data)
+      acceptedTurnId = turnId
+      const reply = (detail: LinkSenseCloudDetail) => detail.messages.filter(message => message.turn_id === turnId && message.role === 'assistant')
+        .map(message => message.content_text).join('\n\n').slice(0, sideChatReplyLimit)
+      const terminal = (detail: LinkSenseCloudDetail) => detail.turns.find(turn => turn.id === turnId && turn.status !== 'running')
       let detail = await this.get(childId, accountScope, signal)
       if (!terminal(detail)) {
         let text = reply(detail)
@@ -630,7 +640,23 @@ export class LinkSenseCloudClient {
       if (!text) throw new Error('SIDE_CHAT_EMPTY_REPLY')
       return text
     } finally {
-      if (signal.aborted) await this.interrupt(childId, turnId, accountScope).catch(() => undefined)
+      if (signal.aborted) {
+        const cleanupSignal = AbortSignal.timeout(5_000)
+        try {
+          let turnToInterrupt = acceptedTurnId
+          if (!turnToInterrupt) {
+            // The server can accept the turn before the client receives its ID.
+            const detail = await this.readConversationDetail(childId, accountScope, cleanupSignal)
+            const turn = detail.turns.find(item => item.conversation_id === childId && item.idempotency_key === requestId)
+            if (turn?.status === 'running') turnToInterrupt = turn.id
+            else if (!turn && detail.starting_turn?.idempotency_key === requestId)
+              turnToInterrupt = detail.starting_turn.turn_id
+          }
+          if (turnToInterrupt) await this.interrupt(childId, turnToInterrupt, accountScope, cleanupSignal)
+        } catch {
+          // The request's original failure takes precedence over best-effort cleanup.
+        }
+      }
     }
   }
 
@@ -735,13 +761,14 @@ export class LinkSenseCloudClient {
     filename: string,
     data: Blob,
     scope?: string,
+    signal?: AbortSignal,
   ): Promise<LinkSenseCloudFile> {
     const id = UUID.parse(conversationId)
     const form = new FormData()
     form.append('file', data, filename)
     const response = await this.auth.authorizedRequest(
       `/api/v1/conversations/${id}/attachments`,
-      { method: 'POST', body: form }, scope,
+      { method: 'POST', body: form, signal }, scope,
     )
     if (response.status !== 201) {
       throw new Error(errorMessage(response.status, await readError(response)))
@@ -798,7 +825,7 @@ export class LinkSenseCloudClient {
     )
   }
 
-  async interrupt(conversationId: string, turnId: string, scope?: string): Promise<void> {
+  async interrupt(conversationId: string, turnId: string, scope?: string, signal?: AbortSignal): Promise<void> {
     const conversation = UUID.parse(conversationId)
     const turn = UUID.parse(turnId)
     const response = await this.auth.authorizedRequest(
@@ -807,6 +834,7 @@ export class LinkSenseCloudClient {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: '{}',
+        signal,
       }, scope,
     )
     if (response.status !== 202) {

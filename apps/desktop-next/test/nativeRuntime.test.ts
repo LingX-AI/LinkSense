@@ -21,6 +21,17 @@ test('full duplex RPC dispatches server requests even when their IDs collide wit
   }
 })
 
+test('the side-chat deadline rejects a pending RPC with its original reason', async t => {
+  const rpc = new JsonRpcProcess(process.execPath, ['-e', 'process.stdin.resume()'], () => {}, () => {})
+  t.after(() => rpc.close())
+  const controller = new AbortController()
+  const pending = rpc.request('turn.start', {}, controller.signal)
+  const timeout = new DOMException('Side chat timed out', 'TimeoutError')
+  controller.abort(timeout)
+  await assert.rejects(pending, error => error === timeout)
+  await assert.rejects(rpc.request('session.open', {}, controller.signal), error => error === timeout)
+})
+
 test('provider process exit rejects subsequent requests instead of hanging', async () => {
   let finish!: () => void
   const exited = new Promise<void>((resolve) => {

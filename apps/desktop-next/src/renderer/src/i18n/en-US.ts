@@ -14,6 +14,7 @@ export const enUS = {
     question: "Ask a quick question",
     unsupported: "This agent does not support side chat.",
     failed: "Couldn't finish the side chat. Try again.",
+    timeout: "The side chat request timed out.",
     attachFiles: "Attach files or photos",
     attachFolder: "Attach a folder",
     commands: "Slash commands",
