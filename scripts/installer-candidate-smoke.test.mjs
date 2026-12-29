@@ -56,7 +56,7 @@ test("a native OCI candidate can only be pulled by its verified digest on loopba
   await assert.rejects(candidateRegistry(root, ["api"], "amd64"), /digest/u)
 })
 
-for (const name of ["migrate", "runner"]) {
+for (const name of ["migrate", "runner", "worker"]) {
   test(`the source installer serves its own ${name} image by digest`, async t => {
     const { root, blob, index } = await layout(t, name)
     const config = await blob({ os: "linux", architecture: "amd64" }, "config.v1+json")

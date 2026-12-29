@@ -246,6 +246,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(build.run, /Dockerfile\.api/u)
   assert.match(build.run, /build migrate deploy\/docker\/Dockerfile\.api --target migration/u)
   assert.match(build.run, /build runner deploy\/docker\/Dockerfile\.runner --target controller/u)
+  assert.match(build.run, /build worker deploy\/docker\/Dockerfile\.runner --target worker\s*$/mu)
   for (const variable of ["LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY", "LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN"]) {
     assert.equal(build.env[variable], "${{ vars." + variable + " }}")
     assert.ok(build.run.includes("--build-arg " + variable))

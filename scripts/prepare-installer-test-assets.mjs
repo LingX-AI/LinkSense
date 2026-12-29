@@ -10,7 +10,7 @@ import { parseEnvironment } from "./release-installation-smoke.mjs"
 const root = path.resolve(import.meta.dirname, "..")
 const sha256 = value => createHash("sha256").update(value).digest("hex")
 
-export const installerImages = ["api", "migrate", "runner", "web", "docling"]
+export const installerImages = ["api", "migrate", "runner", "worker", "web", "docling"]
 
 export async function prepareInstallerTestAssets(publishedDirectory, outputDirectory, sourceSha, localImages) {
   assert.match(sourceSha, /^[0-9a-f]{40}$/u)

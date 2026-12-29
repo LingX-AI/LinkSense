@@ -8,7 +8,7 @@ on:
         required: false
         type: string
       source_images:
-        description: Build API, migrations, Runner controller, Web and Full Docling from source on Ubuntu
+        description: Build API, migrations, Runner controller and Worker, Web and Full Docling from source on Ubuntu
         default: false
         type: boolean
       manager:
@@ -160,12 +160,13 @@ jobs:
               --output "type=oci,tar=false,dest=$RUNNER_TEMP/oci/$1" .
           }
           mkdir "$RUNNER_TEMP/oci"
-          # API startup requires this revision's schema and World initialization program.
+          # API startup needs matching migrations and World init. Runner probes the Worker's turn contract.
           test -n "$LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY" && test -n "$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN" || exit 1
           build api deploy/docker/Dockerfile.api
           build migrate deploy/docker/Dockerfile.api --target migration
           build runner deploy/docker/Dockerfile.runner --target controller \
             --build-arg LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY --build-arg LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN
+          build worker deploy/docker/Dockerfile.runner --target worker
           build web deploy/docker/Dockerfile.web
           if [ "$EDITION" = full ]; then
             upstream=$(jq -er .upstream <<< "$DOCLING_PLAN")
