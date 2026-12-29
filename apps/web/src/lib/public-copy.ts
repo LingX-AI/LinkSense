@@ -1,10 +1,9 @@
-import { modelGatewayErrorMessages } from "@linksense/shared"
-import { z } from "zod"
+import {
+  modelGatewayErrorMessages,
+  readModelGatewayFailure,
+} from "@linksense/shared"
 
 const internalPlatformNamePattern = /codex/iu
-const gatewayErrorSchema = z.object({
-  error: z.object({ code: z.string() }),
-})
 
 export function containsInternalPlatformName(value: string): boolean {
   return internalPlatformNamePattern.test(value)
@@ -31,16 +30,8 @@ export function getPublicRuntimeMessage(
         const json: unknown = JSON.parse(
           message.slice(jsonStart >= 0 ? jsonStart : 0)
         )
-        const parsed = gatewayErrorSchema.safeParse(json)
-        if (
-          parsed.success &&
-          Object.hasOwn(modelGatewayErrorMessages, parsed.data.error.code)
-        ) {
-          return (
-            translate?.(`errors.modelGateway.${parsed.data.error.code}`) ??
-            fallback
-          )
-        }
+        const code = readModelGatewayFailure(json)
+        if (code) return translate?.(`errors.modelGateway.${code}`) ?? fallback
       } catch {
         // Historical runtime messages can contain truncated JSON bodies.
       }

@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { modelGatewayErrorMessages } from "@linksense/shared"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -9,6 +10,23 @@ import {
 } from "@/lib/public-copy"
 
 describe("public copy safeguards", () => {
+  it("distinguishes local and upstream context limits in stored errors", () => {
+    const label = (message: string) =>
+      getPublicRuntimeMessage(
+        JSON.stringify({
+          response: { error: { code: "context_length_exceeded", message } },
+        }),
+        "fallback",
+        (key) => key
+      )
+    expect(label(modelGatewayErrorMessages.model_request_context_exceeded)).toBe(
+      "errors.modelGateway.model_request_context_exceeded"
+    )
+    expect(label("private provider message")).toBe(
+      "errors.modelGateway.context_length_exceeded"
+    )
+  })
+
   it.each(["Codex", "codex", "CodeX", "CODEX_TURN_FAILED"])(
     "detects the internal platform name in %s",
     (value) => {

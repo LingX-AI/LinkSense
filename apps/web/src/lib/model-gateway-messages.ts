@@ -2,6 +2,10 @@ import type { Locale, ModelGatewayFailureCode } from "@linksense/shared"
 
 export const modelGatewayMessages = {
   "zh-CN": {
+    model_request_context_exceeded:
+      "当前会话内容超出可用上下文，本次请求未发送给模型。请缩短输入或新建任务。",
+    context_length_exceeded:
+      "模型返回了上下文超限错误。请缩短输入、新建任务或选择上下文更长的模型。",
     sensitive_data_protection_blocked:
       "本地模型暂时无法继续处理，任务已停止。请确认本地模型可用后继续。",
     model_provider_error:
@@ -30,6 +34,10 @@ export const modelGatewayMessages = {
       "隐私脱敏策略拦截了本次请求，因为其中包含当前策略不允许发送的值。请调整内容或设置后再继续。",
   },
   "en-US": {
+    model_request_context_exceeded:
+      "This conversation exceeds the available context. The request was not sent to the model. Shorten your input or start a new task.",
+    context_length_exceeded:
+      "The model reported that its context limit was exceeded. Shorten your input, start a new task, or choose a model with a larger context window.",
     sensitive_data_protection_blocked:
       "The task stopped because a local model could not continue. Check that a local model is available before continuing.",
     model_provider_error:
@@ -58,6 +66,10 @@ export const modelGatewayMessages = {
       "Privacy masking blocked this request because it contains a value the current policy does not allow. Adjust the content or settings before continuing.",
   },
   "es-ES": {
+    model_request_context_exceeded:
+      "Esta conversación supera el contexto disponible. La solicitud no se envió al modelo. Acorta el mensaje o inicia una tarea nueva.",
+    context_length_exceeded:
+      "El modelo indicó que se superó su límite de contexto. Acorta el mensaje, inicia una tarea nueva o elige un modelo con más contexto.",
     sensitive_data_protection_blocked:
       "La tarea se detuvo porque el modelo local no pudo continuar. Comprueba que haya un modelo local disponible.",
     model_provider_error:
@@ -86,6 +98,10 @@ export const modelGatewayMessages = {
       "El enmascaramiento de privacidad bloqueó esta solicitud porque contiene un valor que la política actual no permite. Ajusta el contenido o la configuración antes de continuar.",
   },
   "pt-BR": {
+    model_request_context_exceeded:
+      "A conversa excede o contexto disponível. A solicitação não foi enviada ao modelo. Encurte a mensagem ou inicie uma nova tarefa.",
+    context_length_exceeded:
+      "O modelo informou que o limite de contexto foi excedido. Encurte a mensagem, inicie uma nova tarefa ou escolha um modelo com mais contexto.",
     sensitive_data_protection_blocked:
       "A tarefa foi interrompida porque o modelo local não conseguiu continuar. Verifique se há um modelo local disponível.",
     model_provider_error:
@@ -114,6 +130,10 @@ export const modelGatewayMessages = {
       "O mascaramento de privacidade bloqueou esta solicitação porque ela contém um valor que a política atual não permite. Ajuste o conteúdo ou as configurações antes de continuar.",
   },
   "fr-FR": {
+    model_request_context_exceeded:
+      "Cette conversation dépasse le contexte disponible. La demande n’a pas été envoyée au modèle. Raccourcissez votre message ou démarrez une nouvelle tâche.",
+    context_length_exceeded:
+      "Le modèle signale un dépassement de sa limite de contexte. Raccourcissez votre message, démarrez une nouvelle tâche ou choisissez un modèle offrant plus de contexte.",
     sensitive_data_protection_blocked:
       "La tâche s’est arrêtée car le modèle local ne pouvait pas continuer. Vérifiez qu’un modèle local est disponible.",
     model_provider_error:
@@ -142,6 +162,10 @@ export const modelGatewayMessages = {
       "Le masquage de confidentialité a bloqué cette requête car elle contient une valeur que la politique actuelle n’autorise pas. Modifiez le contenu ou les paramètres avant de continuer.",
   },
   "ja-JP": {
+    model_request_context_exceeded:
+      "会話が利用可能なコンテキストの上限を超えたため、リクエストはモデルに送信されませんでした。入力を短くするか、新しいタスクを開始してください。",
+    context_length_exceeded:
+      "モデルからコンテキストの上限を超えたとの応答がありました。入力を短くするか、新しいタスクを開始するか、上限の大きいモデルを選択してください。",
     sensitive_data_protection_blocked:
       "ローカルモデルで続行できなかったため、タスクが停止しました。利用可能なローカルモデルを確認してください。",
     model_provider_error:
