@@ -111,10 +111,11 @@ LinkSense 自有代码采用 [CPAL-1.0](./LICENSE) 许可。内部部署、署�
 
 ## 加入用户群
 
-<img src="./docs/brand/wechat-group-2027-01-04.png" alt="LinkSense 用户群二维码" width="400">
+用微信扫描下方二维码即可加入 LinkSense 用户群。
 
-该二维码 7 天内有效。过期或无法入群时，请发送邮件至
-[hello@linksense.org](mailto:hello@linksense.org) 获取最新入群方式。
+<img src="./docs/brand/wechat-group.jpg" alt="LinkSense 用户群二维码" width="396">
+
+如无法入群，请发邮件至 [hello@linksense.org](mailto:hello@linksense.org)。
 
 ## 致谢
 
