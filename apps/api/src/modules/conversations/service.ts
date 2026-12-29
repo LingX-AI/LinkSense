@@ -11,6 +11,7 @@ import {
   type RunnerStartResult,
 } from "@linksense/shared";
 import { settleCancelledAutomationPending, monitoringInstructionsForStart } from "../automations/monitoring.js";
+import type { SystemService, TurnExecutionSettings } from "../system/service.js";
 import { projectInteractiveTaskState } from "./interactive-task-state.js";
 import { prepareTaskReferences } from "./task-references.js";
 import { indexStopHookSupersededAssistantMessageIds } from "./message-visibility.js";
@@ -141,7 +142,6 @@ import {
   type WordAnnotation,
   type RuntimeMcpServer,
   type RunnerCodexGoal,
-  type ResolvedExecutionConcurrencySettings,
   type ThreadGoal,
 } from "@linksense/shared";
 import type { ApplicationTaskMetadata } from "../applications/service.js";
@@ -755,9 +755,7 @@ type StartedRunnerTurn = RunnerStartResult & {
   forkedFromId?: string | undefined;
 };
 
-export type ExecutionConcurrencySettingsReader = {
-  resolveExecutionConcurrencySettings(): Promise<ResolvedExecutionConcurrencySettings>;
-};
+export type TurnSettingsReader = Pick<SystemService, "resolveTurnExecutionSettings">;
 
 type ConversationDetailEventRow = {
   id: string;
@@ -796,7 +794,7 @@ export class ConversationService {
     private readonly modelRuntimeSettings?: ModelRuntimeSettingsReader,
     private readonly applicationResolver?: ConversationApplicationResolver,
     private readonly creditLimits?: CreditLimitEnforcer,
-    private readonly executionConcurrencySettings?: ExecutionConcurrencySettingsReader,
+    private readonly turnSettings?: TurnSettingsReader,
     private readonly titleRefresh?: Pick<
       ConversationTitleService,
       "scheduleForUserMessage"
@@ -810,12 +808,15 @@ export class ConversationService {
     private readonly resolveDefaultAiHarness: () => Promise<AiHarnessKind> = async () => DEFAULT_AI_HARNESS,
   ) {}
 
-  private async executionConcurrencyForStart(): Promise<ResolvedExecutionConcurrencySettings> {
-    return this.executionConcurrencySettings
-      ? this.executionConcurrencySettings.resolveExecutionConcurrencySettings()
+  private async settingsForStart(): Promise<TurnExecutionSettings> {
+    return this.turnSettings
+      ? this.turnSettings.resolveTurnExecutionSettings()
       : {
-          max_concurrent_conversations: this.redis.maxConcurrentTurns,
-          runner_app_server_process_limit: this.redis.maxConcurrentTurns,
+          organizationMemoryEnabled: false,
+          concurrency: {
+            max_concurrent_conversations: this.redis.maxConcurrentTurns,
+            runner_app_server_process_limit: this.redis.maxConcurrentTurns,
+          },
         };
   }
 
@@ -1270,7 +1271,7 @@ export class ConversationService {
       if (modelRuntime.model !== model || modelRuntime.reasoningEffort !== reasoningEffort) {
         throw new AppError("CONFLICT");
       }
-      const concurrency = await this.executionConcurrencyForStart();
+      const { concurrency } = await this.settingsForStart();
       const modelProvider = { ...modelRuntime.provider };
       delete modelProvider.memoryExtraction;
       const runtime = runnerHarnessRecoveryRuntimeSchema.safeParse({
@@ -1780,7 +1781,7 @@ export class ConversationService {
       modelRuntime.model,
       conversation.codexThreadId,
     );
-    const executionConcurrency = await this.executionConcurrencyForStart();
+    const settings = await this.settingsForStart();
     return this.runner.acceptStartTurn(
       buildRunnerStartInputFromIntent(
         intent,
@@ -1789,7 +1790,7 @@ export class ConversationService {
         recovery.environment ?? {},
         modelRuntime,
         modelTransitionSource,
-        executionConcurrency,
+        settings,
         await resolveRunnerKnowledgeSelection(
           this.prisma,
           this.knowledgeStore,
@@ -8457,7 +8458,7 @@ export class ConversationService {
         throw error;
       }
 
-      const executionConcurrency = await this.executionConcurrencyForStart();
+      const settings = await this.settingsForStart();
       const createIntent = () => this.createStartIntentWithResourceLease({
             projectionTurnId,
             ownerId,
@@ -8505,7 +8506,7 @@ export class ConversationService {
         conversationId,
         projectionTurnId,
         ownerId,
-        executionConcurrency.max_concurrent_conversations,
+        settings.concurrency.max_concurrent_conversations,
       );
       if (!acquired.capacityReady) {
         const released =
@@ -8576,7 +8577,7 @@ export class ConversationService {
               conversation_id: conversationId,
               current_running_count: acquired.count,
               max_concurrent_conversations:
-                executionConcurrency.max_concurrent_conversations,
+                settings.concurrency.max_concurrent_conversations,
             },
           });
         } else {
@@ -8620,7 +8621,7 @@ export class ConversationService {
           resolved?.environment ?? {},
           modelRuntime,
           modelTransitionSource,
-          executionConcurrency,
+          settings,
           await resolveRunnerKnowledgeSelection(
             this.prisma,
             this.knowledgeStore,
@@ -10162,7 +10163,7 @@ function buildRunnerStartInputFromIntent(
   environment: Record<string, string>,
   modelRuntime: ResolvedModelRuntime,
   modelTransitionSource: ResolvedModelTransitionRuntime | null,
-  executionConcurrency: ResolvedExecutionConcurrencySettings,
+  settings: TurnExecutionSettings,
   selectedKnowledgeBases: NonNullable<
     RunnerStartInput["context"]["selectedKnowledgeBases"]
   >,
@@ -10187,7 +10188,7 @@ function buildRunnerStartInputFromIntent(
     conversationId: intent.conversationId,
     harness: intent.aiHarness,
     appServerProcessLimit:
-      executionConcurrency.runner_app_server_process_limit,
+      settings.concurrency.runner_app_server_process_limit,
     collaborationMode: intent.collaborationMode,
     projectionTurnId: intent.projectionTurnId,
     ...(isCompact ? { operationKind: "compact" as const } : {}),
@@ -10215,6 +10216,7 @@ function buildRunnerStartInputFromIntent(
       : {}),
     context: {
       userInput: isCompact ? "" : runnerContext.userInput,
+      ...(!isCompact && settings.organizationMemoryEnabled ? { organizationMemoryEnabled: true } : {}),
       ...(!isCompact && conversationHistory
         ? { conversationHistory }
         : {}),
