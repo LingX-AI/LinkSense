@@ -14,6 +14,12 @@ import {
   sensitiveDataRelayResultSchema,
   userWorkspacePathSchema,
   imageGenerationTimeouts,
+  harnessFormResultSchema,
+  harnessImageResultSchema,
+  type HarnessImageRequest,
+  type HarnessImageResult,
+  type HarnessFormExchange,
+  type HarnessFormResult,
   imagePreviewRegistrationSchema,
   imagePreviewRegistrationResultSchema,
   knowledgeDocumentDownloadTicketSchema,
@@ -107,6 +113,8 @@ export interface RunnerEventSink {
     artifactKind?: string;
     webRootRelativePath?: string;
   }, signal?: AbortSignal): Promise<unknown>;
+  viewHarnessImage?(input: HarnessImageRequest): Promise<HarnessImageResult>;
+  exchangeHarnessForm?(input: HarnessFormExchange, signal?: AbortSignal): Promise<HarnessFormResult>;
   registerImagePreview(input: ImagePreviewRegistration): Promise<unknown>;
   generateImage?(input: {
     conversationId: string;
@@ -523,6 +531,26 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       input,
       this.workspaceManager.ownerFor(input.conversationId),
     );
+  }
+
+  async viewHarnessImage(input: HarnessImageRequest): Promise<HarnessImageResult> {
+    const response = await this.request(
+      "/internal/file-service/view-image", input, this.workspaceManager.ownerFor(input.conversationId),
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new ImagePreviewRequestError(response.status);
+    }
+    return harnessImageResultSchema.parse(await response.json());
+  }
+
+  async exchangeHarnessForm(input: HarnessFormExchange, signal?: AbortSignal): Promise<HarnessFormResult> {
+    const response = await this.request(
+      "/internal/runner/interactive-form", input, this.workspaceManager.ownerFor(input.conversationId), signal,
+    );
+    const body = await parseResponseBody(response);
+    if (!response.ok) throw new Error("Harness form exchange rejected");
+    return harnessFormResultSchema.parse(body);
   }
 
   async registerImagePreview(input: ImagePreviewRegistration): Promise<unknown> {

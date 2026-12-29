@@ -1,3 +1,4 @@
+import { setTimeout as waitForFormPoll } from "node:timers/promises";
 import { runBrowserPanel } from "./browser/panel-client.js";
 import { BrowserPanelError } from "./browser/session-control.js";
 import type { LinkSenseEdition, WebSearchRequest } from "@linksense/shared";
@@ -2824,6 +2825,27 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     input: InteractiveFormRequestInput,
     signal?: AbortSignal,
   ): Promise<ConversationUserInputResponse> {
+    const turn = this.authorizeCoreToolRequest(conversationId, "interactiveForm", token);
+    if (turn?.nativeTurnId === null) {
+      const sink = this.options.eventSink;
+      if (!sink.exchangeHarnessForm || turn.collaborationMode !== "default") {
+        throw new InteractiveFormRequestError("INTERACTIVE_FORM_FORBIDDEN", false, 403);
+      }
+      const identity = { conversationId, turnId: turn.turnId, runtimeGeneration: turn.runtimeGeneration, requestId: randomUUID() };
+      let result = await sink.exchangeHarnessForm({ ...identity, form: input }, signal);
+      // The form is durable. Only this live tool call can consume the answer.
+      // A cancelled or replaced turn must never submit a fresh model request.
+      while (!result.response) {
+        await waitForFormPoll(1_000, undefined, { signal });
+        const active = this.authorizeCoreToolRequest(conversationId, "interactiveForm", token);
+        if (active?.turnId !== turn.turnId || active.runtimeGeneration !== turn.runtimeGeneration) {
+          throw new InteractiveFormRequestError("INTERACTIVE_FORM_TURN_INACTIVE", false, 409);
+        }
+        result = await sink.exchangeHarnessForm(identity, signal);
+      }
+      signal?.throwIfAborted();
+      return result.response;
+    }
     const managed = this.processes.get(conversationId);
     if (
       !managed?.activeTurnId ||
@@ -4268,6 +4290,18 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
         return;
       }
     }
+  }
+
+  async viewHarnessImage(
+    conversationId: string, token: string, workspaceRelativePath: string,
+  ): Promise<import("@linksense/shared").HarnessImageResult> {
+    const turn = this.authorizeCoreToolRequest(conversationId, "fileService", token);
+    const sink = this.options.eventSink;
+    if (!turn || turn.nativeTurnId !== null || turn.collaborationMode !== "default" || !sink.viewHarnessImage) {
+      throw new FileServiceRequestError("FILE_SERVICE_FORBIDDEN", false, 403);
+    }
+    this.options.workspaceManager.resolveWorkspacePath(conversationId, workspaceRelativePath);
+    return sink.viewHarnessImage({ conversationId, turnId: turn.turnId, workspaceRelativePath });
   }
 
   async registerArtifact(

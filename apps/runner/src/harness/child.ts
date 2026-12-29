@@ -5,10 +5,10 @@ import { Readable } from "node:stream";
 
 import { harnessModelFailure, toolActivityKind } from "@linksense/ai-adapter/harness-events";
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { coreMcpServerKey, maxHarnessToolEvents, type HarnessPlan, type HarnessToolActivity, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
+import { coreMcpServerKey, maxHarnessToolEvents, type HarnessToolActivity, type HarnessToolOutcome } from "@linksense/shared";
 
 import { harnessPlan } from "./timeline.js";
-import { harnessToolPreview } from "./tool-preview.js";
+import { harnessArtifactReference, harnessToolPreview } from "./tool-preview.js";
 import {
   harnessChildInputSchema,
   harnessNativeHistoryFile,
@@ -184,8 +184,7 @@ try {
         toolCallId: string,
         status: "started" | HarnessToolOutcome,
         kind: HarnessToolActivity,
-        preview?: HarnessToolPreview,
-        plan?: HarnessPlan,
+        details: Pick<Extract<HarnessChildOutput, { type: "tool" }>, "preview" | "plan" | "artifactRef" | "artifactFailure" | "imageFileId">,
       ) => {
         if (++toolEvents > maxHarnessToolEvents) {
           failed = true;
@@ -193,7 +192,7 @@ try {
           return;
         }
         pendingWrites = pendingWrites.then(() => writeHarnessFrame(output, {
-          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind, ...(preview ? { preview } : {}), ...(plan ? { plan } : {}),
+          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind, ...details,
         })).catch(() => {
           failed = true;
           controller.abort();
@@ -223,6 +222,7 @@ try {
             pendingWrites = pendingWrites.then(async () => {
               await writeHarnessFrame(output, {
                 type: part.type === "text-delta" ? "text" : "reasoning", delta: chunk, id: toolCallKey(part.id),
+                ...(part.type === "reasoning-delta" && part.summary ? { summary: true } : {}),
               });
               pendingCharacters -= chunk.length;
             }).catch(() => {
@@ -239,10 +239,13 @@ try {
               (part.finishReason === "error" && outputLimited) ? part.finishReason : undefined);
         } else if (part.type === "tool-call") {
           const context = { workspace: configuration.workspace, codexHome: configuration.runtimeHome };
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName),
-            harnessToolPreview(part, context), harnessPlan(part, context));
+          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName), {
+            preview: harnessToolPreview(part, context),
+            plan: harnessPlan(part, context),
+            artifactRef: harnessArtifactReference(configuration.sessionId, part, context),
+          });
         } else if (part.type === "tool-result") {
-          reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName));
+          reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName), { artifactFailure: part.artifactFailure, imageFileId: part.imageFileId });
         }
       };
       if (command.type === "compact") throw new Error("Harness compaction is not supported");

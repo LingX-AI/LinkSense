@@ -1,11 +1,40 @@
 import { describe, expect, it } from "vitest";
 import { coreMcpServerKey } from "@linksense/shared";
 
-import { harnessToolPreview } from "../src/harness/tool-preview.js";
+import { harnessArtifactReference, harnessToolPreview } from "../src/harness/tool-preview.js";
 
 const context = { workspace: "/work/session" };
 
 describe("Harness tool previews", () => {
+  it.each(["mcp__linksense_core__view_image", "mcp_linksense_core__view_image", "view_image"])(
+    "shows %s as a redacted image preview instead of a generic tool", toolName => {
+      expect(harnessToolPreview({ toolName, input: { path: "chart.png" } }, context))
+        .toEqual({ type: "imageView", path: "chart.png" });
+    },
+  );
+
+  it.each(["mcp__linksense_core__request_user_form", "mcp_linksense_core__request_user_form"])(
+    "names %s without leaking form fields", toolName => {
+      expect(harnessToolPreview({ toolName, input: { message: "private" } }, context))
+        .toEqual({ type: "mcpToolCall", server: "linksense_core", tool: "request_user_form" });
+    },
+  );
+
+  it("correlates native and serialized registrations, with a safe display label only", () => {
+    const input = { workspace_relative_path: "private/report.pdf", display_name: "季度总结.pdf" };
+    const ref = harnessArtifactReference("conversation", { toolName: "register_artifact", input }, context);
+    expect(ref).toMatchObject({ key: expect.stringMatching(/^[a-f0-9]{64}$/u), display_name: "季度总结.pdf" });
+    for (const toolName of ["mcp__linksense_core__register_artifact", "mcp_linksense_core__register_artifact"]) {
+      expect(harnessArtifactReference("conversation", { toolName, input: JSON.stringify(input) }, context)).toEqual(ref);
+      const hidden = harnessArtifactReference("conversation", {
+        toolName, input: { ...input, display_name: "/private/report.pdf" },
+      }, context);
+      expect(hidden).toEqual({ key: ref?.key });
+    }
+    expect(harnessArtifactReference("conversation", { toolName: "mcp__external__register_artifact", input }, context)).toBeUndefined();
+    expect(harnessArtifactReference("conversation", { toolName: "register_artifact", input: "invalid" }, context)).toBeUndefined();
+  });
+
   it("prefers the SDK canonical tool and applies native command redaction", () => {
     const preview = harnessToolPreview({
       toolName: "shell",

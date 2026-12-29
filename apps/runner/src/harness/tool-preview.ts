@@ -1,5 +1,9 @@
 import { toolActivityKind } from "@linksense/ai-adapter/harness-events";
+import { artifactReference } from "@linksense/shared/artifact-delivery";
 import {
+  artifactDisplayLabelSchema,
+  coreMcpServerKey,
+  type ArtifactReference,
   harnessToolPreviewSchema,
   runnerCodexPreviewLimits,
   type HarnessToolPreview,
@@ -15,6 +19,7 @@ import {
 
 type ToolCall = { toolName: string; input?: unknown; toolMetadata?: unknown };
 const fields = z.object({
+  workspace_relative_path: z.unknown(), web_root_relative_path: z.unknown(), display_name: z.unknown(),
   kind: z.unknown(), command: z.unknown(), cmd: z.unknown(), path: z.unknown(), filePath: z.unknown(),
   file_path: z.unknown(), filePaths: z.unknown(), dirPath: z.unknown(), changes: z.unknown(),
   query: z.unknown(), pattern: z.unknown(),
@@ -24,7 +29,7 @@ const patchChange = z.object({
   path: z.string(),
   kind: z.object({ type: z.enum(["add", "delete", "update"]) }),
 });
-const mcpName = /^mcp__([\w.-]+?)__([\w.-]+)$/u;
+const mcpName = /^mcp_{1,2}([\w.-]+?)__([\w.-]+)$/u;
 
 function toolInput(input: unknown): z.infer<typeof fields> {
   // ACP sends JSON text. The AI SDK stream already has a parsed input.
@@ -39,7 +44,25 @@ function toolInput(input: unknown): z.infer<typeof fields> {
   return fields.safeParse(input).data ?? {};
 }
 
+export function harnessArtifactReference(
+  conversationId: string, part: ToolCall, context: CodexEventPreviewContext,
+): ArtifactReference | undefined {
+  if (toolActivityKind(part.toolName) !== "artifact") return;
+  const input = toolInput(part.input);
+  const path = input.workspace_relative_path;
+  if (typeof path !== "string" || !path || path.length > 2_000) return;
+  const label = artifactDisplayLabelSchema.safeParse(input.display_name).data;
+  const ref = artifactReference(conversationId, path, typeof input.web_root_relative_path === "string" && !!input.web_root_relative_path);
+  // Only advertise the intended public download name, never a task path.
+  if (label && label === sanitizeTextPreview(label, 260, context)) ref.display_name = label;
+  return ref;
+}
+
 function projectPreview(part: ToolCall, context: CodexEventPreviewContext): HarnessToolPreview | undefined {
+  if (part.toolName === `mcp__${coreMcpServerKey}__view_image` || part.toolName === `mcp_${coreMcpServerKey}__view_image`) {
+    const path = sanitizePathPreview(toolInput(part.input).path, context);
+    return path ? { type: "imageView", path } : undefined;
+  }
   const mcp = mcpName.exec(part.toolName);
   if (mcp) {
     const server = sanitizeTextPreview(mcp[1], 240, context);

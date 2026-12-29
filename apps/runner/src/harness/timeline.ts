@@ -4,6 +4,23 @@ import { z } from "zod";
 import { sanitizeTextPreview, type CodexEventPreviewContext } from "../codex/event-mapper.js";
 
 type ReasoningActivity = Extract<HarnessActivity, { kind: "reasoning" }>;
+type Segment = {
+  kind: "text" | "reasoning"; id: string; step: number;
+  text: string; summary: string; textEnd: number; summaryEnd: number;
+};
+
+// A word boundary keeps split credentials and paths out of intermediate
+// snapshots. CJK can advance without whitespace. Space updates farther apart
+// as the snapshot grows to bound the total bytes written for long replies.
+const unspacedCharacter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+function previewBoundary(text: string, offset: number, previous: number): boolean {
+  const char = text.charAt(offset);
+  const size = offset + 1 - previous;
+  const minimum = previous === 0 ? 4 : Math.max(12, Math.floor(previous / 24));
+  if (size < minimum && (previous !== 0 || !/[。！？\n]/u.test(char))) return false;
+  return unspacedCharacter.test(char) || /[。！？]/u.test(char) ||
+    (/\s/u.test(char) && offset > 0 && !/\s/u.test(text.charAt(offset - 1)));
+}
 const stepStatus = z.enum(["pending", "inProgress", "in_progress", "completed"]);
 const planInput = z.object({ plan: z.array(z.object({ step: z.string(), status: stepStatus })).max(200) });
 const todosInput = z.object({ todos: z.array(z.object({ content: z.string(), status: stepStatus })).max(200) });
@@ -37,9 +54,8 @@ export class HarnessTimeline {
   private index = 0;
   private stepNumber = 1;
   private segment = 0;
-  private current: { kind: "reasoning" | "text"; id: string; text: string; step: number } | undefined;
+  private current: Segment | undefined;
   private reasoningNumber = 0;
-  private sentPreview = false;
   private readonly plans = new Map<string, HarnessPlan>();
   private commentary = "";
 
@@ -66,40 +82,41 @@ export class HarnessTimeline {
     return !!this.current && (this.current.kind !== kind || this.current.id !== id || this.current.step !== this.step);
   }
 
-  append(kind: "reasoning" | "text", id: string, delta: string): ReasoningActivity | undefined {
-    if (!this.current && kind === "reasoning") {
-      this.reasoningNumber++;
-      this.sentPreview = false;
-    }
-    const current = this.current ??= { kind, id, text: "", step: this.step };
+  append(kind: "reasoning" | "text", id: string, delta: string, summary = false): ReasoningActivity | undefined {
+    if (!this.current && kind === "reasoning") this.reasoningNumber++;
+    const current = this.current ??= {
+      kind, id, text: "", summary: "", textEnd: 0, summaryEnd: 0, step: this.step,
+    };
     if (kind === "text") {
       current.text += delta;
       return;
     }
-    const available = maxHarnessReasoningCharacters - current.text.length;
+    const field = summary ? "summary" : "text";
+    const end = summary ? "summaryEnd" : "textEnd";
+    const start = current[field].length;
+    const available = maxHarnessReasoningCharacters - start;
     if (available <= 0) return;
-    const chunk = delta.slice(0, available);
-    const start = current.text.length;
-    current.text += chunk;
-    // Show the first complete sentence while the remainder streams. A single
-    // preview keeps delivery IDs deterministic and avoids a write per token.
-    if (this.sentPreview) return;
-    const sentence = /[^\s](?:[。！？]|[.!?](?=\s)|(?=\r?\n))/u;
-    const from = Math.max(0, start - 2);
-    const match = sentence.exec(current.text.slice(from));
-    if (!match) return;
-    this.sentPreview = true;
-    return this.reasoning(current.text.slice(0, from + match.index + match[0].length), true);
+    current[field] += delta.slice(0, available);
+    // Count all logical boundaries for durable replay. Publish only the last
+    // one in a burst, so a large completion-only snapshot costs one update.
+    for (let i = start; i < current[field].length; i++) {
+      if (!previewBoundary(current[field], i, current[end])) continue;
+      current[end] = i + 1;
+      this.index++;
+    }
+    if (current[end] > start) return this.reasoning(current, true);
   }
 
-  private reasoning(content: string, streaming: boolean): ReasoningActivity {
+  private reasoning(current: Segment, streaming: boolean): ReasoningActivity {
     // Redact assembled text rather than exposing split credentials or SDK metadata.
-    const text = content.split(/\r?\n/u)
-      .map(line => sanitizeTextPreview(line, maxHarnessReasoningCharacters, this.context) ?? "").join("\n").trim();
+    const sanitize = (content: string) => content.split(/\r?\n/u)
+      .map(line => sanitizeTextPreview(line, maxHarnessReasoningCharacters, this.context) ?? "").join("\n").trim()
+      .slice(0, maxHarnessReasoningCharacters).replace(/[\uD800-\uDBFF]$/u, "");
+    const text = sanitize(streaming ? current.text.slice(0, current.textEnd) : current.text);
+    const summary = sanitize(streaming ? current.summary.slice(0, current.summaryEnd) : current.summary);
     return {
-      schema_version: 1, index: ++this.index, kind: "reasoning", streaming,
-      item_id: "reasoning-" + this.reasoningNumber,
-      text: text.slice(0, maxHarnessReasoningCharacters).replace(/[\uD800-\uDBFF]$/u, ""),
+      schema_version: 1, index: this.index, kind: "reasoning", streaming,
+      item_id: "reasoning-" + this.reasoningNumber, text, ...(summary ? { summary } : {}),
     };
   }
 
@@ -111,7 +128,10 @@ export class HarnessTimeline {
     const current = this.current;
     if (!current) return;
     this.current = undefined;
-    if (current.kind === "reasoning") return this.reasoning(current.text, false);
+    if (current.kind === "reasoning") {
+      this.index++;
+      return this.reasoning(current, false);
+    }
     const item_id = this.itemId;
     this.segment++;
     this.commentary += current.text;
