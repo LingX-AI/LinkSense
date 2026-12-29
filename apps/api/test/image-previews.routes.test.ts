@@ -24,14 +24,32 @@ async function fixture() {
   app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error));
   const registerImagePreview = vi.fn(async () => ({ file_id: FILE_ID }));
   const registerArtifact = vi.fn();
+  const viewHarnessImage = vi.fn(async () => ({ file_id: FILE_ID, mimeType: "image/png", data: "AQID" }));
+  const exchangeHarnessForm = vi.fn(async () => ({ response: null }));
   await app.register(internalRunnerRoutes, { services: {
     config: { runnerSharedSecret: "runner-secret" },
-    files: { registerImagePreview, registerArtifact },
+    files: { registerImagePreview, registerArtifact, viewHarnessImage },
+    conversations: { exchangeHarnessForm },
   } as unknown as AppServices });
-  return { app, registerImagePreview, registerArtifact };
+  return { app, registerImagePreview, registerArtifact, viewHarnessImage, exchangeHarnessForm };
 }
 
 describe("internal image preview registration", () => {
+  it("authenticates both worker exchanges and binds the owner from the request headers", async () => {
+    const { app, viewHarnessImage, exchangeHarnessForm } = await fixture();
+    const binding = { conversationId: CONVERSATION_ID, turnId: "40000000-0000-4000-8000-000000000001" };
+    const image = { ...binding, workspaceRelativePath: "attachments/example.png" };
+    const form = { ...binding, requestId: FILE_ID, runtimeGeneration: "50000000-0000-4000-8000-000000000001" };
+    for (const [url, payload] of [["/file-service/view-image", image], ["/runner/interactive-form", form]] as const) {
+      const post = { method: "POST", url, payload } as const;
+      expect((await app.inject(post)).statusCode).toBe(401);
+      expect((await app.inject({ ...post, headers, payload: { ...payload, ownerId: OWNER_ID } })).statusCode).toBe(400);
+      expect((await app.inject({ ...post, headers })).statusCode).toBe(200);
+    }
+    expect(viewHarnessImage).toHaveBeenCalledExactlyOnceWith({ ...image, ownerId: OWNER_ID });
+    expect(exchangeHarnessForm).toHaveBeenCalledExactlyOnceWith(OWNER_ID, form);
+  });
+
   it("passes the authenticated owner and validated preview to the dedicated service", async () => {
     const { app, registerImagePreview, registerArtifact } = await fixture();
     const response = await app.inject({ method: "POST", url: "/image-previews", headers, payload });

@@ -116,6 +116,20 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.publishConversationEvent).toHaveBeenCalledOnce();
   });
 
+  it("removes private source markers from both Codex reasoning channels before SSE and history", async () => {
+    const fixture = harnessEventFixture("codex");
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      harness: "codex", turnId: TURN_ID, runtimeGeneration: HARNESS_GENERATION,
+      visibility: "user_collapsed", eventType: "conversation.harness.activity",
+      payload: {
+        schema_version: 1, index: 1, kind: "reasoning", item_id: "r", streaming: true,
+        text: "Details[[kb-source:private-handle-1]]", summary: "Progress[[kb-source:private-handle-2]]",
+      },
+    }, HARNESS_DELIVERY);
+    expect(result).toMatchObject({ accepted: true, event: { payload: { text: "Details", summary: "Progress" } } });
+    expect(fixture.tx.conversationMessage.create).not.toHaveBeenCalled();
+  });
+
   it("publishes a collapsed harness activity under the authorized turn without creating a second answer", async () => {
     const fixture = harnessEventFixture("pi");
     const payload = { schema_version: 1, index: 1, kind: "reasoning", item_id: "thought-1", streaming: false, text: "Inspecting files" } as const;
@@ -141,6 +155,207 @@ describe("alternative harness event projection", () => {
       data: expect.objectContaining({ status: "failed", errorCode: evidence.error_code }),
     }));
     expect(fixture.conversations.continueManagedGoal).not.toHaveBeenCalled();
+  });
+
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "keeps a normal %s reply but fails its undelivered artifact even when the model says it finished",
+    async harness => {
+      const fixture = harnessEventFixture(harness);
+      fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+      fixture.tx.conversationEvent.findMany.mockResolvedValueOnce(deliveryEvents());
+      const event = harnessTerminal(harness, "completed");
+      event.payload.finish_reason = "stop";
+      const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+      expect(result).toMatchObject({ accepted: true, event: { payload: {
+        turn_status: "failed", conversation_execution_status: "failed",
+        finish_reason: "stop", error_code: "ARTIFACT_DELIVERY_FAILED",
+      } } });
+      expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: "failed", errorCode: "ARTIFACT_DELIVERY_FAILED" }),
+      }));
+      expect(fixture.conversations.continueManagedGoal).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { sameFile: true, registered: true, status: "completed" },
+    { sameFile: false, registered: true, status: "failed" },
+    { sameFile: true, registered: false, status: "failed" },
+  ])("checks delivery against the exact file and its current registration ($sameFile, $registered)", async ({ sameFile, registered, status }) => {
+    const fixture = harnessEventFixture("codex");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const fileId = "50000000-0000-4000-8000-000000000091";
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce([
+      ...deliveryEvents(),
+      { ...eventRow(3n), eventType: "conversation.artifact.created",
+        payloadJson: { artifact_ref: { key: (sameFile ? "a" : "b").repeat(64) }, file_id: fileId } },
+    ]);
+    fixture.tx.conversationFile.findMany.mockResolvedValueOnce(registered ? [{ id: fileId }] : []);
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID,
+      harnessTerminal("codex", "completed"), HARNESS_DELIVERY);
+    expect(result).toMatchObject({ event: { payload: { turn_status: status } } });
+    expect(fixture.tx.conversationFile.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ conversationId: CONVERSATION_ID, turnId: TURN_ID, kind: "artifact", status: "registered", downloadable: true }),
+    }));
+  });
+
+  it.each(["completed", "failed"] as const)("requires a receipt even for a %s tool result when there is no answer", async outcome => {
+    const fixture = harnessEventFixture("dsh");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce([
+      ...deliveryEvents().slice(0, 1),
+      { ...eventRow(2n), eventType: "conversation.tool.completed", payloadJson: {
+        item_id: "harness-tool:report", tool_activity: "artifact", tool_outcome: outcome,
+      } },
+    ]);
+    const event = harnessTerminal("dsh", "failed");
+    event.payload.error_code = "AI_HARNESS_NO_OUTPUT";
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    expect(result).toMatchObject({ event: { payload: { turn_status: "failed", error_code: "ARTIFACT_DELIVERY_FAILED" } } });
+  });
+
+  it("keeps an image registration failure distinct from an image provider failure", async () => {
+    const fixture = harnessEventFixture("pi");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce([
+      { ...eventRow(), eventType: "conversation.tool.completed", payloadJson: {
+        item_id: "harness-tool:image", tool_activity: "image", tool_outcome: "failed", artifact_failure: "registration",
+      } },
+    ]);
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID,
+      harnessTerminal("pi", "completed"), HARNESS_DELIVERY);
+    expect(result).toMatchObject({ event: { payload: { turn_status: "failed", error_code: "ARTIFACT_DELIVERY_FAILED" } } });
+  });
+
+  it.each([
+    { wantedSite: true, receivedSite: false, status: "failed" },
+    { wantedSite: true, receivedSite: true, status: "completed" },
+    { wantedSite: false, receivedSite: true, status: "completed" },
+  ])("checks the scope of a same-entry retry ($wantedSite, $receivedSite)", async ({ wantedSite, receivedSite, status }) => {
+    const fixture = harnessEventFixture("codex");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const fileId = "50000000-0000-4000-8000-000000000091";
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce([
+      ...deliveryEvents(wantedSite),
+      { ...eventRow(3n), eventType: "conversation.artifact.created", payloadJson: {
+        file_id: fileId, artifact_ref: { key: "a".repeat(64), ...(receivedSite ? { web_bundle: true } : {}) },
+      } },
+    ]);
+    fixture.tx.conversationFile.findMany.mockResolvedValueOnce([{ id: fileId }]);
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID,
+      harnessTerminal("codex", "completed"), HARNESS_DELIVERY);
+    expect(result).toMatchObject({ event: { payload: { turn_status: status } } });
+  });
+
+  it("blocks an undelivered managed goal and does not authorize continuation on duplicate completion", async () => {
+    const fixture = harnessEventFixture("pi");
+    fixture.running.taskKind = "goal";
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce(deliveryEvents());
+    const goal = { ...goalRow(), codexThreadId: null, managedRounds: 1, continuationAfterTurnId: null };
+    const findContinuation = vi.fn(async () => null);
+    Object.assign(fixture.tx.conversationGoal, { findUnique: vi.fn(async () => goal), findFirst: findContinuation });
+    Object.assign(fixture.tx, { modelUsageRecord: { aggregate: vi.fn(async () => ({ _sum: { totalTokens: 20n } })) } });
+    const event = harnessTerminal("pi", "completed");
+    event.payload.goal_outcome = "continue";
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    expect(fixture.tx.conversationGoal.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "blocked", continuationAfterTurnId: null, tokensUsed: 1_020n }),
+    }));
+    fixture.tx.conversationEvent.findUnique.mockResolvedValueOnce(
+      await fixture.tx.conversationEvent.create.mock.results[0]?.value ?? null,
+    );
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    expect(findContinuation).not.toHaveBeenCalled();
+    expect(fixture.tx.conversationGoal.updateMany).toHaveBeenCalledOnce();
+    expect(fixture.conversations.continueManagedGoal).not.toHaveBeenCalled();
+  });
+
+  it("accepts a verified file-only recovery once, regardless of tool notification order", async () => {
+    const fixture = harnessEventFixture("dsh");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const fileId = "50000000-0000-4000-8000-000000000091";
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce([
+      { ...eventRow(3n), eventType: "conversation.artifact.created",
+        payloadJson: { file_id: fileId, artifact_ref: { key: "a".repeat(64) } } },
+      ...deliveryEvents().reverse(),
+    ]);
+    fixture.tx.conversationFile.findMany.mockResolvedValueOnce([{ id: fileId }]);
+    const event = harnessTerminal("dsh", "failed");
+    event.payload.error_code = "AI_HARNESS_NO_OUTPUT";
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    expect(result).toMatchObject({ event: { payload: { turn_status: "completed" } } });
+    expect(fixture.tx.conversationFile.findFirst).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("does not let an earlier version hide a failed replacement (recovered: %s)", async recovered => {
+    const fixture = harnessEventFixture("codex");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    const ref = { key: "a".repeat(64) };
+    const fileId = "50000000-0000-4000-8000-000000000091";
+    const registration = (id: string, base: bigint, outcome: "failed" | "completed") => {
+      const tool = { item_id: "harness-tool:" + id, tool_activity: "artifact" };
+      return [
+        { ...eventRow(base), eventType: "conversation.tool.started", payloadJson: { ...tool, artifact_ref: ref } },
+        { ...eventRow(base + 2n), eventType: "conversation.tool.completed", payloadJson: { ...tool, tool_outcome: outcome } },
+      ];
+    };
+    const receipt = (sequence: bigint, id: string) => ({ ...eventRow(sequence),
+      eventType: "conversation.artifact.created", payloadJson: { file_id: id, artifact_ref: ref } });
+    const replacementId = "50000000-0000-4000-8000-000000000092";
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce([
+      ...registration("v1", 1n, "completed"), receipt(2n, fileId),
+      ...registration("v2", 4n, "failed"),
+      ...(recovered ? [...registration("resubmit", 7n, "completed"), receipt(8n, replacementId)] : []),
+    ].reverse());
+    fixture.tx.conversationFile.findMany.mockResolvedValueOnce([{ id: fileId }, ...(recovered ? [{ id: replacementId }] : [])]);
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID,
+      harnessTerminal("codex", "completed"), HARNESS_DELIVERY);
+    expect(result).toMatchObject({ event: { payload: { turn_status: recovered ? "completed" : "failed" } } });
+  });
+
+  it("does not replace a user interruption with a delivery failure", async () => {
+    const fixture = harnessEventFixture("claude");
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    fixture.tx.conversationEvent.findMany.mockResolvedValueOnce(deliveryEvents());
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID,
+      harnessTerminal("claude", "interrupted"), HARNESS_DELIVERY);
+    expect(result).toMatchObject({ event: { payload: { turn_status: "interrupted" } } });
+    expect(fixture.tx.conversationEvent.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("only projects image references registered for the conversation (owned=%s)", async owned => {
+    const fixture = harnessEventFixture("pi");
+    const fileId = "30000000-0000-4000-8000-000000000001";
+    fixture.tx.conversationFile.findFirst.mockResolvedValueOnce(owned ? { id: fileId } : null);
+    const result = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      harness: "pi", turnId: TURN_ID, runtimeGeneration: HARNESS_GENERATION, visibility: "user_visible",
+      eventType: "conversation.tool.completed", payload: {
+        schema_version: 1, item_id: "harness-tool:picture", activity: "read", outcome: "completed", image_file_id: fileId,
+      },
+    }, HARNESS_DELIVERY);
+    expect(fixture.tx.conversationFile.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: fileId, conversationId: CONVERSATION_ID }),
+    }));
+    expect(JSON.stringify(result.event?.payload).includes(fileId)).toBe(owned);
+  });
+
+  it("persists the same safe delivery fields it publishes for a failed registration", async () => {
+    const fixture = harnessEventFixture("pi");
+    const tool = { schema_version: 1 as const, item_id: "harness-tool:report", activity: "artifact" as const };
+    const base = { harness: "pi" as const, turnId: TURN_ID, runtimeGeneration: HARNESS_GENERATION, visibility: "user_visible" as const };
+    const ref = { key: "a".repeat(64), display_name: "report.pdf" };
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...base, eventType: "conversation.tool.started", payload: { ...tool, artifact_ref: ref },
+    }, HARNESS_DELIVERY)).resolves.toMatchObject({ event: { payload: { tool_activity: "artifact", artifact_ref: ref } } });
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...base, eventType: "conversation.tool.completed", payload: { ...tool, outcome: "failed", artifact_failure: "resources" },
+    }, "90000000-0000-4000-8000-000000000004")).resolves.toMatchObject({
+      event: { payload: { tool_activity: "artifact", artifact_failure: "resources", tool_outcome: "failed" } },
+    });
+    expect(fixture.tx.conversationEvent.create.mock.calls.map(([entry]) => entry.data.payloadJson)).toMatchObject([
+      { artifact_ref: ref }, { artifact_failure: "resources" },
+    ]);
   });
 
   it.each([true, false])("accepts a normal stop without text only for a registered downloadable artifact (%s)", async hasFile => {
@@ -6451,6 +6666,7 @@ function transactionFixture(options?: {
     },
     conversationFile: {
       findFirst: vi.fn(async () => null as { id: string } | null),
+      findMany: vi.fn(async (): Promise<Array<{ id: string }>> => []),
     },
     interactiveApplicationPackage: { findFirst: vi.fn(async () => null as Record<string, unknown> | null) },
     conversation: {
@@ -6567,6 +6783,14 @@ function goalRow(
     updatedAt: NOW,
     ...overrides,
   };
+}
+
+function deliveryEvents(webBundle = false): StoredEventFixture[] {
+  const tool = { item_id: "harness-tool:report", tool_activity: "artifact" };
+  return [
+    { ...eventRow(), eventType: "conversation.tool.started", payloadJson: { ...tool, artifact_ref: { key: "a".repeat(64), ...(webBundle ? { web_bundle: true } : {}) } } },
+    { ...eventRow(2n), eventType: "conversation.tool.completed", payloadJson: { ...tool, tool_outcome: "failed" } },
+  ];
 }
 
 function eventRow(sequenceNo = 1n) {

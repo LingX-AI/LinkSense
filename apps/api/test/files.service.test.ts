@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   appendFile,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -17,7 +18,7 @@ import { Readable } from "node:stream";
 import sharp from "sharp";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { workspacePermissionPolicy } from "@linksense/shared";
+import { webBundleLimits, workspacePermissionPolicy } from "@linksense/shared";
 
 import { AppError } from "../src/lib/errors.js";
 import type { Prisma } from "../src/generated/prisma/client.js";
@@ -159,6 +160,42 @@ describe("FileService workspace and MIME boundaries", () => {
       .rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(fixture.storage.getObjectStream).not.toHaveBeenCalled();
   });
+  it("rejects a single HTML entry with local dependencies before storing a broken preview", async () => {
+    const fixture = await fileFixture();
+    await writeFile(join(fixture.conversationRoot, "index.html"), '<!doctype html><img src="cover.webp">');
+    await expect(fixture.service.registerArtifact({
+      ownerId: OWNER_ID, conversationId: CONVERSATION_ID, codexTurnId: "codex-turn-1",
+      workspaceRelativePath: "index.html", displayName: "index.html", mimeType: "text/html",
+    })).rejects.toMatchObject({ code: "WEB_SITE_RESOURCES_MISSING" });
+    expect(fixture.storage.putObject).not.toHaveBeenCalled();
+  });
+
+  it("applies the preview resource size bound before parsing standalone HTML", async () => {
+    const fixture = await fileFixture();
+    const html = Buffer.alloc(webBundleLimits.fileBytes + 1, 0x20);
+    html.write("<!doctype html><title>Large page</title>");
+    await writeFile(join(fixture.conversationRoot, "page.html"), html);
+    await expect(fixture.service.registerArtifact({
+      ownerId: OWNER_ID, conversationId: CONVERSATION_ID, codexTurnId: "codex-turn-1",
+      workspaceRelativePath: "page.html", displayName: "page.html", mimeType: "text/html",
+    })).rejects.toMatchObject({ code: "FILE_LIMIT_EXCEEDED" });
+    expect(fixture.storage.putObject).not.toHaveBeenCalled();
+  });
+
+  it("preserves a standalone page with embedded resources without requiring a public directory", async () => {
+    const fixture = await fileFixture();
+    const html = '<!doctype html><img src="data:image/svg+xml,%3Csvg/%3E"><a href="#info">Details</a>';
+    await writeFile(join(fixture.conversationRoot, "page.html"), html);
+    const tx = artifactTransactionFixture();
+    fixture.prisma.$transaction.mockImplementationOnce(async (operation: (transaction: typeof tx) => Promise<unknown>) => operation(tx));
+    await expect(fixture.service.registerArtifact({
+      ownerId: OWNER_ID, conversationId: CONVERSATION_ID, codexTurnId: "codex-turn-1",
+      workspaceRelativePath: "page.html", displayName: "page.html", mimeType: "text/html",
+    })).resolves.toMatchObject({ success: true });
+    expect(tx.webArtifactBundle.create).not.toHaveBeenCalled();
+    expect(fixture.storage.putObject).toHaveBeenCalledWith(expect.any(String), Buffer.from(html), { "content-type": "text/html" });
+  });
+
   it("registers a complete website snapshot atomically with its HTML artifact", async () => {
     const fixture = await fileFixture();
     await mkdir(join(fixture.conversationRoot, "site"));
@@ -168,6 +205,12 @@ describe("FileService workspace and MIME boundaries", () => {
     fixture.prisma.$transaction.mockImplementationOnce(async (operation: (transaction: typeof tx) => Promise<unknown>) => operation(tx));
     await fixture.service.registerArtifact({ ownerId: OWNER_ID, conversationId: CONVERSATION_ID, codexTurnId: "codex-turn-1", workspaceRelativePath: "site/index.html", displayName: "index.html", mimeType: "text/html", webRootRelativePath: "site" });
     expect(tx.webArtifactBundle.create).toHaveBeenCalledWith({ data: expect.objectContaining({ ownerId: OWNER_ID, conversationId: CONVERSATION_ID, manifestJson: expect.objectContaining({ entry_path: "index.html", files: expect.arrayContaining([expect.objectContaining({ path: "app.js" }), expect.objectContaining({ path: "index.html" })]) }) }) });
+    expect(tx.conversationEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ eventType: "conversation.artifact.created",
+        payloadJson: expect.objectContaining({ artifact_ref: { key: expect.stringMatching(/^[0-9a-f]{64}$/u), web_bundle: true } }) }),
+    }));
+    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(CONVERSATION_ID,
+      expect.objectContaining({ payload: expect.objectContaining({ artifact_ref: { key: expect.stringMatching(/^[0-9a-f]{64}$/u), web_bundle: true } }) }));
     expect(fixture.storage.putObject).toHaveBeenCalledTimes(3);
     expect(fixture.storage.removeObject).not.toHaveBeenCalled();
   });
@@ -534,6 +577,26 @@ describe("FileService workspace and MIME boundaries", () => {
       data,
       { "content-type": "model/gltf-binary" },
     );
+  });
+
+  it("returns verified pixels only for a running projected turn, never a path or an artifact", async () => {
+    const fixture = await fileFixture();
+    const input = { ownerId: OWNER_ID, conversationId: CONVERSATION_ID, turnId: ARTIFACT_TURN_ID, workspaceRelativePath: "chart.png" };
+    await writeFile(join(fixture.conversationRoot, "chart.png"), PNG);
+    const tx = attachmentUploadTransactionFixture();
+    fixture.prisma.$transaction.mockImplementationOnce(
+      async (operation: (transaction: typeof tx) => Promise<unknown>) => operation(tx),
+    );
+    const image = await fixture.service.viewHarnessImage(input);
+    expect(image).toEqual({ file_id: expect.any(String), mimeType: "image/png", data: PNG.toString("base64") });
+    expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: ARTIFACT_TURN_ID, conversationId: CONVERSATION_ID, codexTurnId: null, submittedBy: OWNER_ID, status: "running" }),
+    });
+    expect(tx.conversationFile.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: "image_preview", downloadable: false }) });
+    await expect(fixture.service.viewHarnessImage({ ...input, workspaceRelativePath: "../chart.png" })).rejects.toThrow();
+    await expect(fixture.service.viewHarnessImage({ ...input, workspaceRelativePath: ".linksense/secret.png" })).rejects.toThrow();
+    fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(null);
+    await expect(fixture.service.viewHarnessImage(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("stores a viewed image as a private workspace preview without registering a deliverable", async () => {
@@ -1242,6 +1305,27 @@ describe("FileService workspace and MIME boundaries", () => {
 
     expect(fixture.storage.putObject).not.toHaveBeenCalled();
     expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects a linked artifact or web dependency before creating a download card", async () => {
+    const fixture = await fileFixture();
+    const outside = join(fixture.root, "outside.txt");
+    const site = join(fixture.conversationRoot, "site");
+    await mkdir(site);
+    await writeFile(outside, "not public");
+    await link(outside, join(site, "linked.txt"));
+    await writeFile(join(site, "index.html"), "<p>Public</p>");
+    const turn = { ownerId: OWNER_ID, conversationId: CONVERSATION_ID, codexTurnId: "codex-turn-1" };
+    await expect(fixture.service.registerArtifact({
+      ...turn, workspaceRelativePath: "site/linked.txt", displayName: "linked.txt", mimeType: "text/plain",
+    })).rejects.toMatchObject({ code: "ARTIFACT_REGISTRATION_INVALID" });
+    expect(fixture.storage.putObject).not.toHaveBeenCalled();
+    await expect(fixture.service.registerArtifact({
+      ...turn, workspaceRelativePath: "site/index.html", displayName: "index.html", mimeType: "text/html", webRootRelativePath: "site",
+    })).rejects.toMatchObject({ code: "WEB_SITE_BUNDLE_INVALID" });
+    expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+    expect(fixture.storage.removeObject).toHaveBeenCalledOnce();
   });
 
   it("resolves symlinks and rejects an artifact that escapes the conversation workspace", async () => {

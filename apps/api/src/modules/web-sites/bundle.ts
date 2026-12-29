@@ -41,7 +41,7 @@ export async function captureWebBundle(input: {
       const info = await lstat(absolute);
       if (info.isSymbolicLink()) throw new AppError("WEB_SITE_BUNDLE_INVALID");
       if (info.isDirectory()) { await walk(absolute, depth + 1); continue; }
-      if (!info.isFile() || raw.size >= webBundleLimits.files) throw new AppError("WEB_SITE_BUNDLE_INVALID");
+      if (!info.isFile() || info.nlink !== 1 || raw.size >= webBundleLimits.files) throw new AppError("WEB_SITE_BUNDLE_INVALID");
       const path = relative(root, absolute).split(sep).join("/");
       resourceMimeType(path);
       if (total + info.size > webBundleLimits.totalBytes) throw new AppError("FILE_LIMIT_EXCEEDED");
