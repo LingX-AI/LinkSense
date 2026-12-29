@@ -639,7 +639,7 @@ function anthropicOutputFormat(source: JsonObject): JsonObject | undefined {
 
 export function anthropicMessagesRequestToResponses(
   source: JsonObject,
-  options: ThinkingOptions & { includeReasoning?: boolean } = {},
+  options: ThinkingOptions & { includeReasoning?: boolean; omitRedundantToolContinuation?: boolean } = {},
 ): JsonObject {
   const model = requiredString(source.model, "invalid_request");
   const rawMessages = source.messages;
@@ -648,6 +648,9 @@ export function anthropicMessagesRequestToResponses(
   }
   const input: JsonObject[] = [];
   const instructions = anthropicSystemText(source.system);
+  const toolContinuations = options.omitRedundantToolContinuation
+    ? new Map<JsonObject, JsonObject[]>()
+    : undefined;
 
   for (const raw of rawMessages) {
     if (!isRecord(raw)) fail("invalid_request");
@@ -697,7 +700,14 @@ export function anthropicMessagesRequestToResponses(
         fail("unsupported_content");
       }
       if (toolResults.length > 0) input.push(...toolResults);
-      if (parts.length > 0) input.push({ role: "user", content: parts });
+      if (parts.length > 0) {
+        const message = { role: "user", content: parts };
+        input.push(message);
+        if (toolContinuations && toolResults.length > 0 && parts.length === 1 &&
+            parts[0]?.type === "input_text" && parts[0].text === "Continue from where you left off.") {
+          toolContinuations.set(message, toolResults);
+        }
+      }
       continue;
     }
 
@@ -743,7 +753,12 @@ export function anthropicMessagesRequestToResponses(
     }
     flush();
   }
-  const history = pairedToolHistory(input, input.some(item => item.type === "reasoning"));
+  let history = pairedToolHistory(input, input.some(item => item.type === "reasoning"));
+  if (toolContinuations?.size) {
+    // Paired tool results resume inference, including when replayed in later rounds.
+    const included = new Set(history);
+    history = history.filter(item => !toolContinuations.get(item)?.some(output => included.has(output)));
+  }
   if (history.length === 0) fail("invalid_request");
 
   const body: JsonObject = {

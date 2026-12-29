@@ -707,11 +707,12 @@ for (const [delivery, source] of [
 ] as const) {
   const preservesThinking = source === undefined
   const name = preservesThinking
-    ? `Claude Code preserves Responses thinking and tool results across ${delivery} requests`
+    ? `Claude Code resumes from Responses thinking and tool results across ${delivery} requests`
     : 'Claude Code keeps plaintext thinking out of requests to the LinkSense relay'
   test(name, async t => {
     const requests: Array<Record<string, unknown>> = []
     const expectedThinking = 'fixture step 1\nfixture step 2'
+    const continuation = 'Continue from where you left off.'
     const reasoning = {
       id: 'rs_fixture',
       type: 'reasoning',
@@ -730,10 +731,13 @@ for (const [delivery, source] of [
       id: 'team-model', name: 'Team model', reasoning: { levels: ['high', 'max'], defaultLevel: 'max' },
     }] })
     const { messagesUrl, token } = await startGateway(t, config, async (_url, init) => {
-      requests.push(JSON.parse(String(init?.body)))
+      const request = JSON.parse(String(init?.body))
+      requests.push(request)
       if (requests.length > 1) {
+        const text = preservesThinking && JSON.stringify(request.input.at(-1)).includes(continuation)
+          ? 'No response requested.' : 'Checklist ready'
         return Response.json({ ...completion, output: [{
-          type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Checklist ready' }],
+          type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }],
         }] })
       }
       if (delivery !== 'stream') return Response.json(completion)
@@ -794,18 +798,18 @@ for (const [delivery, source] of [
       ] },
       { role: 'user', content: [
         { type: 'tool_result', tool_use_id: call.call_id, content: 'Guide contents' },
-        { type: 'text', text: 'Continue from where you left off.' },
+        { type: 'text', text: continuation },
       ] },
     ] })
     assert.equal(continued.status, 200)
+    assert.deepEqual((await continued.json()).content, [{ type: 'text', text: 'Checklist ready' }])
     assert.deepEqual(requests[1]?.input, [
       ...history,
       ...(preservesThinking ? [{ type: 'reasoning', summary: [], content: reasoning.content }] : []),
       { type: 'function_call', name: 'Read', call_id: call.call_id, arguments: call.arguments },
       { type: 'function_call_output', call_id: call.call_id, output: 'Guide contents' },
-      { role: 'user', content: [{ type: 'input_text', text: 'Continue from where you left off.' }] },
+      ...(preservesThinking ? [] : [{ role: 'user', content: [{ type: 'input_text', text: continuation }] }]),
     ])
-    assert.deepEqual((await continued.json()).content, [{ type: 'text', text: 'Checklist ready' }])
   })
 }
 

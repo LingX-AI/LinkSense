@@ -230,6 +230,49 @@ describe("Responses to Anthropic request conversion", () => {
 });
 
 describe("Anthropic to Responses request conversion", () => {
+  it("preserves explicit continuations, additional instructions, and replies without a paired tool result", () => {
+    const text = { type: "text", text: "Continue from where you left off." };
+    const result = { type: "tool_result", tool_use_id: "call_read", content: "fixture output" };
+    const convert = (turns: Record<string, unknown>[]) => anthropicMessagesRequestToResponses({
+      model: "fixture-model",
+      messages: [{ role: "user", content: "Read the fixture" }, ...turns],
+    }, { omitRedundantToolContinuation: true }).input;
+    const assistant = {
+      role: "assistant", content: [{ type: "tool_use", id: "call_read", name: "Read", input: {} }],
+    };
+    const outputs = { role: "user", content: [result] };
+    const userText = { role: "user", content: [{ type: "input_text", text: text.text }] };
+    expect(convert([assistant, outputs, { role: "user", content: [text] }])).toHaveProperty("[3]", userText);
+    expect(convert([{ role: "user", content: [result, text] }])).toHaveProperty("[1]", userText);
+    expect(convert([assistant, {
+      role: "user", content: [result, text, { type: "text", text: "Include accessibility checks." }],
+    }])).toHaveProperty("[3]", {
+      role: "user", content: [...userText.content, { type: "input_text", text: "Include accessibility checks." }],
+    });
+  });
+
+  it("does not reintroduce a redundant continuation during a later tool round", () => {
+    const call = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
+    const result = (id: string) => ({ type: "tool_result", tool_use_id: id, content: id });
+    const converted = anthropicMessagesRequestToResponses({
+      model: "fixture-model",
+      messages: [
+        { role: "user", content: "Read both fixtures" },
+        { role: "assistant", content: [call("first")] },
+        { role: "user", content: [result("first"), { type: "text", text: "Continue from where you left off." }] },
+        { role: "assistant", content: [call("second")] },
+        { role: "user", content: [result("second")] },
+      ],
+    }, { omitRedundantToolContinuation: true });
+    expect(converted.input).toMatchObject([
+      { role: "user", content: "Read both fixtures" },
+      { type: "function_call", call_id: "first" },
+      { type: "function_call_output", call_id: "first", output: "first" },
+      { type: "function_call", call_id: "second" },
+      { type: "function_call_output", call_id: "second", output: "second" },
+    ]);
+  });
+
   it("keeps each tool group together when assistant thinking separates calls", () => {
     const thinkingSignature = "fixture-route";
     const thinking = (text: string) => ({ type: "thinking", thinking: text, signature: thinkingSignature });

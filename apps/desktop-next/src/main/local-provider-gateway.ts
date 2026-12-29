@@ -494,6 +494,7 @@ function translateRequest(
     body: anthropicMessagesRequestToResponses(body, {
       includeReasoning: Boolean(model.reasoning) || provider.source === 'magpie',
       thinkingSignature,
+      omitRedundantToolContinuation: protocol === 'responses' && provider.source === undefined,
     }),
   }
   const payload = translated.body
