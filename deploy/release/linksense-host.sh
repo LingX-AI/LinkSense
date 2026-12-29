@@ -1591,8 +1591,8 @@ host_image_reserve() {
     IMAGE_LINKSENSE_API) host_image_mib=2048; host_image_inodes=70000 ;;
     IMAGE_LINKSENSE_MIGRATE) host_image_mib=1024; host_image_inodes=24000 ;;
     IMAGE_LINKSENSE_WEB) host_image_mib=256; host_image_inodes=5000 ;;
-    IMAGE_LINKSENSE_RUNNER) host_image_mib=768; host_image_inodes=30000 ;;
-    IMAGE_LINKSENSE_WORKER) host_image_mib=4864; host_image_inodes=75000 ;;
+    IMAGE_LINKSENSE_RUNNER) host_image_mib=1792; host_image_inodes=80000 ;;
+    IMAGE_LINKSENSE_WORKER) host_image_mib=4864; host_image_inodes=90000 ;;
     IMAGE_GATEWAY) host_image_mib=128; host_image_inodes=3000 ;;
     IMAGE_REDIS) host_image_mib=80; host_image_inodes=2000 ;;
     IMAGE_MINIO) host_image_mib=160; host_image_inodes=2000 ;;

@@ -241,7 +241,7 @@ function bootstrapHarness({ ai_harness: harness, initial_setup_required, default
 }
 
 export async function installedAgentBootstrap(request, installerTest) {
-  // A locally rebuilt API in the installer-only suite still uses the published Worker.
+  // Source images can precede the signed Agent packages required for a real turn.
   if (installerTest?.localImages?.api) return undefined
   const bootstrap = await request("/system/bootstrap")
   return bootstrapHarness(bootstrap) === undefined ? undefined : bootstrap
