@@ -538,7 +538,7 @@ describe("HarnessSessionBindingService.reserve", () => {
     );
   });
 
-  it.each(["AI_HARNESS_OUTPUT_LIMIT", "AI_HARNESS_NO_OUTPUT"])(
+  it.each(["AI_HARNESS_OUTPUT_LIMIT", "AI_HARNESS_NO_OUTPUT", "ARTIFACT_DELIVERY_FAILED"])(
     "allows a new Codex turn on the same idle World session after %s",
     async (errorCode) => {
       const { db, service } = fixture();
@@ -571,6 +571,8 @@ describe("HarnessSessionBindingService.reserve", () => {
     { status: "failed", errorCode: null },
     { status: "failed", errorCode: "AI_HARNESS_TURN_FAILED" },
     { status: "interrupted", errorCode: "AI_HARNESS_OUTPUT_LIMIT" },
+    { status: "interrupted", errorCode: "ARTIFACT_DELIVERY_FAILED" },
+    { status: "failed", errorCode: "ARTIFACT_DELIVERY_FAILED", submittedBy: OTHER_OWNER_ID },
   ])("rejects reuse of an idle binding after $status with $errorCode", async (turn) => {
     const { db, service } = fixture();
     db.addTurn(turn);
