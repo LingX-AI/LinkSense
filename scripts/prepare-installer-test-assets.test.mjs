@@ -12,7 +12,8 @@ test("source installer tests preserve published runtime identity, reject corrupt
   const published = path.join(directory, "published")
   const output = path.join(directory, "candidate")
   await mkdir(published)
-  const manifest = `RELEASE_VERSION=v0.3.9\nRELEASE_GIT_COMMIT=${"a".repeat(40)}\nRELEASE_WORKFLOW_ID=https://github.com/example/repo/actions/runs/123\nIMAGE_LINKSENSE_API=registry.example/api@sha256:${"b".repeat(64)}\n`
+  const manifest = `RELEASE_VERSION=v0.3.9\nRELEASE_GIT_COMMIT=${"a".repeat(40)}\nRELEASE_WORKFLOW_ID=https://github.com/example/repo/actions/runs/123\n` +
+    ["api", "migrate", "runner"].map(name => `IMAGE_LINKSENSE_${name.toUpperCase()}=registry.example/${name}@sha256:${"b".repeat(64)}\n`).join("")
   const hash = value => createHash("sha256").update(value).digest("hex")
   await writeFile(path.join(published, "release-manifest.env"), manifest)
   await writeFile(path.join(published, "compose.core.yml"), "published-compose\n")
@@ -28,12 +29,21 @@ test("source installer tests preserve published runtime identity, reject corrupt
   assert.match(candidate, /RESOURCE_COMPOSE_COMMON_SHA256=[a-f0-9]{64}/u)
   assert.equal(JSON.parse(await readFile(path.join(output, "installer-test.json"), "utf8")).installerSourceSha, "c".repeat(40))
   const local = path.join(directory, "local")
-  const images = { api: { digest: "sha256:" + "d".repeat(64), bytes: 1234 } }
+  const images = {
+    api: { digest: "sha256:" + "d".repeat(64), bytes: 1234 },
+    migrate: { digest: "sha256:" + "e".repeat(64), bytes: 1234 },
+    runner: { digest: "sha256:" + "f".repeat(64), bytes: 1234 },
+  }
   await prepareInstallerTestAssets(output, local, "c".repeat(40), images)
   assert.equal(await readFile(path.join(output, "release-manifest.env"), "utf8"), candidate)
   const localManifest = await readFile(path.join(local, "release-manifest.env"), "utf8")
   assert.ok(localManifest.includes(`IMAGE_LINKSENSE_API=127.0.0.1/linksense-api@${images.api.digest}\n`))
   assert.ok(localManifest.includes(`IMAGE_LINKSENSE_API_DIGEST=${images.api.digest}\n`))
+  for (const name of ["migrate", "runner"]) {
+    const key = "IMAGE_LINKSENSE_" + name.toUpperCase()
+    assert.ok(localManifest.includes(`${key}=127.0.0.1/linksense-${name}@${images[name].digest}\n`))
+    assert.ok(localManifest.includes(`${key}_DIGEST=${images[name].digest}\n`))
+  }
   const report = JSON.parse(await readFile(path.join(local, "installer-test.json"), "utf8"))
   assert.equal(report.scope, "source-installer-with-local-images")
   assert.deepEqual(report.localImages, images)

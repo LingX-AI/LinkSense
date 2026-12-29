@@ -244,6 +244,12 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(build.run, /--label "com\.linksense\.baseline\.recipe=\$recipe"/u)
   assert.equal(build.env.DOCLING_PLAN, "${{ needs.assets.outputs.docling }}")
   assert.match(build.run, /Dockerfile\.api/u)
+  assert.match(build.run, /build migrate deploy\/docker\/Dockerfile\.api --target migration/u)
+  assert.match(build.run, /build runner deploy\/docker\/Dockerfile\.runner --target controller/u)
+  for (const variable of ["LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY", "LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN"]) {
+    assert.equal(build.env[variable], "${{ vars." + variable + " }}")
+    assert.ok(build.run.includes("--build-arg " + variable))
+  }
   assert.match(build.run, /Dockerfile\.web/u)
   assert.doesNotMatch(build.run, /--push|--load|registry\.insecure|type=registry|push=true/u)
   const check = ubuntu.steps.find(step => step.run?.includes("installer-candidate-smoke.mjs"))
