@@ -1,4 +1,5 @@
 import { APICallError } from "@ai-sdk/provider";
+import { modelGatewayErrorMessages } from "@linksense/shared";
 import { describe, expect, it } from "vitest";
 import { artifactFailureReason, harnessModelFailure, harnessToolResult } from "../src/harness-events.js";
 
@@ -29,6 +30,16 @@ it("recognizes only safe artifact failures from MCP, SDK and ACP results", () =>
 });
 
 describe("Harness V2 event mapping", () => {
+  it("distinguishes local context budgeting from provider overflow across SDK error envelopes", () => {
+    const local = { code: "context_length_exceeded", message: modelGatewayErrorMessages.model_request_context_exceeded };
+    for (const error of [local, { error: local }, { response: { error: local } }, new Error(local.message),
+      new Error("unexpected status 400 Bad Request: " + JSON.stringify({ error: local }))]) {
+      expect(harnessModelFailure(error)).toBe("model_request_context_exceeded");
+    }
+    expect(harnessModelFailure({ error: { code: local.code, message: "private provider message" } })).toBe("context_length_exceeded");
+    expect(harnessModelFailure({ codexErrorInfo: "contextWindowExceeded" })).toBe("context_length_exceeded");
+  });
+
   it("settles only final tool events", () => {
     expect(harnessToolResult({ type: "tool-result", preliminary: true })).toBeUndefined();
     expect(harnessToolResult({ type: "tool-result" })).toEqual({ outcome: "completed" });

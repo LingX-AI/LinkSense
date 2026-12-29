@@ -12,6 +12,8 @@ import {
   RUNNER_HARNESS_MISMATCH,
   AI_HARNESS_OUTPUT_LIMIT,
   harnessLimitReasonSchema,
+  harnessFinishReasonSchema,
+  modelGatewayFailureCodeSchema,
   aiHarnessKindSchema,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
@@ -1603,16 +1605,21 @@ export class DurableTurnController {
       }
       // Only the final step decides success. Earlier truncated requests can
       // be recovered natively. Never submit a new prompt to drive a recovery.
-      const lastRequest = await receipt.read();
+      const lastOutcome = await receipt.read();
+      const lastRequest = harnessFinishReasonSchema.safeParse(lastOutcome).data;
+      if (status === "failed" || finishReason === "error") {
+        modelFailure = modelGatewayFailureCodeSchema.safeParse(lastOutcome).data ?? modelFailure;
+      }
       const authoritative = status === "completed" && finishReason !== "error"
         ? timeline.finalAnswer(await stream.text) : "";
       if (this.closed) return;
-      const result = status === "completed" && !turn.interrupted
+      const result = status === "completed" && !turn.interrupted && !modelFailure
         ? harnessTurnResult(finishReason, rawFinishReason, lastRequest, Boolean(authoritative.trim()))
         : status === "failed" && !modelFailure
           ? failedHarnessLimit(finishReason, rawFinishReason, lastRequest)
           : undefined;
       if (result) status = result.status;
+      if (modelFailure && finishReason === "error") status = "failed";
       if (turn.interrupted) status = "interrupted";
       let finalText = result?.failure === AI_HARNESS_OUTPUT_LIMIT
         ? (structured ? "" : authoritative || timeline.draft)
@@ -1632,7 +1639,7 @@ export class DurableTurnController {
         terminalStatus,
         { streamText: !structured, itemId: timeline.itemId, goalOutcome, modelFailure, result },
       ));
-      if (terminal && lastRequest) await receipt.clear();
+      if (terminal && lastOutcome) await receipt.clear();
       if (!terminal) {
         this.logger.warn(
           { sessionId: turn.sessionId, projectionTurnId: turn.projectionTurnId },

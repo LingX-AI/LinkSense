@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
+  CONTEXT_LENGTH_EXCEEDED,
+  isContextLengthExceededError,
   maxHarnessReasoningCharacters,
   modelGatewayErrorMessages,
   nativeProviderSpendLimitCode,
@@ -210,7 +212,7 @@ export async function* chatCompletionStreamToResponses(
       throw new Error("model provider returned an invalid stream event");
     }
     if (isRecord(payload.error)) {
-      const code = nativeProviderSpendLimitCode(payload);
+      const code = isContextLengthExceededError(payload) ? CONTEXT_LENGTH_EXCEEDED : nativeProviderSpendLimitCode(payload);
       if (!code) throw new Error("model provider returned an invalid stream event");
       yield {
         event: "response.failed",
@@ -222,7 +224,8 @@ export async function* chatCompletionStreamToResponses(
             status: "failed",
             error: {
               code,
-              message: modelGatewayErrorMessages.model_provider_rate_limited,
+              message: code === CONTEXT_LENGTH_EXCEEDED
+                ? modelGatewayErrorMessages[code] : modelGatewayErrorMessages.model_provider_rate_limited,
             },
           },
         },
@@ -690,6 +693,10 @@ function userContentForChat(value: unknown): string | JsonObject[] {
       part.type === "text"
     ) {
       parts.push({ type: "text", text: stringValue(part.text) });
+      continue;
+    }
+    if (part.type === "image_url" && isRecord(part.image_url) && stringValue(part.image_url.url)) {
+      parts.push(part);
       continue;
     }
     if (part.type === "input_image") {

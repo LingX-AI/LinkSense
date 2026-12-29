@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { modelImageOmittedPlaceholder, type RunnerHarnessUsage } from "@linksense/shared";
 import { ModelGateway, type ModelGatewayLeaseInput } from "../src/model-gateway/model-gateway.js";
 import { parseSseStream } from "../src/model-gateway/sse.js";
+import { noisePng } from "./fixtures/model-image.js";
 
 const gateways: ModelGateway[] = [];
 const request = {
@@ -79,6 +80,65 @@ async function readEvents(response: Response): Promise<unknown[]> {
 }
 
 describe("Claude Code Messages gateway", () => {
+  it("counts direct and tool_result images locally and forwards both intact with the requested output budget", async () => {
+    const { send, upstream, meter } = await start({ modelContextWindow: 16_384, maxOutputTokens: 4096, supportsImageInput: true });
+    const url = await noisePng(640, 496);
+    const image = { type: "image", source: { type: "base64", media_type: "image/png", data: url.split(",")[1] } };
+    const body = { ...request, messages: [
+      { role: "user", content: [image] },
+      { role: "assistant", content: [toolUse] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: toolUse.id, content: [image] }] },
+    ] };
+    const counted = await send(body, "/messages/count_tokens");
+    expect(counted.status).toBe(200);
+    const { input_tokens } = await counted.json();
+    expect(input_tokens).toBeGreaterThan(500);
+    expect(input_tokens).toBeLessThan(4096);
+    expect(upstream).not.toHaveBeenCalled();
+    expect(meter).not.toHaveBeenCalled();
+    upstream.mockResolvedValueOnce(Response.json(completed));
+    const result = await send(body);
+    expect(result.status).toBe(200);
+    expect(upstream).toHaveBeenCalledOnce();
+    const wire = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body));
+    expect(wire.max_output_tokens).toBe(request.max_tokens);
+    expect(wire.input[0].content[0].image_url === url).toBe(true);
+    expect(wire.input[2].output[0].image_url === url).toBe(true);
+    expect(meter.mock.calls[0]?.[0]).toMatchObject({ measurement_method: "provider", token_usage: { input_tokens: 30, output_tokens: 7 } });
+  });
+
+  it("reports context overflow and malformed image data locally in the Messages error envelope", async () => {
+    const { send, upstream } = await start({ modelContextWindow: 512, maxOutputTokens: 256 });
+    const over = await send({ ...request, system: "long text ".repeat(600), stream: true });
+    expect(over.status).toBe(400);
+    expect(await over.json()).toMatchObject({ type: "error", error: { code: "context_length_exceeded", type: "invalid_request_error" } });
+    const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } };
+    const invalid = await send({ ...request, messages: [{ role: "user", content: [image] }] }, "/messages/count_tokens");
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: { code: "model_request_image_invalid" } });
+    const broken = { ...image, source: { ...image.source, data: "invalid base64" } };
+    const malformed = await send({ ...request, messages: [{ role: "user", content: [broken] }] });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({ error: { code: "model_request_image_invalid" } });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it.each(["native_responses", "chat_completions_bridge"] as const)(
+    "preserves the provider context error when the %s stream fails after headers", async protocolMode => {
+      const onHarnessFailure = vi.fn().mockResolvedValue(undefined);
+      const { send, upstream, meter } = await start({ protocolMode, onHarnessFailure });
+      const error = { code: "context_length_exceeded", message: "private-provider-data" };
+      upstream.mockResolvedValueOnce(sse(protocolMode === "native_responses"
+        ? { type: "response.failed", response: { status: "failed", error } } : { error }));
+      const events = await readEvents(await send({ ...request, stream: true }));
+      expect(events).toMatchObject([{ type: "message_start" },
+        { type: "error", error: { code: "context_length_exceeded", type: "invalid_request_error" } }]);
+      expect(JSON.stringify(events)).not.toContain("private-provider-data");
+      expect(onHarnessFailure).toHaveBeenCalledExactlyOnceWith("context_length_exceeded");
+      expect(meter).not.toHaveBeenCalled();
+    },
+  );
+
   it("limits both endpoints to live Claude leases and the exact selected model", async () => {
     const { gateway, leaseInput, lease, upstream, send, meter } = await start();
     const plain = { ...leaseInput };
