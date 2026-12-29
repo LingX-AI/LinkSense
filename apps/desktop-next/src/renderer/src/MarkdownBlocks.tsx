@@ -80,7 +80,12 @@ export function InlineFileButton({ onOpen, children }: {
   onOpen: () => void
   children: ReactNode
 }) {
-  return <IconButton bare type="button" className="md-inline-file [background:var(--ls-prose-code-bg,var(--bg-code))]" onClick={onOpen}>{children}</IconButton>
+  return (
+    <Button bare type="button" onClick={onOpen}
+      className="md-inline-file max-w-full text-start [overflow-wrap:anywhere] [background:var(--ls-prose-code-bg,var(--bg-code))]">
+      {children}
+    </Button>
+  )
 }
 
 export function ProjectFileReferenceProvider({

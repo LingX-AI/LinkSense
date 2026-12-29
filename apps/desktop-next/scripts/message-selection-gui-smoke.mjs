@@ -1,7 +1,7 @@
 // Deterministic Electron regression for real mouse selection opening the quote popup.
 /* global localStorage, window */
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,6 +40,8 @@ try {
   insert.run('selection-assistant', task.id, 'assistant', 'codex',
     JSON.stringify([{ type: 'text', text: 'Assistant paragraph with selectable words for quoting.' }]), 'done', now)
   const middle = new Date(Date.parse(now) + 500).toISOString()
+  const { cwd } = await page.evaluate(taskId => window.linksense.request('task.context', { task_id: taskId }), task.id)
+  await writeFile(join(cwd, 'report-details.ts'), 'export const details = true')
   insert.run('scroll-filler-user', task.id, 'user', 'codex',
     JSON.stringify([{ type: 'text', text: 'Filler prompt for the scroll regression.' }]), 'done', middle)
   insert.run('scroll-filler-assistant', task.id, 'assistant', 'codex',
@@ -360,6 +362,36 @@ try {
   assert.equal(await partial.getByText('The side chat request timed out.', { exact: true }).count(), 1)
   assert.equal(await question.innerText(), 'Another question')
   assert.equal(await attached.count(), 0, 'A timeout must not add the previous attachment to a new draft')
+
+  const filename = 'report-' + 'x'.repeat(100) + '.ts'
+  await writeFile(join(cwd, filename), 'export const sideChatPreview = true')
+  await app.evaluate(({ ipcMain }, name) => {
+    ipcMain.removeHandler('side-chat:ask')
+    ipcMain.handle('side-chat:ask', () => ({ state: 'done', reply: 'Saved to `' + name + '`' }))
+  }, filename)
+  await question.fill('Compare @report-details.ts with [the original report](https://example.org/report)')
+  await question.press('Enter')
+  const link = side.getByRole('button', { name: filename, exact: true })
+  const mention = side.getByRole('button', { name: 'report-details.ts', exact: true }).locator('span')
+  const reference = side.getByRole('button', { name: 'the original report', exact: true })
+  for (const width of [1200, 760]) {
+    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 800), width)
+    await page.waitForFunction(w => innerWidth === w, width)
+    for (const label of [mention, reference]) {
+      assert.ok(await label.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 &&
+        el.scrollHeight <= el.clientHeight + 1), `Side-chat question shows the full label at ${width}px`)
+    }
+    const box = await link.evaluate(el => ({
+      width: el.clientWidth, available: el.closest('p').clientWidth, height: el.clientHeight,
+      contentWidth: el.scrollWidth, contentHeight: el.scrollHeight, line: parseFloat(getComputedStyle(el).lineHeight),
+    }))
+    assert.ok(Math.abs(box.width - box.available) <= 1 && box.height > box.line &&
+      box.contentWidth <= box.width + 1 && box.contentHeight <= box.height + 1,
+      `Side-chat path wraps within the available line at ${width}px: ${JSON.stringify(box)}`)
+  }
+  await link.press('Enter')
+  await page.locator('.project-file-line').filter({ hasText: 'sideChatPreview' }).waitFor()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 800))
 
   const piTask = await page.evaluate(async () =>
     window.linksense.request('task.create', { title: 'Pi quote fixture', project_id: null }))
