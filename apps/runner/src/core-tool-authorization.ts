@@ -42,6 +42,7 @@ export type AuthorizedCoreToolTurn = {
    * side effects, or leave the workspace.
    */
   readonly collaborationMode: "default" | "plan";
+  readonly organizationMemoryEnabled?: boolean;
 };
 
 export type CoreToolTurnAuthorizer = {
@@ -134,6 +135,7 @@ export function coreToolEnvironment(input: {
   conversationId: string;
   collaborationMode: "default" | "plan";
   edition?: LinkSenseEdition;
+  organizationMemoryEnabled?: boolean;
   endpoints: CoreToolEndpoints;
   tokens: CoreToolTokens;
   knowledgeSearchTimeoutMs: number;
@@ -144,6 +146,7 @@ export function coreToolEnvironment(input: {
     ...(isWindowsHostDevelopment() ? { NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } : {}),
     LINKSENSE_COLLABORATION_MODE: collaborationMode,
     LINKSENSE_EDITION: input.edition ?? "full",
+    LINKSENSE_ORGANIZATION_MEMORY_ENABLED: String(input.organizationMemoryEnabled === true),
     LINKSENSE_CONVERSATION_ID: conversationId,
     LINKSENSE_FILE_SERVICE_ENDPOINT: endpoints.fileService,
     LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,

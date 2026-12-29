@@ -1016,6 +1016,7 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", fileToken ?? "")).toEqual({
     turnId: input.projectionTurnId, nativeTurnId: null, collaborationMode: "default",
     runtimeGeneration: input.expectedRuntimeGeneration,
+    organizationMemoryEnabled: false,
   });
   // A token is bound to its own service and its own conversation.
   expect(runtime.authorizeCoreToolTurn(input.conversationId, "knowledge", fileToken ?? "")).toBeNull();
@@ -1043,13 +1044,13 @@ it.each(["pi", "dsh", "claude"] as const)("initializes an empty destination proj
   const { input, runtime, children, workspaceManager } = await fixture({ workspacePath: original, harness });
   const { home, taskControl } = workspaceManager.pathsFor(input.conversationId);
 
-  await runtime.beginStartOperation(input);
+  await runtime.beginStartOperation({ ...input, organizationMemoryEnabled: true });
   const first = await childAt(children, 0);
   first.emit({ type: "ready" });
   await vi.waitFor(() => expect(first.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
   expect(first.messages[1]).toMatchObject({
     type: "prompt",
-    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory"),
   });
   const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: harness === "dsh" ? "harness-v1" : "harness-v2", data: {} } as const;
   first.emit({ type: "text", delta: "Ready to move." });
@@ -1068,7 +1069,7 @@ it.each(["pi", "dsh", "claude"] as const)("initializes an empty destination proj
   await vi.waitFor(() => expect(next.messages[1]?.type).toBe("prompt"));
   expect(next.messages[1]).toMatchObject({
     type: "prompt",
-    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+    text: "Continue in the new project",
   });
   expect((await stat(join(home, target, "attachments"))).isDirectory()).toBe(true);
   expect(JSON.parse(await readFile(join(taskControl, "workspace.json"), "utf8"))).toBe(target);
@@ -1117,6 +1118,7 @@ it.each(["pi", "dsh", "claude"] as const)("binds %s planning reads only to regul
   await symlink(shared, join(workspace, "linked"));
   const start = (homeRelativePath: string) => runtime.beginStartOperation({
     ...input, collaborationMode: "plan",
+    organizationMemoryEnabled: true,
     attachments: [{ filename: "shared.txt", homeRelativePath }],
   });
   for (const attachment of ["workspace/attachments", "workspace/attachments/file-link", `${workspacePath}/linked/shared.txt`]) {
@@ -1131,7 +1133,7 @@ it.each(["pi", "dsh", "claude"] as const)("binds %s planning reads only to regul
   await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
   expect(child.messages[1]).toMatchObject({
     type: "prompt",
-    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory"),
   });
 });
 
@@ -1726,6 +1728,7 @@ it("declares the complete durable Codex Plan catalog without granting write acce
     const names = (await client.listTools()).tools.map(tool => tool.name);
     expect(names).toEqual(expect.arrayContaining(["get_current_user_info", "register_artifact", "unpublish_site"]));
     expect(names).toContain("request_user_form");
+    expect(names.some(name => name.includes("organization_memory"))).toBe(false);
     await expect(client.callTool({ name: "request_user_form", arguments: {} })).rejects.toThrow("unavailable");
     await expect(client.callTool({ name: "unpublish_site", arguments: {} })).rejects.toThrow("unavailable");
     expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", environment.LINKSENSE_FILE_SERVICE_TOKEN ?? "")).toBeNull();
@@ -1794,6 +1797,27 @@ it.each(["codex", "pi", "claude", "ai-sdk"] as const)(
     expect(verify).toHaveBeenCalledTimes(harness === "codex" ? 4 : 0);
   },
 );
+
+it.each(["default", "plan"] as const)("uses the new memory grant on every durable %s turn and retains it on recovery", async (collaborationMode) => {
+  const { input, runtime } = await fixture({
+    coreToolEnvironmentFor: (conversationId, tokens, collaborationMode, organizationMemoryEnabled) => coreToolEnvironment({
+      conversationId, tokens, collaborationMode, organizationMemoryEnabled, knowledgeSearchTimeoutMs: 1_000,
+      endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
+    }),
+  });
+  for (const enabled of [false, true, false, true]) {
+    const turn = { ...input, projectionTurnId: randomUUID(), collaborationMode, organizationMemoryEnabled: enabled };
+    const prepared = await runtime.prepareDurableTurn(turn);
+    expect(prepared.promptText.includes("get_full_organization_memory")).toBe(enabled);
+    expect(prepared.promptInitialText.includes("get_full_organization_memory")).toBe(enabled);
+    await runtime.recoverDurableTurn({ ...turn, readableAttachmentPaths: prepared.readableAttachmentPaths });
+    const env = runtime.durableCoreToolEnvironment(turn.conversationId, turn.projectionTurnId);
+    expect(env?.LINKSENSE_ORGANIZATION_MEMORY_ENABLED).toBe(String(enabled));
+    const auth = runtime.authorizeCoreToolTurn(turn.conversationId, "currentUser", env?.LINKSENSE_CURRENT_USER_TOKEN ?? "");
+    expect(auth?.organizationMemoryEnabled).toBe(enabled);
+    await runtime.releaseDurableTurn(turn.conversationId, turn.projectionTurnId);
+  }
+});
 
 it("prepares durable turns with scoped core-tool credentials and releases them", async () => {
   const seen: { mode: string; token: string | undefined }[] = [];
@@ -1933,7 +1957,7 @@ async function fixture(options: {
   harness?: AiHarnessKind;
   processLimit?: number;
   coreMcpServer?: { command: string; args: string[] };
-  coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens, mode: "default" | "plan") => Record<string, string>;
+  coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens, mode: "default" | "plan", organizationMemoryEnabled: boolean) => Record<string, string>;
   mcpProxyEndpointBase?: string;
   setUserMcpProxyRuntime?: (conversationId: string, runtime: UserMcpProxyRuntime) => void;
   clearUserMcpProxyRuntime?: (conversationId: string, runtimeId: string) => void;

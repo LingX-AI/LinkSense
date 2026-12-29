@@ -206,6 +206,7 @@ const recoverDurableTurnBodySchema = z.strictObject({
   projectionTurnId: uuid,
   expectedRuntimeGeneration: uuid,
   collaborationMode: z.enum(["default", "plan"]),
+  organizationMemoryEnabled: z.boolean().optional(),
   operationFingerprint: capabilityGeneration,
   readableAttachmentPaths: z.array(z.string().min(1).max(4096).refine(value =>
     path.isAbsolute(value) && !value.includes("\0") && value === path.resolve(value),
@@ -336,6 +337,7 @@ export const startTurnBodySchema = z
       approvedPlanText: z.string().trim().min(1).max(maxHarnessTextCharacters).optional(),
       requireFinalResponse: z.boolean().optional(),
       automationExecution: z.literal(true).optional(),
+      organizationMemoryEnabled: z.boolean().optional(),
       applicationInstructions: z.string().min(1).max(20_000).optional(),
       selectedKnowledgeBases: runnerKnowledgeBaseSelectionSchema.optional(),
       officeSelectionContext: z.string().min(1).max(1_000_000).optional(),
@@ -413,6 +415,7 @@ export const startTurnBodySchema = z
         body.context.approvedPlanImplementation ||
         body.context.requireFinalResponse ||
         body.context.automationExecution ||
+        body.context.organizationMemoryEnabled ||
         body.context.applicationInstructions ||
         body.context.officeSelectionContext ||
         (body.context.selectedKnowledgeBases?.length ?? 0) !== 0
@@ -2280,7 +2283,8 @@ export function buildRunnerServer(
       return reply.code(409).send({ error_code: "RUNNER_DURABLE_TURN_FENCED" });
     }
     const fingerprint = recovering ? body.operationFingerprint : durableTurnRequestFingerprint(body);
-    const authorizationFingerprint = durableTurnAuthorizationFingerprint(body);
+    const organizationMemoryEnabled = (recovering ? body : body.context).organizationMemoryEnabled === true;
+    const authorizationFingerprint = durableTurnAuthorizationFingerprint(body, organizationMemoryEnabled);
     const workspacePath = userWorkspacePathSchema.optional().parse(request.headers[runtimeWorkspaceHeader]);
     return withDurableTurnLock(conversationId, async () => {
       // A replacement Worker trusts the Controller's API-claimed fence; its local scope begins here.
@@ -2315,7 +2319,7 @@ export function buildRunnerServer(
       let readableAttachmentPaths: readonly string[];
       try {
         if (recovering) {
-          prepared = await harnessRuntime.recoverDurableTurn({ ...body, conversationId }, expectedWorkspacePath);
+          prepared = await harnessRuntime.recoverDurableTurn({ ...body, conversationId, organizationMemoryEnabled }, expectedWorkspacePath);
           readableAttachmentPaths = body.readableAttachmentPaths;
         } else {
           const turn = await harnessRuntime.prepareDurableTurn(buildHarnessStartInput(conversationId, body), expectedWorkspacePath);
@@ -2368,6 +2372,7 @@ export function buildRunnerServer(
           },
           supportsImageInput: body.modelProvider.supportsImageInput,
           automationExecution: "automationExecution" in body && body.automationExecution === true,
+          organizationMemoryEnabled,
           harness: body.harness,
           ...(body.harness === "claude" ? { reasoningEffort: body.reasoningEffort } : {}),
           modelContextWindow: body.modelProvider.modelContextWindow,
@@ -2828,6 +2833,7 @@ function buildHarnessStartInput(
       : { conversationHistory: body.context.conversationHistory }),
     ...(body.context.requireFinalResponse ? { requireFinalResponse: true } : {}),
     ...(body.context.automationExecution ? { automationExecution: true } : {}),
+    organizationMemoryEnabled: body.context.organizationMemoryEnabled === true,
     ...(body.context.officeSelectionContext === undefined
       ? {}
       : { officeSelectionContext: body.context.officeSelectionContext }),

@@ -29,7 +29,9 @@ describe("organization memory MCP tools", () => {
   it("directs each related turn to fresh memory before other sources", () => {
     const module = organizationMemoryReadCoreMcpModule.create({ environment, workspaceRoot: "/tmp" });
     const description = module.tools.find(({ name }) => name === "get_full_organization_memory")?.description;
-    expect(description).toContain("every relevant turn");
+    expect(description).toContain("Only use this when the task needs");
+    expect(description).toContain("general news");
+    expect(description).not.toContain("If unsure");
     expect(description).toContain("even if the same question was answered earlier");
     expect(description).toContain("Prefer matching current entries");
     expect(description).toContain("avoid redundant web or browser searches");

@@ -574,7 +574,7 @@ describe("worker durable harness HTTP routes", () => {
       revision: 1, secrets: false, personal: false, kinds: {}, words: ["fixture"],
       words_any_case: true, words_whole: true, actions: {}, allow: [], placeholder_key: "d".repeat(64),
     };
-    const original = { ...start, modelProvider: { ...start.modelProvider, privacyMasking } };
+    const original = { ...start, context: { ...start.context, organizationMemoryEnabled: true }, modelProvider: { ...start.modelProvider, privacyMasking } };
     const headers = {
       authorization: `Bearer ${workerSecret}`,
       "x-linksense-owner-id": ownerId,
@@ -596,7 +596,11 @@ describe("worker durable harness HTTP routes", () => {
     try {
       const prepared = await request("prepare", fence("controller-a", 1), original);
       expect(prepared.statusCode).toBe(200);
-      const recovery = recoveryBody(original);
+      expect(worker.prepareDurableTurn).toHaveBeenCalledWith(expect.objectContaining({ organizationMemoryEnabled: true }), "workspace");
+      expect(worker.issueLease).toHaveBeenCalledWith(expect.objectContaining({ organizationMemoryEnabled: true }));
+      const recovery = { ...recoveryBody(original), organizationMemoryEnabled: true };
+      const changedGrant = await request("recover", fence("controller-b", 2), { ...recovery, organizationMemoryEnabled: false });
+      expect(changedGrant.statusCode).toBe(409);
       const missingFence = await request("recover", headers, recovery);
       expect(missingFence.statusCode).toBe(409);
       const wrongScope = await request("recover", {
@@ -652,6 +656,7 @@ describe("worker durable harness HTTP routes", () => {
       expect(worker.issueLease).toHaveBeenLastCalledWith(expect.objectContaining({
         toolPolicy: "harness-plan",
         apiKey: "rotated-provider-fixture",
+        organizationMemoryEnabled: true,
         privacyMasking,
       }));
 

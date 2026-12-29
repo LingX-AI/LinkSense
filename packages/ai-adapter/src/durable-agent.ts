@@ -61,6 +61,7 @@ export type DurableHarnessSessionContextBase = {
   readonly sandboxId?: string | undefined;
   readonly workspace?: string | undefined;
   readonly collaborationMode?: DurableCollaborationMode | undefined;
+  readonly organizationMemoryEnabled?: boolean;
   readonly goal?: DurableGoal | undefined;
   readonly readableAttachmentPaths?: readonly string[] | undefined;
   readonly disableBuiltinTools?: true | undefined;

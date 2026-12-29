@@ -133,6 +133,7 @@ export type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick
   conversationHistory?: string;
   requireFinalResponse?: boolean;
   automationExecution?: true;
+  organizationMemoryEnabled?: boolean;
   applicationInstructions?: string;
   officeSelectionContext?: string;
   prioritySkills?: Array<{
@@ -150,6 +151,7 @@ type HarnessPromptContext = HarnessTaskMode & Pick<
   | "conversationHistory"
   | "requireFinalResponse"
   | "automationExecution"
+  | "organizationMemoryEnabled"
   | "applicationInstructions"
   | "officeSelectionContext"
   | "prioritySkills"
@@ -263,7 +265,7 @@ async function prepareHarnessPrompt(
       "Use the LinkSense knowledge tools (search_knowledge_base, list_knowledge_documents, get_knowledge_document_markdown) for document content and factual claims about documents. Copy each returned citation_marker immediately after the claim it supports. If the tools return no useful evidence, say so explicitly.",
     ].join("\n"));
   }
-  sections.push(organizationMemoryGroundingInstructions);
+  if (input.organizationMemoryEnabled) sections.push(organizationMemoryGroundingInstructions);
   // Codex receives an empty user item with the attachments as separate native
   // context. Alternative harnesses have only this prompt, so an attachment-only turn
   // states that the user gave no written request.
@@ -318,27 +320,33 @@ type PendingHarnessForm = {
   removeAbortListener: () => void;
 };
 
-type DurableTurnInput = SealStartOperationInput & Pick<HarnessStartInput, "collaborationMode" | "appServerProcessLimit">;
+type DurableTurnInput = SealStartOperationInput & Pick<HarnessStartInput, "collaborationMode" | "appServerProcessLimit" | "organizationMemoryEnabled">;
 
 type DurableTurnWorkspace = {
   workspacePath: string;
   workspaceDirectory: string;
 };
 
-type DurableTurnAuthorization = {
+type HarnessTurnGrant = {
   turnId: string;
   runtimeGeneration: string;
-  workspacePath: string;
   collaborationMode: StartTurnInput["collaborationMode"];
+  organizationMemoryEnabled: boolean;
+};
+
+function authorizedHarnessTurn(turn: HarnessTurnGrant): AuthorizedCoreToolTurn {
+  const { turnId, runtimeGeneration, collaborationMode, organizationMemoryEnabled } = turn;
+  return { turnId, runtimeGeneration, nativeTurnId: null, collaborationMode, organizationMemoryEnabled };
+}
+
+type DurableTurnAuthorization = HarnessTurnGrant & {
+  workspacePath: string;
   coreToolTokens: CoreToolTokens;
   active: boolean;
   releaseProcessSlot: () => Promise<void>;
 };
 
-type ActiveTurn = {
-  turnId: string;
-  runtimeGeneration: string;
-  collaborationMode: StartTurnInput["collaborationMode"];
+type ActiveTurn = HarnessTurnGrant & {
   cancellation: AbortController;
   finishing: boolean;
   done: Promise<void>;
@@ -375,6 +383,7 @@ type HarnessRuntimeOptions = {
    */
   coreToolEnvironmentFor?: (
     conversationId: string, tokens: CoreToolTokens, mode: StartTurnInput["collaborationMode"],
+    organizationMemoryEnabled: boolean,
   ) => Record<string, string>;
   /** The core MCP stdio server every harness launches for its business tools. */
   coreMcpServer?: { command: string; args: string[] };
@@ -510,14 +519,14 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     if (run?.coreToolTokens && !run.finishing && !run.cancellation.signal.aborted) {
       if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
       if (coreToolTokenMatches(run.coreToolTokens[service], token)) {
-        return { turnId: run.turnId, runtimeGeneration: run.runtimeGeneration, nativeTurnId: null, collaborationMode: run.collaborationMode };
+        return authorizedHarnessTurn(run);
       }
     }
     const durable = this.durableTurns.get(conversationId);
     if (durable?.active) {
       if (durable.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
       if (coreToolTokenMatches(durable.coreToolTokens[service], token)) {
-        return { turnId: durable.turnId, runtimeGeneration: durable.runtimeGeneration, nativeTurnId: null, collaborationMode: durable.collaborationMode };
+        return authorizedHarnessTurn(durable);
       }
     }
     return null;
@@ -586,13 +595,15 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   private async reserveDurableTurn(input: DurableTurnInput, workspacePath: string, refreshCoreTools = false): Promise<void> {
     const { conversationId, projectionTurnId, expectedRuntimeGeneration } = input;
     const collaborationMode = input.collaborationMode ?? "default";
+    const organizationMemoryEnabled = input.organizationMemoryEnabled === true;
     const existing = this.durableTurns.get(conversationId);
     if (!this.accepting || this.active.has(conversationId) || (existing && existing.turnId !== projectionTurnId)) {
       throw new ConversationRuntimeActiveError();
     }
     if (existing) {
       if (existing.runtimeGeneration !== expectedRuntimeGeneration) throw new StartOperationRuntimeGenerationMismatchError();
-      if (existing.collaborationMode !== collaborationMode || existing.workspacePath !== workspacePath) {
+      if (existing.collaborationMode !== collaborationMode || existing.workspacePath !== workspacePath ||
+          existing.organizationMemoryEnabled !== organizationMemoryEnabled) {
         throw new StartOperationIdempotencyConflictError();
       }
       if (refreshCoreTools) existing.coreToolTokens = issueCoreToolTokens();
@@ -609,6 +620,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       runtimeGeneration: expectedRuntimeGeneration,
       workspacePath,
       collaborationMode,
+      organizationMemoryEnabled,
       coreToolTokens,
       active: false,
       releaseProcessSlot: () => release ??= reservation.then((releaseSlot) => releaseSlot?.(), () => undefined),
@@ -631,18 +643,18 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   private scopedCoreToolEnvironment(
     conversationId: string,
     tokens: CoreToolTokens,
-    mode: StartTurnInput["collaborationMode"],
+    turn: HarnessTurnGrant,
   ): Record<string, string> | undefined {
     const { harness, coreToolEnvironmentFor } = this.options;
     if (!coreToolEnvironmentFor) return undefined;
-    const environment = coreToolEnvironmentFor(conversationId, tokens, mode);
-    if (mode === "plan") {
+    const environment = coreToolEnvironmentFor(conversationId, tokens, turn.collaborationMode, turn.organizationMemoryEnabled);
+    if (turn.collaborationMode === "plan") {
       const plan = harnessPlanEnvironment(environment);
       if (harness !== "codex") return plan;
       // Codex snapshots declarations at thread creation. The default catalog
       // requires complete settings, but its tokens are never registered.
       return {
-        ...coreToolEnvironmentFor(conversationId, issueCoreToolTokens(), "default"),
+        ...coreToolEnvironmentFor(conversationId, issueCoreToolTokens(), "default", turn.organizationMemoryEnabled),
         LINKSENSE_CORE_TOOL_CATALOG: "default",
         ...plan,
       };
@@ -660,7 +672,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   ): Record<string, string> | null {
     const turn = this.durableTurns.get(conversationId);
     if (!turn?.active || turn.turnId !== projectionTurnId) return null;
-    const environment = this.scopedCoreToolEnvironment(conversationId, turn.coreToolTokens, turn.collaborationMode);
+    const environment = this.scopedCoreToolEnvironment(conversationId, turn.coreToolTokens, turn);
     if (!environment) return null;
     return {
       ...environment,
@@ -848,7 +860,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if (compact && (
         aiHarnessCapabilities(harness).compact !== "native" || input.collaborationMode === "plan" ||
         input.goal || input.text || input.attachments?.length || input.selectedKnowledgeBases?.length ||
-        input.approvedPlanText || input.applicationInstructions
+        input.approvedPlanText || input.applicationInstructions || input.organizationMemoryEnabled
       )) throw new Error("Invalid harness compaction");
       // Request credentials can rotate; the provider revision identifies its settings.
       const fingerprint = createHash("sha256").update(JSON.stringify([
@@ -858,6 +870,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         input.modelProvider.privacyMasking?.revision ?? null,
         input.attachments, input.selectedKnowledgeBases ?? [],
         ...(input.applicationInstructions === undefined ? [] : [input.applicationInstructions]),
+        ...(input.organizationMemoryEnabled ? [{ organizationMemoryEnabled: true }] : []),
         // Preserve persisted fingerprints of ordinary pre-upgrade turns.
         ...(input.collaborationMode === "plan" ? [{ collaborationMode: "plan" }] : []),
         ...(input.goal ? [{ objective: input.goal.objective, tokenBudget: input.goal.tokenBudget ?? null }] : []),
@@ -890,6 +903,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         turnId: projectionTurnId,
         runtimeGeneration: expectedRuntimeGeneration,
         collaborationMode: input.collaborationMode ?? "default",
+        organizationMemoryEnabled: input.organizationMemoryEnabled === true,
         cancellation: new AbortController(),
         finishing: false,
         done,
@@ -1212,6 +1226,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         },
         supportsImageInput: input.modelProvider.supportsImageInput,
         automationExecution: input.automationExecution,
+        organizationMemoryEnabled: run.organizationMemoryEnabled,
         harness,
         ...(harness === "claude" ? { reasoningEffort: input.reasoningEffort } : {}),
         modelContextWindow: input.modelProvider.modelContextWindow,
@@ -1249,7 +1264,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer } = this.options;
       const environment = coreMcpServer && run.coreToolTokens &&
-        this.scopedCoreToolEnvironment(conversationId, run.coreToolTokens, run.collaborationMode);
+        this.scopedCoreToolEnvironment(conversationId, run.coreToolTokens, run);
       const coreMcpConfiguration = coreMcpServer && environment
         ? {
             ...coreMcpServer,

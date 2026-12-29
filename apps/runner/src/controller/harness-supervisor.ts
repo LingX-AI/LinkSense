@@ -166,6 +166,7 @@ export type OpenHarnessSessionInput = Omit<
   workspace?: string;
   workspaceHeader?: string;
   collaborationMode?: DurableCollaborationMode;
+  organizationMemoryEnabled?: boolean;
   goal?: DurableGoal;
   readableAttachmentPaths?: readonly string[];
   disableBuiltinTools?: true;
@@ -216,6 +217,7 @@ export type RegisteredHarnessSession = {
   readonly reasoningEffort: DurableAiSdkSessionContext["reasoningEffort"];
   readonly gatewayToken: string;
   readonly collaborationMode?: DurableCollaborationMode | undefined;
+  readonly organizationMemoryEnabled: boolean;
   readonly goal?: DurableGoal | undefined;
   readonly readableAttachmentPaths?: readonly string[] | undefined;
   readonly disableBuiltinTools?: true | undefined;
@@ -488,6 +490,7 @@ export class HarnessSupervisor {
       model: input.model,
       reasoningEffort: input.reasoningEffort,
       gatewayToken: input.gatewayToken,
+      organizationMemoryEnabled: input.organizationMemoryEnabled === true,
       ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
       ...(input.workspaceHeader === undefined ? {} : { workspaceHeader: input.workspaceHeader }),
       ...(input.collaborationMode === undefined
@@ -792,6 +795,7 @@ export class HarnessSupervisor {
       reasoningEffort: context.reasoningEffort,
       gatewayBaseUrl,
       gatewayToken: context.gatewayToken,
+      organizationMemoryEnabled: context.organizationMemoryEnabled,
       sandboxId: context.sandboxId,
       ...(context.workspace === undefined ? {} : { workspace: context.workspace }),
       ...(context.collaborationMode === undefined

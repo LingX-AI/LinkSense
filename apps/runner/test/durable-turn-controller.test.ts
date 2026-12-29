@@ -1343,10 +1343,11 @@ describe("durable production turn controller", () => {
   it("recovers an active durable turn from a persisted launch record after Controller restart", async () => {
     const first = await createController({ blocksReadStream: true });
     try {
+      const body = startBody();
       const started = await first.controller.handleConversationRequest({
         method: "POST",
         pathname: `/conversations/${conversationId}/turns/start`,
-        body: startBody(),
+        body: { ...body, context: { ...body.context, organizationMemoryEnabled: true } },
         ctx: context(),
       });
       expect(started?.statusCode).toBe(200);
@@ -1461,6 +1462,7 @@ describe("durable production turn controller", () => {
       }));
       expect(openSession).toHaveBeenCalledWith(expect.objectContaining({
         runIncarnationId: "inc-1",
+        organizationMemoryEnabled: true,
         gatewayToken: "replacement-gateway-token",
         mcpServers: expect.objectContaining({
           linksense_core: expect.objectContaining({ url: "http://replacement:8080/recovered-mcp" }),
@@ -1474,6 +1476,8 @@ describe("durable production turn controller", () => {
           { bindingLeaseEpoch: 5, payload: { delta: " world" } },
         ]);
       expect(second.workerRequests.filter(({ method }) => method === "POST")[0]?.path).toContain("/turns/durable/recover");
+      expect(second.workerRequests.find(({ path }) => path.endsWith("/turns/durable/recover"))?.body)
+        .toMatchObject({ organizationMemoryEnabled: true });
       expect(second.supervisor.prompt).not.toHaveBeenCalled();
       expect(recoveryAdvance).toHaveBeenCalledWith(sessionId, { phase: "idle" });
       expect((await steerStore.readAlternative(conversationId, steerId))?.status).toBe("uncertain");

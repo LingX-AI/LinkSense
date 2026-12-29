@@ -10,6 +10,7 @@ export type TurnContextInput = {
   approvedPlanImplementation?: true;
   requireFinalResponse?: boolean;
   automationExecution?: true;
+  organizationMemoryEnabled?: boolean;
   applicationInstructions?: string;
   selectedKnowledgeBases?: RunnerKnowledgeBaseSelection;
   officeSelectionContext?: string;
@@ -212,10 +213,6 @@ export function buildTurnAdditionalContext(
       value: `User choice: linksense-browser (cloud) for public web; linksense-local-browser/Core ${browserUseToolName} for existing Chrome/Edge tabs/logins. Check local status; unavailable: /settings/general#browser-extension (install/connect/authorize). No forced choice/silent migration. Keep browser/tab ownership; both allowed. Plan: local read-only; cloud remains available without local setup.`,
     },
     ...buildKnowledgeSelectionContext(context.selectedKnowledgeBases ?? []),
-    "linksense.organization-memory": {
-      kind: "application",
-      value: organizationMemoryGroundingInstructions,
-    },
     "linksense.runtime-identity": {
       kind: "application",
       value: buildRuntimeIdentityInstructions(),
@@ -242,6 +239,9 @@ export function buildTurnAdditionalContext(
         }
       : {}),
   };
+  if (context.organizationMemoryEnabled) {
+    additionalContext["linksense.organization-memory"] = { kind: "application", value: organizationMemoryGroundingInstructions };
+  }
   if (context.automationExecution) {
     const now = new Date();
     additionalContext["linksense.current-time"] = {

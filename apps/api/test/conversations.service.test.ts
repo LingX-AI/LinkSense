@@ -39,6 +39,7 @@ import {
   pendingStartProjectionTurnId,
   type ApplicationTurnConfiguration,
   type ExecutionCapability,
+  type TurnSettingsReader,
 } from "../src/modules/conversations/service.js";
 import { START_INTENT_UNSETTLED_RELEASE_MILLISECONDS } from "../src/modules/conversations/start-intent-policy.js";
 import type { CapabilityRuntimeVerification } from "../src/modules/capabilities/user-home-materializer.js";
@@ -1996,11 +1997,11 @@ describe("ConversationService ownership and draft lifecycle", () => {
   });
 
   it.each([
-    ["automation:stable-key", "codex"],
-    ["automation:stable-key", "claude"],
-    ["automation:manual:stable-key", "ai-sdk"],
-  ] as const)("requires a final response and execution context for %s on the stored %s Agent", async (idempotencyKey, aiHarness) => {
-    const fixture = await conversationFixture();
+    ["automation:stable-key", "codex", true],
+    ["automation:stable-key", "claude", false],
+    ["automation:manual:stable-key", "ai-sdk", true],
+  ] as const)("requires a final response and execution context for %s on the stored %s Agent", async (idempotencyKey, aiHarness, enabled) => {
+    const fixture = await conversationFixture(enabled);
     const conversation = conversationRow({ pinnedAt: NOW, aiHarness });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
     fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
@@ -2024,6 +2025,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
         }),
       }),
     );
+    expect(fixture.runner.startTurn.mock.calls[0]?.[0].context.organizationMemoryEnabled === true).toBe(enabled);
     expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
   });
 
@@ -7046,8 +7048,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
   });
 
-  it("returns a starting receipt once the durable runner operation is accepted and tracks projection recovery", async () => {
-    const fixture = await conversationFixture();
+  it.each([false, true])("returns a starting receipt with the current organization memory grant (%s) and tracks projection recovery", async (enabled) => {
+    const fixture = await conversationFixture(enabled);
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow());
     const recover = vi
       .spyOn(fixture.service, "recoverStartIntent")
@@ -7071,6 +7073,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       turn_id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
     });
     expect(fixture.runner.acceptStartTurn).toHaveBeenCalledOnce();
+    expect(fixture.runner.acceptStartTurn.mock.calls[0]?.[0].context.organizationMemoryEnabled === true).toBe(enabled);
     expect(fixture.redis.acquireConversationLock).toHaveBeenCalledWith(CONVERSATION_ID, 390_000);
     expect(fixture.titleRefresh.scheduleForUserMessage).not.toHaveBeenCalled();
     expect(
@@ -13250,7 +13253,7 @@ describe("conversation side chats", () => {;;
   });
 });
 
-async function conversationFixture() {
+async function conversationFixture(organizationMemoryEnabled?: boolean) {
   const root = await mkdtemp(join(tmpdir(), "linksense-conversations-test-"));
   temporaryDirectories.push(root);
   let storedStartIntent: ReturnType<typeof startIntentRow> | null = null;
@@ -13738,6 +13741,12 @@ async function conversationFixture() {
   );
   const fixture = {
     root,
+    turnSettings: organizationMemoryEnabled === undefined ? undefined : {
+      resolveTurnExecutionSettings: async () => ({
+        concurrency: { max_concurrent_conversations: 10, runner_app_server_process_limit: 8 },
+        organizationMemoryEnabled,
+      }),
+    },
     prisma,
     redis,
     runner,
@@ -13846,6 +13855,7 @@ function preparePendingPlanReviewFixture(
 
 function createService(
   fixture: {
+    turnSettings?: TurnSettingsReader | undefined;
     prisma: unknown;
     redis: unknown;
     runner: unknown;
@@ -13931,7 +13941,7 @@ function createService(
     } as never,
     fixture.applicationResolver as never,
     fixture.creditLimits,
-    undefined,
+    fixture.turnSettings,
     fixture.titleRefresh,
     developmentInstructions,
     undefined, // privacyMaskingSettings

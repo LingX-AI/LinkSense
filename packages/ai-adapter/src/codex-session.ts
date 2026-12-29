@@ -11,7 +11,7 @@ import {
   type CodexHarnessSettings,
 } from "@ai-sdk/harness-codex";
 import { harnessSessionDataDirectoryPathV2, readWorkDirSkillsV2 } from "@ai-sdk/harness/utils";
-import { conversationFormToolTimeoutSeconds, coreMcpServerKey, modelAutoCompactTokenLimitFor } from "@linksense/shared";
+import { conversationFormToolTimeoutSeconds, coreMcpServerKey, modelAutoCompactTokenLimitFor, organizationMemoryToolNames } from "@linksense/shared";
 import type { CoreMcpServer } from "./core-mcp-tools.js";
 import { z } from "zod";
 
@@ -38,15 +38,21 @@ import {
 
 // Dynamic tools are fixed at thread/start. At thread/resume the adapter
 // enables native MCP only for tools absent from the saved thread.
-function codexInteractiveTools(server: CoreMcpServer & { cwd: string } | {
+function codexResumeTools(server: CoreMcpServer & { cwd: string } | {
   url: string;
   http_headers: Readonly<Record<string, string>>;
-}) {
+}, planning: boolean, organizationMemoryEnabled: boolean) {
+  const enabledTools = planning ? [] : ["request_user_form", "view_image"];
+  if (organizationMemoryEnabled) {
+    enabledTools.push(organizationMemoryToolNames.full, organizationMemoryToolNames.entry);
+    if (!planning) enabledTools.push(organizationMemoryToolNames.propose);
+  }
+  if (!enabledTools.length) return {};
   return {
     mcp_servers: {
       [coreMcpServerKey]: {
         ...server,
-        enabled_tools: ["request_user_form", "view_image"],
+        enabled_tools: enabledTools,
         required: true,
         tool_timeout_sec: conversationFormToolTimeoutSeconds,
       },
@@ -205,8 +211,9 @@ export function createDurableCodexAgent(options: {
             : modelAutoCompactTokenLimitFor(context.contextWindow));
         const core = context.mcpServers?.[coreMcpServerKey];
         return {
-          ...(core && context.collaborationMode !== "plan" && !context.disableBuiltinTools
-            ? codexInteractiveTools({ url: core.url, http_headers: core.headers ?? {} })
+          ...(core && !context.disableBuiltinTools
+            ? codexResumeTools({ url: core.url, http_headers: core.headers ?? {} },
+                context.collaborationMode === "plan", context.organizationMemoryEnabled === true)
             : {}),
           ...(context.contextWindow === undefined
             ? {}
@@ -356,8 +363,8 @@ export async function openCodexSession(
   const limit = modelAutoCompactTokenLimit ??
     (contextWindow === undefined ? undefined : modelAutoCompactTokenLimitFor(contextWindow));
   const server = configuration.mcpServers?.[coreMcpServerKey];
-  const core = input.resumeFrom !== undefined && configuration.collaborationMode !== "plan" &&
-    !configuration.disableBuiltinTools && !input.host && server && "command" in server && server;
+  const core = input.resumeFrom !== undefined && !configuration.disableBuiltinTools &&
+    !input.host && server && "command" in server && server;
   const codexSettings: CodexHarnessSettings = {
     webSearch: false,
     ...(contextWindow === undefined && limit === undefined && !configuration.disableBuiltinTools && !core ? {} : {
@@ -366,7 +373,8 @@ export async function openCodexSession(
           "features.shell_tool": false,
           "features.shell_snapshot": false,
         }),
-        ...(core ? codexInteractiveTools({ ...core, cwd: workspace }) : {}),
+        ...(core ? codexResumeTools({ ...core, cwd: workspace }, configuration.collaborationMode === "plan",
+          core.env.LINKSENSE_ORGANIZATION_MEMORY_ENABLED === "true") : {}),
         ...(contextWindow === undefined ? {} : { model_context_window: contextWindow }),
         ...(limit === undefined ? {} : {
           model_auto_compact_token_limit: limit,

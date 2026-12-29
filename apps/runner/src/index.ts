@@ -508,8 +508,8 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       modelGateway,
       eventSink,
       logger,
-      coreToolEnvironmentFor: (conversationId, tokens, mode) =>
-        pool.coreToolEnvironmentFor(conversationId, mode, tokens),
+      coreToolEnvironmentFor: (conversationId, tokens, mode, organizationMemoryEnabled) =>
+        pool.coreToolEnvironmentFor(conversationId, mode, tokens, organizationMemoryEnabled),
       coreMcpServer: { command: process.execPath, args: [...process.execArgv, mcpScript] },
       mcpProxyEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-user`,
       setUserMcpProxyRuntime: (conversationId, runtime) =>

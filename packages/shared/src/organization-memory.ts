@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+export const organizationMemoryToolNames = {
+  full: "get_full_organization_memory",
+  entry: "get_organization_memory_entry",
+  propose: "propose_organization_memory_update",
+} as const;
+
 export const organizationMemoryFieldLimits = {
   title: 160,
   body: 3000,

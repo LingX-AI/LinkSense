@@ -3,9 +3,9 @@ import type { OrganizationMemoryChange, OrganizationMemoryEntry, OrganizationMem
 import { Prisma, type OrganizationMemoryRevision, type OrganizationMemoryWithdrawal, type PrismaClient } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
 import { AuditService, type AuditEntry } from "../audit/service.js";
+import { isOrganizationMemoryEnabled, organizationMemoryEnabledKey } from "./settings.js";
 
 const settingsId = "00000000-0000-4000-8000-000000000001";
-const enabledKey = "organization_memory_enabled";
 
 export type MemoryTaskActor = OrganizationMemoryTask & { ownerId: string };
 export type ProposalSource = "member" | "core_mcp";
@@ -31,7 +31,7 @@ export class OrganizationMemoryStore {
 
   async enabled(): Promise<boolean> {
     const row = await this.tx.systemSetting.findUnique({ where: { id: settingsId }, select: { settingsJson: true } });
-    return settingsObject(row?.settingsJson)[enabledKey] === true;
+    return isOrganizationMemoryEnabled(settingsObject(row?.settingsJson));
   }
 
   async lockSettingsForSubmission(): Promise<void> {
@@ -41,7 +41,7 @@ export class OrganizationMemoryStore {
   async setEnabled(ownerId: string, enabled: boolean): Promise<void> {
     await this.tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))`;
     const row = await this.tx.systemSetting.findUnique({ where: { id: settingsId }, select: { settingsJson: true } });
-    const settingsJson = { ...settingsObject(row?.settingsJson), [enabledKey]: enabled };
+    const settingsJson = { ...settingsObject(row?.settingsJson), [organizationMemoryEnabledKey]: enabled };
     await this.tx.systemSetting.upsert({
       where: { id: settingsId },
       create: { id: settingsId, settingsJson, updatedBy: ownerId },

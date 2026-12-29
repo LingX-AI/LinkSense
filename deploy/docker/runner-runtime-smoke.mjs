@@ -75,6 +75,8 @@ export async function assertCoreMcpRuntime(runtimeRoot, {
   for (const service of services) {
     await assertMcpTools(runtimeRoot, {
       ...service,
+      // This check exercises every declared tool, including opt-in modules.
+      environment: { ...service.environment, LINKSENSE_ORGANIZATION_MEMORY_ENABLED: "true" },
       entrypoint: serverPath,
       tools: coreMcpToolNamesFor(service.environment.LINKSENSE_COLLABORATION_MODE),
     }, nodeArguments);

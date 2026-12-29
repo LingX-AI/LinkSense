@@ -168,6 +168,27 @@ describe("durable harness agent definitions", () => {
     ]);
   });
 
+  it.each(["default", "plan"] as const)("restores missing Codex tools only on enabled %s turns of the same session", async (collaborationMode) => {
+    const sessionId = randomUUID();
+    let organizationMemoryEnabled = false;
+    createDurableCodexAgent({ world, resolveContext: () => makeContext(sessionId, {
+      collaborationMode, organizationMemoryEnabled,
+      mcpServers: { linksense_core: { type: "http", url: "http://worker.invalid/core" } },
+    }) });
+    const settings = state.settings.codex as {
+      codexConfig: (input: { sessionId: string }) => Promise<{ mcp_servers?: { linksense_core: { enabled_tools: string[] } } }>;
+    };
+    for (const enabled of [false, true, false]) {
+      organizationMemoryEnabled = enabled;
+      const config = await settings.codexConfig({ sessionId });
+      expect(config.mcp_servers?.linksense_core.enabled_tools ?? []).toEqual([
+        ...(collaborationMode === "default" ? ["request_user_form", "view_image"] : []),
+        ...(enabled ? ["get_full_organization_memory", "get_organization_memory_entry"] : []),
+        ...(enabled && collaborationMode === "default" ? ["propose_organization_memory_update"] : []),
+      ]);
+    }
+  });
+
   it("resolves Codex per-session gateway, codex config, attachment fence and Plan policy", async () => {
     const sessionA = randomUUID();
     const sessionB = randomUUID();

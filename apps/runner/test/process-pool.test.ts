@@ -1645,6 +1645,7 @@ trust_level = "trusted"
     const controlled = createControlledAppServer();
     const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
     const input = startOperationInput();
+    input.context.organizationMemoryEnabled = true;
     await pool.startTurn(input);
     const siteToken = controlled.environment?.LINKSENSE_WEB_SITE_TOKEN;
     const memoryToken = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
@@ -2119,6 +2120,26 @@ trust_level = "trusted"
     },
   );
 
+  it("refuses stale organization tools on a disabled turn even with a valid current-user token", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-no-organization-memory-"));
+    roots.push(root);
+    const controlled = createControlledAppServer();
+    const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
+    const input = startOperationInput();
+    try {
+      await pool.startTurn(input);
+      const token = controlled.environment?.LINKSENSE_CURRENT_USER_TOKEN;
+      if (!token) throw new Error("missing current user token");
+      expect(controlled.environment?.LINKSENSE_ORGANIZATION_MEMORY_ENABLED).toBe("false");
+      expect(pool.authorizeCoreToolTurn(input.conversationId, "currentUser", token)).not.toBeNull();
+      await expect(pool.accessOrganizationMemory(input.conversationId, token, { operation: "full" }, new AbortController().signal))
+        .rejects.toMatchObject({ statusCode: 403 });
+      expect(eventSink.accessOrganizationMemory).not.toHaveBeenCalled();
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
   it("reads the complete snapshot through the worker and controller using the task owner and turn", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-organization-memory-relay-"));
     roots.push(root);
@@ -2127,6 +2148,7 @@ trust_level = "trusted"
     const { pool, eventSink } = createStartOperationPool(root, controlled.factory, workspaceManager);
     onTestFinished(() => pool.closeAll());
     const input = startOperationInput();
+    input.context.organizationMemoryEnabled = true;
     const runnerSecret = "runner-555555555555555555555555555555";
     const api = Fastify();
     onTestFinished(() => api.close());
@@ -2195,6 +2217,7 @@ trust_level = "trusted"
       const controlled = createControlledAppServer();
       const { pool, eventSink } = createStartOperationPool(root, controlled.factory);
       const input = startOperationInput();
+      input.context.organizationMemoryEnabled = true;
       const controller = new AbortController();
       const entryId = "10000000-0000-4000-8000-000000000001";
       const revisionId = "10000000-0000-4000-8000-000000000002";
@@ -2957,6 +2980,7 @@ trust_level = "trusted"
     expect(modelGateway.issueLease).toHaveBeenCalledWith({
       ownerId: start.ownerId,
       conversationId: start.conversationId,
+      organizationMemoryEnabled: false,
       revision: 1,
       upstreamBaseUrl: "https://models.example.test/v1",
       apiKey: "test-provider-key",
@@ -7741,6 +7765,7 @@ trust_level = "trusted"
     };
     const context = {
       ...firstInput.context,
+      organizationMemoryEnabled: true,
       priorityPlugins: [
         {
           id: pluginCapability.id,
@@ -7800,7 +7825,7 @@ trust_level = "trusted"
         additionalContext: expect.objectContaining({
           "linksense.organization-memory": {
             kind: "application",
-            value: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+            value: expect.stringContaining("mcp__linksense_core__get_full_organization_memory"),
           },
         }),
       }),
@@ -7812,7 +7837,7 @@ trust_level = "trusted"
         additionalContext: expect.objectContaining({
           "linksense.organization-memory": {
             kind: "application",
-            value: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+            value: expect.stringContaining("mcp__linksense_core__get_full_organization_memory"),
           },
         }),
       }),

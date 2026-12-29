@@ -45,6 +45,7 @@ import {
   type SafeRasterImageMimeType,
 } from "../../lib/safe-raster-image.js"
 import type { AuditContext, AuditService } from "../audit/service.js"
+import { isOrganizationMemoryEnabled } from "../organization-memory/settings.js"
 import {
   embeddingModelStatus,
   type KnowledgeHealthComponent,
@@ -56,6 +57,11 @@ import {
   type ResolvedAuthenticationSettings,
 } from "./authentication-settings.js"
 import { sameModelSettings, type ModelProviderSettingsService } from "./model-provider-settings.js"
+
+export type TurnExecutionSettings = {
+  concurrency: ResolvedExecutionConcurrencySettings
+  organizationMemoryEnabled: boolean
+}
 
 const SYSTEM_SETTINGS_ID = "00000000-0000-4000-8000-000000000001"
 const DESKTOP_INSTANCE_ID_SETTING_KEY = "desktop_instance_id"
@@ -463,15 +469,16 @@ export class SystemService {
       : null
   }
 
-  async resolveExecutionConcurrencySettings(): Promise<ResolvedExecutionConcurrencySettings> {
+  async resolveTurnExecutionSettings(): Promise<TurnExecutionSettings> {
     const row = await this.prisma.systemSetting.findUnique({
       where: { id: SYSTEM_SETTINGS_ID },
       select: { settingsJson: true },
     })
-    return executionConcurrencySettings(
-      asObject(row?.settingsJson),
-      this.executionConcurrencyEnvironmentDefaults(),
-    ).effective
+    const settings = asObject(row?.settingsJson)
+    return {
+      concurrency: executionConcurrencySettings(settings, this.executionConcurrencyEnvironmentDefaults()).effective,
+      organizationMemoryEnabled: isOrganizationMemoryEnabled(settings),
+    }
   }
 
   async getExecutionConcurrencySettings(): Promise<ExecutionConcurrencySettings> {
@@ -986,7 +993,7 @@ export class SystemService {
               value: null,
             }),
         probeValue(
-          () => this.resolveExecutionConcurrencySettings(),
+          async () => (await this.resolveTurnExecutionSettings()).concurrency,
           "EXECUTION_CONCURRENCY_SETTINGS_UNAVAILABLE",
         ),
       ])
