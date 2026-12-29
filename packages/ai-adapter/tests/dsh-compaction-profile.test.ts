@@ -84,6 +84,32 @@ it("uses the configured model output limit for requests and the compaction reser
   });
 });
 
+it.each([
+  { desktop: true, supportsImageInput: true, input: ["text"], maxTokens: 16_384 },
+  { desktop: false, supportsImageInput: undefined, input: ["text", "image"], maxTokens: 32_000 },
+  { desktop: false, supportsImageInput: false, input: ["text"], maxTokens: 32_000 },
+])("reports the model modalities for desktop=$desktop and image support=$supportsImageInput", ({
+  desktop, supportsImageInput, input, maxTokens,
+}) => {
+  const [profile] = profileSchema.parse(JSON.parse(toolProfile({
+    ...base,
+    contextWindow: 32_000,
+    supportsImageInput,
+    ...(desktop ? { desktopApproval: { url: "http://127.0.0.1:4322/approval", token: "b".repeat(43) } } : {}),
+  }, join(root, "sessions"), "previous-model")));
+  expect(profile?.insert.some(row => row.id === "attachment-local")).toBe(!desktop);
+  expect(profile?.insert.find(row => row.id === "llm-pi-ai")?.config?.providers).toMatchObject({
+    linksense: {
+      models: [base.model, "previous-model"].map(id => ({
+        id,
+        contextWindow: 32_000,
+        maxTokens,
+        input,
+      })),
+    },
+  });
+});
+
 it("omits DSH compaction plugins when the window cannot fit the output reserve", () => {
   const rows = profile(true, 16_000);
   expect(rows.some(row => row.name.includes("compaction"))).toBe(false);

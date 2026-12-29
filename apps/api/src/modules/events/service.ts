@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   AI_HARNESS_TURN_FAILED,
   AI_HARNESS_NO_OUTPUT,
+  ARTIFACT_DELIVERY_FAILED,
   AI_HARNESS_OUTPUT_LIMIT,
   DEFAULT_AI_HARNESS,
   LINKSENSE_HARNESS_FORM_THREAD_ID,
@@ -53,6 +54,7 @@ import {
   persistInterruptedAssistantOutputs,
   type InterruptedMessageCompletionEvent,
 } from "./interrupted-assistant-output.js";
+import { resolveArtifactDelivery } from "./artifact-delivery.js";
 import { projectKnowledgeCitations } from "./knowledge-citations.js";
 import { createProjectedAssistantMessage } from "./knowledge-message-projection.js";
 import type { TurnKnowledgeSourceStore } from "./knowledge-source-store.js";
@@ -418,6 +420,7 @@ export class ConversationEventService {
         }
         // A prior delivery may have committed before its post-actions ran.
         const continueGoal = turn.taskKind === "goal" && terminalStatus === "completed" &&
+          asObject(existing.payloadJson).turn_status === "completed" &&
           !!await tx.conversationGoal.findFirst({
             where: {
               conversationId, ownerId, codexThreadId: null, status: "active",
@@ -436,10 +439,18 @@ export class ConversationEventService {
         const activity = input.payload;
         // Commentary is visible process text, never a final assistant message
         // or a candidate for plan approval, automation or goal continuation.
-        payload = activity.kind === "plan" ? activity : {
-          ...activity,
-          text: (await this.projectCompletedAssistantMessage(turn, activity.text)).contentText,
-        };
+        if (activity.kind === "plan") {
+          payload = activity;
+        } else {
+          const sources = await this.knowledgeSources?.read(turn.id) ?? new Map();
+          payload = {
+            ...activity,
+            text: projectKnowledgeCitations(activity.text, sources).contentText,
+            ...(activity.kind === "reasoning" && activity.summary
+              ? { summary: projectKnowledgeCitations(activity.summary, sources).contentText }
+              : {}),
+          };
+        }
       } else if (input.eventType === "conversation.message.delta") {
         payload = {
           item_id: input.payload.item_id,
@@ -477,6 +488,14 @@ export class ConversationEventService {
         input.eventType === "conversation.tool.started" ||
         input.eventType === "conversation.tool.completed"
       ) {
+        const imageId = input.eventType === "conversation.tool.completed" ? input.payload.image_file_id : undefined;
+        const image = imageId ? await tx.conversationFile.findFirst({
+          where: {
+            id: imageId, conversationId, storageBackend: "workspace", pendingRequestId: null,
+            OR: [{ kind: "attachment", status: "bound" }, { kind: "image_preview", status: "registered", turnId: turn.id }],
+          },
+          select: { id: true },
+        }) : null;
         // The client maps these actions to its existing activity labels, so no
         // free text from the harness ever reaches the event log.
         const activityAction: Record<
@@ -498,7 +517,12 @@ export class ConversationEventService {
           item_id: input.payload.item_id,
           action: activityAction[input.payload.activity],
           safe_summary: activityAction[input.payload.activity],
+          ...(image ? { image_file_id: image.id } : {}),
           tool_activity: input.payload.activity,
+          ...(input.eventType === "conversation.tool.started" && input.payload.artifact_ref
+            ? { artifact_ref: input.payload.artifact_ref } : {}),
+          ...(input.eventType === "conversation.tool.completed" && input.payload.artifact_failure
+            ? { artifact_failure: input.payload.artifact_failure } : {}),
           ...(input.eventType === "conversation.tool.started" && input.payload.step
             ? { tool_step: input.payload.step } : {}),
           ...(input.eventType === "conversation.tool.started" && input.payload.preview
@@ -536,16 +560,19 @@ export class ConversationEventService {
       } else {
         // A successful write-tool event is not proof of a usable result. The
         // registration transaction is the authority for file-only replies.
-        const fileOnly = input.payload.error_code === AI_HARNESS_NO_OUTPUT &&
-          turn.collaborationMode !== "plan" && turn.taskKind !== "goal" &&
-          await hasRegisteredTurnArtifact(tx, conversationId, turn.id);
-        const status = fileOnly ? "completed" : input.payload.turn_status;
+        const checkDelivery = turn.taskKind !== "compact" && turn.collaborationMode !== "plan" &&
+          (input.payload.turn_status === "completed" || input.payload.error_code === AI_HARNESS_NO_OUTPUT);
+        const delivery = checkDelivery ? await resolveArtifactDelivery(tx, conversationId, turn.id) : "none";
+        const fileOnly = checkDelivery && input.payload.error_code === AI_HARNESS_NO_OUTPUT && turn.taskKind !== "goal" &&
+          (delivery === "delivered" || (delivery === "none" && await hasRegisteredTurnArtifact(tx, conversationId, turn.id)));
+        const status = delivery === "failed" ? "failed" : fileOnly ? "completed" : input.payload.turn_status;
+        const errorCode = delivery === "failed" ? ARTIFACT_DELIVERY_FAILED : input.payload.error_code;
         const projected = await this.persistTerminalTurn(
           tx,
           conversationId,
           turn,
           status,
-          { failureCode: input.payload.error_code ?? AI_HARNESS_TURN_FAILED },
+          { failureCode: errorCode ?? AI_HARNESS_TURN_FAILED },
         );
         if (!projected.becameTerminal) return { status: "stale" } as const;
         if (turn.collaborationMode === "plan") {
@@ -561,7 +588,7 @@ export class ConversationEventService {
           turn_status: status,
           conversation_execution_status: status,
           ...(input.payload.compaction_outcome ? { compaction_outcome: input.payload.compaction_outcome } : {}),
-          ...(!fileOnly && input.payload.error_code ? { error_code: input.payload.error_code } : {}),
+          ...(!fileOnly && errorCode ? { error_code: errorCode } : {}),
           ...(input.payload.finish_reason ? { finish_reason: input.payload.finish_reason } : {}),
           ...(input.payload.error_code === AI_HARNESS_OUTPUT_LIMIT && input.payload.can_continue
             ? { can_continue: true } : {}),
@@ -2143,15 +2170,15 @@ export class ConversationEventService {
     });
     if (update.count !== 1) return { becameTerminal: false, automationOutcome: "not_automation" };
     if (terminalStatus !== "completed") await settleMonitoringStop(tx, conversationId, turn);
+    await tx.conversationUserInputRequest.updateMany({
+      where: {
+        turnId: turn.id,
+        requestKind: { not: "async_questions" },
+        status: { in: ["pending", "answering"] },
+      },
+      data: { status: "cancelled", resolvedAt: terminalAt, responseContentJson: Prisma.DbNull },
+    });
     if (options.settleCodexInteractions) {
-      await tx.conversationUserInputRequest.updateMany({
-        where: {
-          turnId: turn.id,
-          requestKind: { not: "async_questions" },
-          status: { in: ["pending", "answering"] },
-        },
-        data: { status: "cancelled", resolvedAt: terminalAt, responseContentJson: Prisma.DbNull },
-      });
       await settlePreparingPlanReview(tx, conversationId, turn.id, terminalStatus, terminalAt);
     }
     const automationOutcome = terminalStatus === "completed"

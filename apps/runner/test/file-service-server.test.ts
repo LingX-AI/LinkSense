@@ -109,9 +109,14 @@ describe("LinkSense Core MCP subprocess", () => {
       throw new Error("missing test port");
 
     const token = "turn-token-00000000000000000000000000000000";
+    const workspace = await mkdtemp(join(tmpdir(), "linksense-file-mcp-"));
+    roots.push(workspace);
+    await mkdir(join(workspace, "artifacts"));
+    await writeFile(join(workspace, "artifacts/report.txt"), "Report");
     const child = startMcpServer(
       `http://127.0.0.1:${address.port}/register-artifact`,
       token,
+      workspace,
     );
     const rpc = rpcClient(child);
 
@@ -124,7 +129,32 @@ describe("LinkSense Core MCP subprocess", () => {
     ).resolves.toMatchObject({
       serverInfo: { name: "linksense_core" },
     });
-    await expect(rpc.call(10, "tools/list", {})).resolves.toMatchObject({
+    const catalog = await rpc.call(10, "tools/list", {});
+    for (const name of ["register_artifact", "generate_image"]) {
+      expect(catalog).toMatchObject({
+        tools: expect.arrayContaining([expect.objectContaining({
+          name, inputSchema: expect.objectContaining({
+            properties: expect.not.objectContaining({ conversation_id: expect.anything() }),
+          }),
+        })]),
+      });
+    }
+    await expect(rpc.call(12, "tools/call", {
+      name: "register_artifact",
+      arguments: { workspace_relative_path: "artifacts/report.txt", display_name: "report.txt", conversation_id: "foreign" },
+    })).resolves.toMatchObject({ isError: true });
+    await expect(rpc.call(13, "tools/call", {
+      name: "register_artifact",
+      arguments: { workspace_relative_path: "missing.txt", display_name: "missing.txt" },
+    })).resolves.toMatchObject({
+      isError: true, content: [{ text: JSON.stringify({ code: "ARTIFACT_NOT_FOUND", retryable: false }) }],
+    });
+    await expect(rpc.call(14, "tools/call", {
+      name: "register_artifact",
+      arguments: { workspace_relative_path: join(workspace, "artifacts/report.txt"), display_name: "report.txt" },
+    })).resolves.toMatchObject({ isError: true });
+    expect(receivedBody).toBeUndefined();
+    expect(catalog).toMatchObject({
       tools: expect.arrayContaining([
         expect.objectContaining({ name: "register_artifact" }),
         expect.objectContaining({ name: "convert_document_to_markdown" }),
@@ -180,6 +210,17 @@ describe("LinkSense Core MCP subprocess", () => {
       mimeType: "text/plain",
       artifactKind: "text",
     });
+    await writeFile(join(workspace, "artifacts/index.html"), '<img src="cover.svg">');
+    await writeFile(join(workspace, "artifacts/cover.svg"), "<svg/>", { mode: 0o600 });
+    await expect(rpc.call(15, "tools/call", {
+      name: "register_artifact", arguments: {
+        workspace_relative_path: "artifacts/index.html", display_name: "index.html", web_root_relative_path: "artifacts",
+      },
+    })).resolves.toMatchObject({ isError: false });
+    expect(receivedBody).toEqual({
+      workspaceRelativePath: "artifacts/index.html", displayName: "index.html", webRootRelativePath: "artifacts",
+    });
+    expect((await lstat(join(workspace, "artifacts/cover.svg"))).mode & 0o040).toBe(0o040);
   });
 
   it("returns a non-retryable stable code for invalid tool arguments", async () => {

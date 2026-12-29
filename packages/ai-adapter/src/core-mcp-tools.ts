@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { HarnessToolApproval } from "./harness-v2-session.js";
-import { coreMcpServerKey } from "@linksense/shared";
+import { coreMcpServerKey, harnessImageResultSchema } from "@linksense/shared";
 import { z } from "zod";
 
 export type CoreMcpServer = {
@@ -24,6 +24,7 @@ export type HarnessMcpServer = (
   | { url: string; headers?: Record<string, string> }
 ) & { enabledTools?: string[]; disabledTools?: string[] };
 
+const imageContent = harnessImageResultSchema.omit({ file_id: true }).extend({ type: z.literal("image") });
 const toolResultSchema = z.looseObject({
   content: z.array(z.unknown()),
   isError: z.boolean().optional(),
@@ -115,7 +116,14 @@ export async function connectHarnessMcpTools(options: {
         inputSchema: jsonSchema<Record<string, unknown>>(
           definition.inputSchema as JSONSchema7,
         ),
-        ...(options.approve && {
+        ...(options.name === coreMcpServerKey && definition.name === "view_image" ? {
+          toModelOutput: ({ output }) => {
+            const image = imageContent.parse(output.content.find(part => imageContent.safeParse(part).success));
+            return { type: "content", value: [
+              { type: "file", mediaType: image.mimeType, data: { type: "data", data: image.data } },
+            ] };
+          },
+        } : options.approve ? {
           toModelOutput: ({ output }: { output: z.infer<typeof toolResultSchema> }): ToolResultOutput => ({
             type: "content",
             value: output.content.map((content) => {
@@ -127,7 +135,7 @@ export async function connectHarnessMcpTools(options: {
               return { type: "text", text: text.success ? text.data.text : JSON.stringify(content) };
             }),
           }),
-        }),
+        } : {}),
         execute: async (input, { abortSignal, toolCallId }) => {
           if (input === null || Array.isArray(input)) {
             throw new Error("LinkSense core tool input must be an object");

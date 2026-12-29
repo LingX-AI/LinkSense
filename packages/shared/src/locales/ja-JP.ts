@@ -238,6 +238,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   AI_HARNESS_UNSUPPORTED: "設定されている AI 実行環境は、この操作に対応していません。",
   AI_HARNESS_SELECTION_REQUIRED: "タスクを作成する前に、既定のエージェントを選択してください。",
   AI_HARNESS_OUTPUT_LIMIT: "出力の上限に達しました。内容が途中で切れている可能性があります。続きを生成できます。",
+  ARTIFACT_DELIVERY_FAILED: "一部のファイルをお渡しできませんでした。この会話で不足しているファイルをリクエストできます。",
   AI_HARNESS_NO_OUTPUT: "このタスクでは有効な回答もダウンロード可能なファイルも生成されませんでした。",
   AI_HARNESS_TURN_FAILED: "AI の実行が完了しませんでした。保存された内容を確認してから続行してください。",
   DEPLOYMENT_STOPPED: "システム更新のため、このタスクを停止しました。既存の内容は保持されています。進行状況を確認してから手動で続行してください。",

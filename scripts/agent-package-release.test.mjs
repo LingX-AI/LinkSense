@@ -53,13 +53,15 @@ test("the DeepSeek Harness lock keeps ACP and MCP without bundling standalone ap
   assert.deepEqual(names.filter(name => excluded.some(prefix => name.startsWith(prefix))), []);
 });
 
-test("the frozen DSH install uses the ACP patch shipped by the adapter", () => {
+test("the frozen DSH install uses the ACP and MCP patches shipped by the adapter", () => {
   const bridge = "packages/ai-adapter/src/dsh-bridge";
   const workspace = parse(readFileSync(join(bridge, "pnpm-workspace.yaml"), "utf8"));
   const lock = parseAllDocuments(readFileSync(join(bridge, "pnpm-lockfile.yaml"), "utf8")).at(-1).toJS();
-  const name = "@deepseek-ai/dsh-acp@" + AGENT_RUNTIME_VERSION.components.runtimes.dsh;
-  const patch = readFileSync(join(bridge, workspace.patchedDependencies[name]), "utf8").replaceAll("\r\n", "\n");
-  assert.equal(lock.patchedDependencies[name], createHash("sha256").update(patch).digest("hex"));
+  for (const component of ["dsh-acp", "dsh-mcp-client"]) {
+    const name = "@deepseek-ai/" + component + "@" + AGENT_RUNTIME_VERSION.components.runtimes.dsh;
+    const patch = readFileSync(join(bridge, workspace.patchedDependencies[name]), "utf8").replaceAll("\r\n", "\n");
+    assert.equal(lock.patchedDependencies[name], createHash("sha256").update(patch).digest("hex"));
+  }
 });
 
 test("Dev Host drops orphaned DeepSeek Harness packages on a frozen reinstall", () => {

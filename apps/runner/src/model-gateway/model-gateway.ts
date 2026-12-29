@@ -117,6 +117,11 @@ const AI_SDK_LANGUAGE_MODEL_PATHS = new Set([
   "/v4/ai/language-model",
   "/v1/v4/ai/language-model",
 ]);
+const aiSdkReasoningDelta = z.object({
+  type: z.literal("response.reasoning_text.delta"),
+  item_id: z.string().min(1),
+  delta: z.string().min(1),
+});
 const CHAT_STREAM_USAGE_ENDPOINTS = new Set([
   "https://api.openai.com/v1/chat/completions",
   "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
@@ -138,25 +143,44 @@ const codexKnowledgeToolNames = new Set(
     .map(name => `mcp_${coreMcpServerKey}__${name}`),
 );
 
-function omitCodexKnowledgeTools(tools: unknown[]): unknown[] {
-  return tools.filter(tool => !(
-    isRecord(tool) && tool.type === "function" && typeof tool.name === "string" &&
-    codexKnowledgeToolNames.has(tool.name)
-  ));
-}
+const formToolNames = new Set([
+  `mcp_${coreMcpServerKey}__request_user_form`,
+  `mcp__${coreMcpServerKey}__request_user_form`,
+  `mcp__harness__mcp__${coreMcpServerKey}__request_user_form`,
+]);
+const imageViewerNames = new Set([
+  `mcp_${coreMcpServerKey}__view_image`,
+  `mcp__${coreMcpServerKey}__view_image`,
+  `mcp__harness__mcp__${coreMcpServerKey}__view_image`,
+]);
 
 function restrictHarnessTools(
   body: JsonObject,
   lease: ModelGatewayLeaseInput,
   edition: LinkSenseEdition | undefined,
 ): void {
-  if (edition === "core" && lease.harness === "codex") {
-    // Codex restores the original dynamic declarations when resuming a thread.
-    if (Array.isArray(body.tools)) body.tools = omitCodexKnowledgeTools(body.tools);
+  const omitKnowledge = edition === "core" && lease.harness === "codex";
+  if (lease.harness === "codex" || lease.supportsImageInput === false || lease.automationExecution) {
+    // Codex restores saved declarations on resume. Keep the SDK's sandbox
+    // feature flags intact and remove only questions without a host responder.
+    const visible = (tool: unknown) => {
+      if (!isRecord(tool) || typeof tool.name !== "string") return true;
+      if (lease.harness === "codex" && (tool.name === "request_user_input" || tool.name === "message_user__request_user_input")) return false;
+      if (lease.automationExecution && formToolNames.has(tool.name)) return false;
+      if (omitKnowledge && codexKnowledgeToolNames.has(tool.name)) return false;
+      return lease.supportsImageInput !== false || !imageViewerNames.has(tool.name);
+    };
+    const filterTools = (tools: unknown[]) => tools.filter(visible).flatMap(tool => {
+      if (lease.harness !== "codex" || !isRecord(tool) || tool.type !== "namespace" ||
+        tool.name !== "message_user" || !Array.isArray(tool.tools)) return [tool];
+      const children = tool.tools.filter(visible);
+      return children.length ? [{ ...tool, tools: children }] : [];
+    });
+    if (Array.isArray(body.tools)) body.tools = filterTools(body.tools);
     if (Array.isArray(body.input)) {
       body.input = body.input.map((item: unknown) =>
         isRecord(item) && item.type === "additional_tools" && Array.isArray(item.tools)
-          ? { ...item, tools: omitCodexKnowledgeTools(item.tools) }
+          ? { ...item, tools: filterTools(item.tools) }
           : item,
       );
     }
@@ -172,6 +196,7 @@ function restrictHarnessTools(
 }
 
 export type ModelGatewayLeaseInput = {
+  automationExecution?: boolean | undefined;
   /** Selects the adapter-specific protocol and tool names. */
   harness?: "claude" | "codex" | "pi" | "dsh" | "ai-sdk";
   modelContextWindow?: number | undefined;
@@ -1554,7 +1579,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
         throw new GatewayHttpError(400, "model_provider_invalid_request");
       }
-      if (!claude) restrictHarnessTools(body, authorizedLease, this.options.edition);
+      if (!claude || authorizedLease.toolPolicy !== "harness-plan") restrictHarnessTools(body, authorizedLease, this.options.edition);
       if (authorizedLease.toolPolicy === "none") {
         if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&
           body.input.some(item => !isRecord(item) ||
@@ -1723,11 +1748,35 @@ export class ModelGateway implements ModelGatewayRuntime {
     });
     const result = await provider(model).doStream({
       ...(raw as unknown as LanguageModelV4CallOptions),
+      includeRawChunks: true,
       abortSignal: abort.controller.signal,
     });
+    // The OpenAI provider opens native reasoning blocks but only translates
+    // summary deltas. Forward explicit text on that same block, never raw
+    // frames, encrypted content or provider-specific fields.
+    const reasoningIds = new Map<string, string>();
     beginSseResponse(response);
     try {
       for await (const part of result.stream) {
+        if (part.type === "raw") {
+          if (reasoningIds.size) {
+            const frame = aiSdkReasoningDelta.safeParse(part.rawValue);
+            if (frame.success) {
+              const id = reasoningIds.get(frame.data.item_id);
+              if (id) await writeSseEvent(response, "message", {
+                type: "reasoning-delta", id, delta: frame.data.delta,
+              });
+            }
+          }
+          continue;
+        }
+        if (part.type === "reasoning-start" || part.type === "reasoning-end") {
+          const itemId = part.providerMetadata?.openai?.itemId;
+          if (typeof itemId === "string") {
+            if (part.type === "reasoning-start") reasoningIds.set(itemId, part.id);
+            else if (reasoningIds.get(itemId) === part.id) reasoningIds.delete(itemId);
+          }
+        }
         await writeSseEvent(response, "message", part);
       }
     } finally {
@@ -1783,6 +1832,10 @@ export class ModelGateway implements ModelGatewayRuntime {
       if (event === "error" || event === "response.failed" || data.error) throw new Error("Model stream failed");
       const restored = restorer ? restorer.restoreEvent(event, data) : [{ event, payload: data }];
       for (const { event: name, payload } of restored) {
+        if (streaming && (name === "response.reasoning_text.delta" || name === "response.reasoning_summary_text.delta")
+          && typeof payload.delta === "string") {
+          await message.thinkingDelta(payload.delta);
+        }
         if (streaming && name === "response.output_text.delta" && typeof payload.delta === "string") {
           await message.textDelta(payload.delta);
         }

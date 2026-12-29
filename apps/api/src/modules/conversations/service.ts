@@ -5,6 +5,7 @@ import {
   harnessFailureCodeSchema,
   maxHarnessToolEvents,
   DEFAULT_AI_HARNESS,
+  LINKSENSE_HARNESS_FORM_THREAD_ID,
   CONVERSATION_TURN_ACTIVE,
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
@@ -88,6 +89,8 @@ import {
   buildOfficeAnnotationDisplay,
   conversationAsyncUserInputMaximumQuestionCount,
   conversationAsyncUserInputResponseContentSchema,
+  type HarnessFormExchange,
+  type HarnessFormResult,
   conversationFormResponseContentSchema,
   conversationFormResponseSemanticsSchema,
   conversationFormRequestedSchema,
@@ -167,7 +170,7 @@ import {
 } from "./goals.js";
 import { canResumeGoal, continuationKey, projectManagedGoal } from "./managed-goals.js";
 import { respondToAsyncUserInput } from "./async-user-input.js";
-import { respondToFormUserInput } from "./form-user-input.js";
+import { exchangeHarnessForm, harnessFormPrefix, harnessFormResult, respondToFormUserInput } from "./form-user-input.js";
 import { buildReasoningEventsQuery } from "./reasoning-events-query.js";
 import { includeReferencedImageAttachments } from "./image-preview-files.js";
 import { START_INTENT_UNSETTLED_RELEASE_MILLISECONDS } from "./start-intent-policy.js";
@@ -2805,9 +2808,9 @@ export class ConversationService {
         })
       : [];
     const activityEvents = olderActivities.length ? mergeConversationDetailEvents(detailEvents, olderActivities) : detailEvents;
-    const projectedEvents = mergeConversationDetailEvents(
+    const projectedEvents = compactReasoningSnapshots(mergeConversationDetailEvents(
       detailEvents, olderActivities.filter(event => event.eventType === "conversation.harness.activity"),
-    ).map(projectStoredEvent);
+    )).map(projectStoredEvent);
     return {
       conversation: {
         ...projectConversation(
@@ -5490,8 +5493,41 @@ export class ConversationService {
     return { code: RUNNER_TURN_INTERRUPT_REQUESTED, turn_id: localTurnId };
   }
 
+  async exchangeHarnessForm(ownerId: string, input: HarnessFormExchange): Promise<HarnessFormResult> {
+    const { request, event } = await exchangeHarnessForm(this.prisma, ownerId, input);
+    if (event) await this.redis.publishConversationEvent(input.conversationId, projectStoredEvent(event));
+    if (request.status === "pending" && request.autoResolveAt && request.autoResolveAt.getTime() <= Date.now()) {
+      const result = await this.resolveFormUserInput({ ownerId, conversationId: input.conversationId, requestId: request.id }, { actorId: null });
+      return { response: result.kind === "form" && result.status === "answered"
+        ? { action: "accept", content: conversationFormResponseContentSchema.parse(result.response_content) }
+        : { action: "cancel" } };
+    }
+    return harnessFormResult(request);
+  }
+
   async resolveFormRecommendations(): Promise<void> {
-    // Legacy native Codex forms have no response channel in Harness V2.
+    const due = { requestKind: "form", autoResolveAt: { lte: new Date() } };
+    const select = { id: true, ownerId: true, conversationId: true } as const;
+    const [polledForms, runnerForms] = await Promise.all([
+      this.prisma.conversationUserInputRequest.findMany({
+        where: { ...due, codexItemId: { startsWith: harnessFormPrefix }, status: "pending" },
+        orderBy: { autoResolveAt: "asc" }, take: 50, select,
+      }),
+      this.prisma.conversationUserInputRequest.findMany({
+        where: {
+          ...due,
+          codexThreadId: LINKSENSE_HARNESS_FORM_THREAD_ID,
+          OR: [{ status: "pending" }, { status: "answering", responseSource: "recommendation" }],
+        },
+        orderBy: { autoResolveAt: "asc" }, take: 25, select,
+      }),
+    ]);
+    for (const { id, ownerId, conversationId } of polledForms) {
+      await this.deliverFormRecommendation({ requestId: id, ownerId, conversationId });
+    }
+    for (const { id, ownerId, conversationId } of runnerForms) {
+      await this.cleanup.enqueueFormRecommendation({ requestId: id, ownerId, conversationId });
+    }
   }
 
   async deliverFormRecommendation(input: { ownerId: string; conversationId: string; requestId: string }): Promise<void> {
@@ -8791,6 +8827,23 @@ function mergeConversationDetailEvents(
     }
     return left.sequenceNo < right.sequenceNo ? -1 : 1;
   });
+}
+
+/** Keep the first row for timeline order and the latest complete text, even
+ * when the turn was interrupted. Leave persisted rows and SSE cursors intact. */
+function compactReasoningSnapshots(events: ConversationDetailEventRow[]): ConversationDetailEventRow[] {
+  const latest = new Map<string, number>();
+  const intermediate = new Set<number>();
+  for (const [index, event] of events.entries()) {
+    if (event.eventType !== "conversation.harness.activity" || !event.turnId) continue;
+    const payload = asRecord(event.payloadJson);
+    if (payload.kind !== "reasoning" || typeof payload.item_id !== "string") continue;
+    const key = event.turnId + ":" + payload.item_id;
+    const previous = latest.get(key);
+    if (previous !== undefined && previous >= 0) intermediate.add(previous);
+    latest.set(key, previous === undefined ? -1 : index);
+  }
+  return events.filter((_, index) => !intermediate.has(index));
 }
 
 function isSupersededPlanOutputMissingEvent(

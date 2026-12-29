@@ -362,7 +362,8 @@ describe("ModelGateway", () => {
     const tools = savedToolNames.map(name => ({
       type: "function", name, parameters: { type: "object", properties: {} },
     }));
-    const expectedTools = edition === "core" ? tools.slice(0, 2) : tools;
+    const expectedTools = edition === "core" ? tools.slice(0, 2) : [...tools];
+    tools.push({ type: "function", name: "request_user_input", parameters: { type: "object", properties: {} } });
     const request = { model: "model-a", tool_choice: "auto" };
     const response = await requestGateway(gateway, lease.token, { ...request, input: history, tools });
     expect(response.status).toBe(200);
@@ -467,6 +468,73 @@ describe("ModelGateway", () => {
       expect(onHarnessUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "model-a" }), "incomplete");
     },
   );
+
+  it("streams only explicit thought text through AI SDK without raw chunks or counting it as an answer", async () => {
+    const upstream = vi.fn(async () => {
+      const frames = [
+        { reasoning_content: "Checking ", other: "internal fixture" },
+        { reasoning_content: "the files" },
+        { content: "Done" },
+        {},
+      ].map((delta, index) => "data: " + JSON.stringify({
+        choices: [{ index: 0, delta, finish_reason: index === 3 ? "stop" : null }],
+      }));
+      return new Response([...frames, "data: [DONE]", ""].join("\n\n"), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    const gateway = await startGateway({ fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "sdk-reasoning", revision: 1, harness: "ai-sdk",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "chat_completions_bridge", model: "model-a", toolPolicy: "harness-builtin",
+    });
+    const response = await fetch(gateway.baseUrl + "/v4/ai/language-model", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + lease.token,
+        "ai-language-model-id": "model-a",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        prompt: [{ role: "user", content: [{ type: "text", text: "check" }] }],
+      }),
+    });
+    expect(response.status).toBe(200);
+    const parts = (await readSse(response)).map(({ data }) => data);
+    expect(parts.map(part => part.type)).not.toContain("raw");
+    expect(JSON.stringify(parts)).not.toContain("internal fixture");
+    const reasoningId = parts.find(part => part.type === "reasoning-start")?.id;
+    expect(reasoningId).toBeTypeOf("string");
+    const thoughts = parts.filter(part => part.type === "reasoning-delta");
+    expect(thoughts.map(part => [part.id, part.delta])).toEqual([
+      [reasoningId, "Checking "], [reasoningId, "the files"],
+    ]);
+    expect(parts.filter(part => part.type === "text-delta").map(part => part.delta)).toEqual(["Done"]);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["pi", "codex", "ai-sdk", "dsh"] as const)("keeps forms but hides view_image from text-only %s models", async harness => {
+    const received: unknown[] = [];
+    const gateway = await startGateway({ fetch: async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json({ id: "tools", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "tool-modalities", revision: 1, harness,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin", supportsImageInput: false,
+    });
+    const prefix = harness === "codex" ? "mcp_linksense_core__" : "mcp__linksense_core__";
+    const tools = ["request_user_form", "view_image"].map(tool => ({
+      type: "function", name: prefix + tool, parameters: { type: "object", properties: {} },
+    }));
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [{ role: "user", content: "run it" }], tools, tool_choice: "auto",
+    });
+    expect(response.status).toBe(200);
+    expect(received).toMatchObject([{ tools: [tools[0]] }]);
+  });
 
   it("passes builtin tools and tool results through for Pi and DSH leases", async () => {
     const received: unknown[] = [];

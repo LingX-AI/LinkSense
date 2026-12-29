@@ -27,6 +27,7 @@ export const DURABLE_PI_AGENT_ID = "linksense-pi-v1";
 
 export type DurablePiSessionContext = DurableHarnessSessionContextBase & {
   readonly contextWindow?: number | undefined;
+  readonly supportsImageInput?: boolean | undefined;
   readonly maxOutputTokens?: number | undefined;
 };
 export type DurablePiCallOptions = { sessionId: string };
@@ -64,7 +65,7 @@ export function createDurablePiAgent(options: {
               name: context.model,
               reasoning: true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
-              input: ["text"],
+              input: context.supportsImageInput === false ? ["text"] : ["text", "image"],
               ...harnessModelLimits(context),
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],
@@ -187,7 +188,7 @@ export async function openPiSession(
               name: model,
               reasoning: input.host ? reasoningEffort !== undefined : true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
-              input: input.host?.imageInput ? ["text", "image"] : ["text"],
+              input: (input.host?.imageInput ?? configuration.supportsImageInput ?? true) ? ["text", "image"] : ["text"],
               ...limits,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],

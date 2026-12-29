@@ -1,5 +1,5 @@
 import { prepareApplicationAnnotation } from "../src/modules/conversations/application-annotation.js";
-import { AI_HARNESS_KINDS, applicationAnnotationInputSchema } from "@linksense/shared";
+import { AI_HARNESS_KINDS, LINKSENSE_HARNESS_FORM_THREAD_ID, applicationAnnotationInputSchema } from "@linksense/shared";
 import { readApplicationSource } from "../src/modules/applications/development-source.js";
 import { applicationDevelopmentTemplate } from "../src/modules/applications/development-template.js";
 import { serviceWorkspaceRelativePath, projectWorkspaceRelativePath } from "../src/lib/user-runtime-paths.js";
@@ -3629,6 +3629,24 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(result.conversation.execution_status).toBe("running");
   });
 
+  it("returns the first position and latest snapshot per reasoning item without intermediate copies", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({ lastTurnStatus: "completed" }));
+    fixture.prisma.conversationTurn.findMany.mockResolvedValueOnce([turnRow({ id: TURN_ID, status: "completed" })]);
+    const snapshot = (index: number, item: string, streaming = true) => eventRow({
+      id: "50000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+      sequenceNo: BigInt(index), turnId: TURN_ID, sseEventId: CONVERSATION_ID + ":" + index,
+      eventType: "conversation.harness.activity",
+      payloadJson: { schema_version: 1, index, kind: "reasoning", item_id: item, streaming, text: "step " + index },
+    });
+    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([
+      snapshot(6, "b"), snapshot(5, "b"), snapshot(4, "b"),
+      snapshot(3, "a", false), snapshot(2, "a"), snapshot(1, "a"),
+    ]);
+    const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
+    expect(result.events.map(event => event.sequence_no)).toEqual([1, 3, 4, 6]);
+  });
+
   it("restores harness tool starts outside the recent event window without expanding the SSE snapshot", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({ lastTurnStatus: "completed" }));
@@ -6338,6 +6356,33 @@ describe("ConversationService turn interruption", () => {
 });
 
 describe("ConversationService native user input", () => {
+  it("resolves due polling forms directly and queues due Harness Runner deliveries", async () => {
+    const fixture = await conversationFixture();
+    const polledForm = { id: USER_INPUT_REQUEST_ID, ownerId: OWNER_ID, conversationId: CONVERSATION_ID };
+    const runnerForm = { ...polledForm, id: PLAN_REVIEW_ID };
+    const findDue = fixture.prisma.conversationUserInputRequest.findMany
+      .mockResolvedValueOnce([polledForm])
+      .mockResolvedValueOnce([runnerForm]);
+    const deliver = vi.spyOn(fixture.service, "deliverFormRecommendation").mockResolvedValue(undefined);
+
+    await fixture.service.resolveFormRecommendations();
+
+    expect(findDue).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: "pending", codexItemId: { startsWith: "harness-form:" }, autoResolveAt: { lte: expect.any(Date) } }),
+    }));
+    expect(findDue).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        codexThreadId: LINKSENSE_HARNESS_FORM_THREAD_ID,
+        autoResolveAt: { lte: expect.any(Date) },
+        OR: [{ status: "pending" }, { status: "answering", responseSource: "recommendation" }],
+      }),
+    }));
+    expect(deliver).toHaveBeenCalledExactlyOnceWith({ ownerId: OWNER_ID, conversationId: CONVERSATION_ID, requestId: polledForm.id });
+    expect(fixture.cleanup.enqueueFormRecommendation).toHaveBeenCalledExactlyOnceWith({
+      ownerId: OWNER_ID, conversationId: CONVERSATION_ID, requestId: runnerForm.id,
+    });
+  });
+
   it("rejects pending native form delivery because Harness V2 has no native response channel", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversationUserInputRequest.findFirst.mockResolvedValueOnce(

@@ -2743,6 +2743,17 @@ export const enUS = {
       error: "The run encountered a recoverable issue",
     },
     harnessTools: {
+      delivery: {
+        registered: "File registered",
+        recovered: "File registered successfully on retry",
+        missing: "The file to deliver was not found",
+        resources: "Some website resources are missing or unusable",
+        invalid: "This file or folder cannot be delivered",
+        permission: "You don’t have permission to deliver this file",
+        size: "The file is too large to deliver",
+        unavailable: "File registration is temporarily unavailable",
+        registration: "File registration failed",
+      },
       command: "Run command",
       read: "Read files",
       write: "Update files",

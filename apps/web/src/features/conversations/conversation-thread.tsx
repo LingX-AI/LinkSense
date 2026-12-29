@@ -2,6 +2,7 @@ import {
   AI_HARNESS_TURN_FAILED,
   AI_HARNESS_OUTPUT_LIMIT,
   AI_HARNESS_NO_OUTPUT,
+  ARTIFACT_DELIVERY_FAILED,
   localizedErrorMessage,
   modelGatewayFailureCodeSchema,
   officeAnnotationDisplayName,
@@ -98,7 +99,7 @@ import {
   formatFirstPartyCapabilityName,
   useProductName,
 } from "@/app/product-branding"
-import { harnessToolActivity } from "@/features/conversations/harness-tool-activity"
+import { harnessToolActivity, recoveredArtifactCalls } from "@/features/conversations/harness-tool-activity"
 import {
   collapseActivityLifecycle,
   isHarnessTool,
@@ -3574,6 +3575,7 @@ function isCollapsibleNativeToolActivity(
   entry: TurnTimelineEntry
 ): entry is Extract<TurnTimelineEntry, { kind: "native_activity" }> {
   if (entry.kind !== "native_activity") return false
+  if (entry.activity.result?.category === "artifact" || entry.activity.result?.failure) return false
 
   if (
     entry.activity.item.type === "fileChange" &&
@@ -3805,6 +3807,7 @@ function TurnSummary({
   const visibleActivities = collapseActivityLifecycle(activities).filter(
     (activity) => shouldDisplayConversationActivity(activity.type)
   )
+  const recoveredArtifacts = recoveredArtifactCalls(visibleActivities)
   const terminalErrorActivity = visibleActivities.find(
     (activity) => activity.type === "error"
   )
@@ -3974,7 +3977,7 @@ function TurnSummary({
                 ...entry,
                 kind: "native_activity",
                 step: activity.tool_step,
-                activity: harnessToolActivity(activity, running),
+                activity: harnessToolActivity(activity, running, recoveredArtifacts.has(activity.id)),
               }
             : { ...entry, kind: "legacy_activity", activity }
         }),
@@ -4168,7 +4171,7 @@ function TurnSummary({
       : null
   const outputLimited = turn.error_code === AI_HARNESS_OUTPUT_LIMIT
   const showOutputNotice =
-    outputLimited || turn.error_code === AI_HARNESS_NO_OUTPUT
+    outputLimited || turn.error_code === AI_HARNESS_NO_OUTPUT || turn.error_code === ARTIFACT_DELIVERY_FAILED
   const statusLabel = interruptPending
     ? t("conversation.interrupting")
     : contextCompactionLabel
@@ -5796,7 +5799,8 @@ export function ConversationThread({
         if (
           turn?.status === "failed" &&
           (turn.error_code === AI_HARNESS_OUTPUT_LIMIT ||
-            turn.error_code === AI_HARNESS_NO_OUTPUT)
+            turn.error_code === AI_HARNESS_NO_OUTPUT ||
+            turn.error_code === ARTIFACT_DELIVERY_FAILED)
         ) {
           const canContinue =
             turn.error_code === AI_HARNESS_OUTPUT_LIMIT &&

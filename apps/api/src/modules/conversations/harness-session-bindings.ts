@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  ARTIFACT_DELIVERY_FAILED,
   HARNESS_SESSION_DEFAULT_LEASE_TTL_MS,
   harnessAgentId,
   harnessExecutionScopeSchema,
@@ -490,9 +491,11 @@ export class HarnessSessionBindingService {
         )) {
           throw new AppError("CONFLICT");
         }
-        // The Runner can return a session to idle even when the reply was incomplete.
+        // The API can mark delivery as failed after the Runner has finished the
+        // turn. A new request can reuse the idle session without replaying it.
         const resumableFailure = previousTurn?.status === "failed" &&
-          isResumableHarnessFailureCode(previousTurn.errorCode);
+          (isResumableHarnessFailureCode(previousTurn.errorCode) ||
+            previousTurn.errorCode === ARTIFACT_DELIVERY_FAILED);
         if (!replacing && previousTurn?.status !== "completed" && !resumableFailure) {
           throw new AppError("CONFLICT");
         }

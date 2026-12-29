@@ -2544,6 +2544,17 @@ export const zhCN = {
       error: "执行遇到可恢复问题",
     },
     harnessTools: {
+      delivery: {
+        registered: "文件已登记",
+        recovered: "文件重新登记成功",
+        missing: "未找到要交付的文件",
+        resources: "网页缺少所需资源或资源无法使用",
+        invalid: "文件或所在目录不符合交付要求",
+        permission: "没有权限交付此文件",
+        size: "文件过大，无法交付",
+        unavailable: "暂时无法登记文件",
+        registration: "文件登记失败",
+      },
       command: "运行命令",
       read: "读取文件",
       write: "更新文件",

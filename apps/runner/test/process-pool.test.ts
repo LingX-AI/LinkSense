@@ -1521,6 +1521,33 @@ trust_level = "trusted"
     workspaceManager.bindOwner(harnessConversationId, startOperationInput().ownerId);
     await workspaceManager.ensureConversation(harnessConversationId);
 
+    const form = {
+      message: "Choose", requestedSchema: { type: "object" as const, properties: { scope: { type: "string" as const } } },
+      uiHints: {}, responseSemantics: { kind: "input" as const }, waitingPolicy: { kind: "required" as const },
+    };
+    const response = { action: "accept" as const, content: { scope: "allowed" } };
+    await expect(pool.requestUserForm(harnessConversationId, harnessTokens.fileService, form)).rejects.toThrow();
+    expect(eventSink.exchangeHarnessForm).not.toHaveBeenCalled();
+    eventSink.exchangeHarnessForm.mockResolvedValueOnce({ response: null }).mockResolvedValueOnce({ response });
+    await expect(pool.requestUserForm(harnessConversationId, harnessTokens.interactiveForm, form)).resolves.toEqual(response);
+    const binding = { conversationId: harnessConversationId, runtimeGeneration, turnId: harnessTurnId,
+      requestId: eventSink.exchangeHarnessForm.mock.calls[0]?.[0].requestId };
+    expect(eventSink.exchangeHarnessForm.mock.calls.map(([body]) => body)).toEqual([{ ...binding, form }, binding]);
+    const controller = new AbortController();
+    eventSink.exchangeHarnessForm.mockResolvedValueOnce({ response: null });
+    const waiting = pool.requestUserForm(harnessConversationId, harnessTokens.interactiveForm, form, controller.signal);
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(eventSink.exchangeHarnessForm).toHaveBeenCalledTimes(3);
+    await expect(pool.viewHarnessImage(harnessConversationId, harnessTokens.interactiveForm, "chart.png")).rejects.toThrow();
+    await expect(pool.viewHarnessImage(harnessConversationId, harnessTokens.fileService, "../other.png")).rejects.toThrow();
+    expect(eventSink.viewHarnessImage).not.toHaveBeenCalled();
+    const image = { file_id: randomUUID(), mimeType: "image/png" as const, data: "AAAA" };
+    eventSink.viewHarnessImage.mockResolvedValueOnce(image);
+    await expect(pool.viewHarnessImage(harnessConversationId, harnessTokens.fileService, "chart.png")).resolves.toEqual(image);
+    expect(eventSink.viewHarnessImage).toHaveBeenCalledWith({
+      conversationId: harnessConversationId, turnId: harnessTurnId, workspaceRelativePath: "chart.png",
+    });
     const event = { name: "change", payload: {} };
     await expect(pool.emitInteractiveApplicationEvent(
       harnessConversationId, harnessTokens.knowledge, event,
@@ -13114,6 +13141,8 @@ function createStartOperationPool(
     reportProcessExit: vi.fn(async () => undefined),
     registerArtifact: vi.fn(async () => ({})),
     registerImagePreview: vi.fn<RunnerEventSink["registerImagePreview"]>(async () => ({})),
+    viewHarnessImage: vi.fn<NonNullable<RunnerEventSink["viewHarnessImage"]>>(),
+    exchangeHarnessForm: vi.fn<NonNullable<RunnerEventSink["exchangeHarnessForm"]>>(),
     emitInteractiveApplicationEvent: vi.fn(async () => ({})),
     previewSkillZip: vi.fn(async () => ({})),
     applicationBuilder: vi.fn(async () => null),

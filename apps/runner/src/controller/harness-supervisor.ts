@@ -83,6 +83,7 @@ type SupervisorDurableContext = DurableHarnessSessionContextBase & {
   readonly activeTools?: readonly DurableAiSdkBuiltinToolName[] | undefined;
   readonly instructions?: string | undefined;
   readonly contextWindow?: number | undefined;
+  readonly supportsImageInput?: boolean | undefined;
   readonly maxOutputTokens?: number | undefined;
   readonly modelAutoCompactTokenLimit?: number | undefined;
 };
@@ -170,6 +171,7 @@ export type OpenHarnessSessionInput = Omit<
   disableBuiltinTools?: true;
   instructions?: string;
   contextWindow?: number;
+  supportsImageInput?: boolean;
   maxOutputTokens?: number;
   modelAutoCompactTokenLimit?: number;
   activeTools?: readonly DurableAiSdkBuiltinToolName[];
@@ -219,6 +221,7 @@ export type RegisteredHarnessSession = {
   readonly disableBuiltinTools?: true | undefined;
   readonly instructions?: string | undefined;
   readonly contextWindow?: number | undefined;
+  readonly supportsImageInput?: boolean | undefined;
   readonly maxOutputTokens?: number | undefined;
   readonly modelAutoCompactTokenLimit?: number | undefined;
   readonly activeTools?: readonly DurableAiSdkBuiltinToolName[] | undefined;
@@ -499,6 +502,7 @@ export class HarnessSupervisor {
         : { disableBuiltinTools: input.disableBuiltinTools }),
       ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
       ...(input.contextWindow === undefined ? {} : { contextWindow: input.contextWindow }),
+      ...(input.supportsImageInput === undefined ? {} : { supportsImageInput: input.supportsImageInput }),
       ...(input.maxOutputTokens === undefined ? {} : { maxOutputTokens: input.maxOutputTokens }),
       ...(input.modelAutoCompactTokenLimit === undefined
         ? {}
@@ -802,6 +806,7 @@ export class HarnessSupervisor {
         : { disableBuiltinTools: context.disableBuiltinTools }),
       ...(context.instructions === undefined ? {} : { instructions: context.instructions }),
       ...(context.contextWindow === undefined ? {} : { contextWindow: context.contextWindow }),
+      ...(context.supportsImageInput === undefined ? {} : { supportsImageInput: context.supportsImageInput }),
       ...(context.maxOutputTokens === undefined ? {} : { maxOutputTokens: context.maxOutputTokens }),
       ...(context.modelAutoCompactTokenLimit === undefined
         ? {}

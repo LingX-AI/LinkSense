@@ -14,14 +14,12 @@ import {
 
 export function createCoreServiceServer(
   environment: NodeJS.ProcessEnv,
-  options: { includeDefaultCatalog?: boolean } = {},
+  options: { workspaceRoot: string; includeDefaultCatalog?: boolean },
 ): Server {
   const harnessProfile = environment.LINKSENSE_CORE_TOOL_PROFILE === "harness"
-  // Codex keeps the MCP form in default mode: custom models do not always get
-  // Codex's native request_user_input tool, while plan stays form-free.
-  const allowUserForm = environment.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM === "1"
-  const unavailableToolNames = harnessProfile && !allowUserForm ? ["request_user_form"] : []
-  const registry = createCoreMcpRegistry({ environment, unavailableToolNames })
+  const unavailableToolNames = environment.LINKSENSE_AUTOMATION_EXECUTION === "true" ? ["request_user_form"] : []
+  const { workspaceRoot } = options
+  const registry = createCoreMcpRegistry({ environment, workspaceRoot, unavailableToolNames })
   // The Codex thread needs both modes' declarations, but only the active
   // registry handles calls. HTTP durable transports can opt into the same
   // catalog explicitly instead of reading process-wide environment.
@@ -30,6 +28,7 @@ export function createCoreServiceServer(
   const tools = includeCatalog && registry.mode === "plan"
     ? createCoreMcpRegistry({
         mode: "default",
+        workspaceRoot,
         environment: { ...environment, LINKSENSE_COLLABORATION_MODE: "default" },
         unavailableToolNames,
       }).tools

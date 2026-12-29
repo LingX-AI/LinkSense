@@ -3024,6 +3024,17 @@ export const jaJP = {
       error: "実行中に復旧可能な問題が発生しました",
     },
     harnessTools: {
+      delivery: {
+        registered: "ファイルを登録しました",
+        recovered: "再試行でファイルを登録できました",
+        missing: "お渡しするファイルが見つかりません",
+        resources: "ウェブページに必要なリソースが不足しているか、使用できません",
+        invalid: "このファイルまたはフォルダーはお渡しできません",
+        permission: "このファイルを渡す権限がありません",
+        size: "ファイルが大きすぎるためお渡しできません",
+        unavailable: "現在ファイルを登録できません",
+        registration: "ファイルを登録できませんでした",
+      },
       command: "コマンドを実行",
       read: "ファイルを読み取り",
       write: "ファイルを更新",

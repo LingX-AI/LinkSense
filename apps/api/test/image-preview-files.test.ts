@@ -14,6 +14,14 @@ const preview = {
 } satisfies ConversationFile;
 
 describe("referenced image attachments", () => {
+  it("preserves Harness image references across reload and fork", () => {
+    const references = referencedImageTurnIds({
+      events: [{ turnId: preview.turnId, payloadJson: { tool_activity: "read", tool_outcome: "completed", image_file_id: fileId } }],
+      messages: [],
+    });
+    expect(references.get(fileId)).toBe(preview.turnId);
+  });
+
   it.each(["attachment", "image_preview"])("loads only an explicitly viewed %s from unloaded history in the same conversation", async (kind) => {
     const file = { ...preview, kind, status: kind === "attachment" ? "bound" : "registered" };
     const findMany = vi.fn(async () => [file]);

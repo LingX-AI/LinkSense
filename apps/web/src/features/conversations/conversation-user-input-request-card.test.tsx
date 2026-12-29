@@ -358,6 +358,195 @@ describe("ConversationUserInputRequestCard", () => {
     })
   })
 
+  const requiredSelect = {
+    ...optionalRequest,
+    waiting_policy: null,
+    auto_resolve_at: null,
+    ui_hints: {},
+  }
+
+  it("keeps an empty select neutral when the popup itself gets focus before an option", async () => {
+    const user = userEvent.setup()
+    render(
+      <ConversationUserInputRequestCard
+        request={requiredSelect}
+        submitting={false}
+        onSubmit={vi.fn()}
+      />
+    )
+    const select = screen.getByRole("combobox", { name: "范围" })
+    await user.click(select)
+    const listbox = await screen.findByRole("listbox")
+    const popup = listbox.closest<HTMLElement>('[data-slot="select-content"]')
+    act(() => popup?.focus())
+    expect(popup).toHaveFocus()
+    expect(select).toHaveAttribute("aria-expanded", "true")
+    expect(select).not.toHaveAttribute("aria-invalid", "true")
+    expect(screen.queryByRole("alert")).toBeNull()
+    await user.keyboard("{Escape}")
+    expect(select).toHaveFocus()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("ignores a blur with no destination during opening but validates an outside press", async () => {
+    const user = userEvent.setup()
+    render(
+      <ConversationUserInputRequestCard
+        request={requiredSelect}
+        submitting={false}
+        onSubmit={vi.fn()}
+      />
+    )
+    const select = screen.getByRole("combobox", { name: "范围" })
+    await user.click(select)
+    await screen.findByRole("listbox")
+    expect(select).toHaveAttribute("aria-expanded", "true")
+    fireEvent.blur(select, { relatedTarget: null })
+    expect(screen.getByRole("listbox")).toBeVisible()
+    expect(screen.queryByRole("alert")).toBeNull()
+    await user.click(document.body)
+    expect(select).toHaveAccessibleDescription("此项为必填项。")
+  })
+
+  it("waits for focus to leave a required select after browsing and dismissing its options", async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(
+      <ConversationUserInputRequestCard
+        request={requiredSelect}
+        submitting={false}
+        onSubmit={onSubmit}
+      />
+    )
+    const select = screen.getByRole("combobox", { name: "范围" })
+    await user.click(select)
+    expect(await screen.findByRole("listbox")).toBeVisible()
+    expect(select).not.toHaveAttribute("aria-invalid", "true")
+    await user.keyboard("{ArrowDown}")
+    expect(screen.queryByText("此项为必填项。")).toBeNull()
+    await user.keyboard("{Escape}")
+    expect(select).toHaveFocus()
+    expect(screen.queryByText("此项为必填项。")).toBeNull()
+
+    await user.tab()
+    expect(select).toHaveAttribute("aria-invalid", "true")
+    expect(screen.getByText("此项为必填项。")).toBeVisible()
+    await user.click(select)
+    const option = await screen.findByRole("option", { name: "完整范围" })
+    expect(select).not.toHaveAttribute("aria-invalid", "true")
+    expect(screen.queryByText("此项为必填项。")).toBeNull()
+    await user.click(option)
+    expect(screen.queryByText("此项为必填项。")).toBeNull()
+    await user.click(screen.getByRole("button", { name: "提交回答" }))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+      action: "accept",
+      content: { scope: "full" },
+    })
+  })
+
+  it.each(["mouse", "keyboard"])(
+    "validates an open select when moving to another field by %s",
+    async (method) => {
+      const user = userEvent.setup()
+      render(
+        <ConversationUserInputRequestCard
+          request={{
+            ...requiredSelect,
+            requested_schema: {
+              type: "object",
+              properties: {
+                season: { type: "string", title: "季节", enum: ["春", "夏"] },
+                notes: { type: "string", title: "说明" },
+              },
+              required: ["season", "notes"],
+            },
+          }}
+          submitting={false}
+          onSubmit={vi.fn()}
+        />
+      )
+      const select = screen.getByRole("combobox", { name: "季节" })
+      const notes = screen.getByRole("textbox", { name: "说明" })
+      if (method === "mouse") {
+        await user.click(select)
+        await user.hover(await screen.findByRole("option", { name: "夏" }))
+      } else {
+        await user.tab()
+        await user.keyboard("{ArrowDown}{ArrowDown}")
+      }
+      expect(screen.getByRole("listbox")).toBeVisible()
+      expect(screen.queryByText("此项为必填项。")).toBeNull()
+      if (method === "mouse") await user.click(notes)
+      else await user.tab()
+      expect(notes).toHaveFocus()
+      expect(notes).not.toHaveAttribute("aria-invalid", "true")
+      expect(select).toHaveAccessibleDescription("此项为必填项。")
+      await user.click(select)
+      await screen.findByRole("listbox")
+      expect(select).not.toHaveAttribute("aria-invalid", "true")
+      expect(notes).toHaveAccessibleDescription("此项为必填项。")
+      await user.keyboard("{Escape}")
+      expect(select).toHaveFocus()
+      expect(select).not.toHaveAttribute("aria-invalid", "true")
+      await user.tab()
+      expect(select).toHaveAccessibleDescription("此项为必填项。")
+    }
+  )
+
+  it("keeps a required date neutral while navigating the calendar and validates on exit", async () => {
+    const user = userEvent.setup()
+    render(
+      <ConversationUserInputRequestCard
+        request={{
+          ...formRequest,
+          requested_schema: {
+            type: "object",
+            properties: {
+              day: { type: "string", title: "日期", format: "date" },
+            },
+            required: ["day"],
+          },
+        }}
+        submitting={false}
+        onSubmit={vi.fn()}
+      />
+    )
+    const trigger = screen.getByLabelText(/日期/)
+    await user.click(trigger)
+    const calendar = await screen.findByRole("dialog")
+    await user.click(within(calendar).getAllByRole("button")[0])
+    expect(screen.queryByText("此项为必填项。")).toBeNull()
+    await user.keyboard("{Escape}")
+    expect(trigger).toHaveFocus()
+    expect(screen.queryByText("此项为必填项。")).toBeNull()
+    await user.tab()
+    expect(screen.getByText("此项为必填项。")).toBeVisible()
+  })
+
+  it.each(["checkbox", "radio"] as const)(
+    "validates a required %s group only after focus leaves the group",
+    async (role) => {
+      const user = userEvent.setup()
+      render(
+        <ConversationUserInputRequestCard
+          request={
+            role === "checkbox"
+              ? formRequest
+              : { ...requiredSelect, ui_hints: { scope: { control: "radio" } } }
+          }
+          submitting={false}
+          onSubmit={vi.fn()}
+        />
+      )
+      const [first, second] = screen.getAllByRole(role)
+      act(() => first.focus())
+      act(() => second.focus())
+      expect(screen.queryByText("此项为必填项。")).toBeNull()
+      await user.tab()
+      expect(screen.getByText("此项为必填项。")).toBeVisible()
+    }
+  )
+
   it("renders an explicitly requested radio single-select as an inline radio group", async () => {
     const onSubmit = vi.fn()
     const interaction = userEvent.setup()
@@ -1335,11 +1524,18 @@ describe("ConversationUserInputRequestCard", () => {
 
     const input = screen.getByRole("textbox", { name: /联系邮箱/ })
     await interaction.type(input, "invalid-address")
+    expect(screen.queryByText("请输入有效的邮箱地址。")).toBeNull()
     await interaction.click(screen.getByRole("button", { name: "提交回答" }))
 
     expect(screen.getByText("请输入有效的邮箱地址。")).toBeVisible()
     expect(onSubmit).not.toHaveBeenCalled()
 
+    await interaction.clear(input)
+    expect(screen.queryByText("此项为必填项。")).toBeNull()
+    await interaction.type(input, "owner")
+    expect(screen.queryByText("请输入有效的邮箱地址。")).toBeNull()
+    await interaction.tab()
+    expect(screen.getByText("请输入有效的邮箱地址。")).toBeVisible()
     await interaction.clear(input)
     await interaction.type(input, "owner@example.com")
     await interaction.click(screen.getByRole("button", { name: "提交回答" }))

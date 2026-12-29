@@ -13,14 +13,21 @@ import {
   conversationEventSchema,
   INTERACTIVE_APPLICATION_FILE_SOURCE,
   interactiveApplicationFileSchema,
+  type ArtifactReference,
   type InteractiveApplicationFile,
   isMeaninglessTemporaryUploadFilename,
   workspacePermissionPolicy,
   type TaskArtifactFileType,
+  type WebBundleManifest,
+  webBundleLimits,
+  harnessImageRequestSchema,
+  type HarnessImageRequest,
+  type HarnessImageResult,
   imagePreviewMimeTypeSchema,
   MAX_IMAGE_PREVIEW_BYTES,
   type ImagePreviewRegistration,
 } from "@linksense/shared";
+import { artifactReference } from "@linksense/shared/artifact-delivery";
 import { detectCfbf } from "@file-type/cfbf";
 import { FileTypeParser } from "file-type";
 
@@ -51,7 +58,7 @@ import { nextConversationEventSequence } from "../events/sequence.js";
 import { taskArtifactFileTypeFilter } from "./task-artifact-file-type-filter.js";
 import { getOrCreateArtifactThumbnail } from "./artifact-thumbnail.js";
 import { captureWebBundle } from "../web-sites/bundle.js";
-import type { WebBundleManifest } from "@linksense/shared";
+import { prepareWebResource } from "../web-sites/resources.js";
 
 export interface FileCleanupScheduler {
   enqueueObjectDelete(objectKey: string): Promise<void>;
@@ -843,6 +850,19 @@ export class FileService {
   async registerImagePreview(
     input: ImagePreviewRegistration & { ownerId: string },
   ): Promise<{ file_id: string }> {
+    const { file_id } = await this.storeImagePreview(input);
+    return { file_id };
+  }
+
+  async viewHarnessImage({ ownerId, ...request }: HarnessImageRequest & { ownerId: string }): Promise<HarnessImageResult> {
+    const input = harnessImageRequestSchema.parse(request);
+    const { file_id, mimeType, data } = await this.storeImagePreview({ ...input, ownerId });
+    return { file_id, mimeType, data: data.toString("base64") };
+  }
+
+  private async storeImagePreview(
+    input: (ImagePreviewRegistration | HarnessImageRequest) & { ownerId: string },
+  ): Promise<{ file_id: string; mimeType: HarnessImageResult["mimeType"]; data: Buffer }> {
     return this.withConversationLock(input.conversationId, async () => {
       const conversation = await this.conversations.assertOwner(
         input.ownerId, input.conversationId,
@@ -850,7 +870,9 @@ export class FileService {
       const turn = await this.prisma.conversationTurn.findFirst({
         where: {
           conversationId: input.conversationId,
-          codexTurnId: input.turnId,
+          ...("mimeType" in input
+            ? { codexTurnId: input.turnId }
+            : { id: input.turnId, codexTurnId: null, codexThreadId: null, collaborationMode: "default", interruptRequestedAt: null }),
           submittedBy: input.ownerId,
           status: "running",
         },
@@ -867,6 +889,7 @@ export class FileService {
         throwAttachmentPreviewUnavailable,
       );
       assertAttachmentPreviewDescendant(root, actual);
+      if (!("mimeType" in input) && actual !== candidate) throw new AppError("FORBIDDEN");
       const info = await lstat(actual).catch(throwAttachmentPreviewUnavailable);
       const data = await readStableRegularFile(actual, info, {
         maximumBytes: Math.min(
@@ -878,10 +901,10 @@ export class FileService {
       const detectedMime = imagePreviewMimeTypeSchema.safeParse(
         (await detectFileType(data))?.mime,
       );
-      if (!detectedMime.success || detectedMime.data !== input.mimeType) {
+      if (!detectedMime.success || ("mimeType" in input && detectedMime.data !== input.mimeType)) {
         throw new AppError("VALIDATION_ERROR");
       }
-      const filename = artifactDisplayName(input.displayName, detectedMime.data);
+      const filename = artifactDisplayName("displayName" in input ? input.displayName : basename(actual), detectedMime.data);
       const checksumSha256 = sha256(data);
       const existing = await this.prisma.conversationFile.findFirst({
         where: {
@@ -899,7 +922,7 @@ export class FileService {
         select: { id: true },
         orderBy: { createdAt: "asc" },
       });
-      if (existing) return { file_id: existing.id };
+      if (existing) return { file_id: existing.id, mimeType: detectedMime.data, data };
 
       const id = randomUUID();
       const relativePath = `.linksense/image-previews/${id}/${filename}`;
@@ -952,7 +975,7 @@ export class FileService {
         await this.redis
           .publishConversationEvent(input.conversationId, projectFileEvent(event))
           .catch(() => undefined);
-        return { file_id: id };
+        return { file_id: id, mimeType: detectedMime.data, data };
       } catch (error) {
         await this.removeWorkspaceDirectoryOrEnqueue(
           input.ownerId, input.conversationId, dirname(destination),
@@ -1004,7 +1027,7 @@ export class FileService {
       const pathStats = await lstat(actual).catch(() => {
         throw new AppError("ARTIFACT_NOT_FOUND");
       });
-      if (!pathStats.isFile()) {
+      if (actual !== candidate || !pathStats.isFile() || pathStats.nlink !== 1) {
         throw new AppError("ARTIFACT_REGISTRATION_INVALID");
       }
       const data = await readStableRegularFile(actual, pathStats, {
@@ -1023,6 +1046,12 @@ export class FileService {
         inferredMimeType,
         reportedMimeType,
       );
+      // A standalone preview contains exactly one entry. Never silently
+      // publish broken local references or harvest a whole working directory.
+      if (mimeType === "text/html") {
+        if (data.length > webBundleLimits.fileBytes) throw new AppError("FILE_LIMIT_EXCEEDED");
+        if (!input.webRootRelativePath) await prepareWebResource(data, "index.html", new Set(["index.html"]));
+      }
       const id = randomUUID();
       const displayName = artifactDisplayName(
         input.displayName || basename(actual),
@@ -1041,8 +1070,10 @@ export class FileService {
             cleanup: (key) => this.removeObjectOrEnqueue(input.conversationId, key),
           });
         }
+        const artifactRef = artifactReference(input.conversationId, input.workspaceRelativePath, !!webBundle);
         const file = await this.prisma.$transaction((tx) =>
           this.createArtifactRecord(tx, {
+            artifactRef,
             ownerId: input.ownerId,
             conversationId: input.conversationId,
             turnId: turn.id,
@@ -1061,6 +1092,7 @@ export class FileService {
           file.created,
           file.eventSequence,
           file.systemCapabilityEventId,
+          artifactRef,
         );
         return {
           success: true,
@@ -1095,6 +1127,7 @@ export class FileService {
       checksumSha256: string;
       objectKey: string;
       webBundle?: WebBundleManifest | null;
+      artifactRef: ArtifactReference;
     },
   ) {
     const eventSequence = await nextConversationEventSequence(
@@ -1159,6 +1192,7 @@ export class FileService {
         visibility: "user_visible",
         payloadJson: {
           schema_version: 1,
+          artifact_ref: input.artifactRef,
           file_id: created.id,
           display_name: created.filename,
           mime_type: created.mimeType,
@@ -1200,6 +1234,7 @@ export class FileService {
     },
     eventSequence: bigint,
     systemCapabilityEventId: string,
+    artifactRef: ArtifactReference,
   ): Promise<void> {
     const systemCapabilityEvent = {
       id: systemCapabilityEventId,
@@ -1227,6 +1262,7 @@ export class FileService {
       visibility: "user_visible",
       payload: {
         schema_version: 1,
+        artifact_ref: artifactRef,
         file_id: created.id,
         display_name: created.filename,
         mime_type: created.mimeType,

@@ -25,7 +25,11 @@ function displayItem(activity: ConversationActivity): ActivityDisplayItem {
     case "webSearch":
       return { ...preview, id, action: null }
     case "imageView":
-      return { ...preview, id }
+      return {
+        ...preview,
+        id,
+        ...(activity.image_file_id ? { fileId: activity.image_file_id } : {}),
+      }
   }
 
   // Earlier snapshots contain a category only. Do not invent commands,
@@ -62,9 +66,41 @@ function displayItem(activity: ConversationActivity): ActivityDisplayItem {
   }
 }
 
+/** A successful registration of another file must never clear this attempt. */
+export function recoveredArtifactCalls(
+  activities: ConversationActivity[]
+): Set<string> {
+  const recovered = new Set<string>()
+  const failed = new Map<string, boolean>()
+  const registrations = activities
+    .filter(
+      (activity) => activity.artifact_ref && activity.type === "tool_completed"
+    )
+    .sort((a, b) => (a.sequence_no ?? 0) - (b.sequence_no ?? 0))
+  for (const activity of registrations) {
+    const ref = activity.artifact_ref
+    if (!ref) continue
+    const key = JSON.stringify([activity.turn_id, ref.key])
+    if (
+      activity.tool_outcome === "failed" ||
+      activity.tool_outcome === "denied"
+    ) {
+      failed.set(key, !!ref.web_bundle || !!failed.get(key))
+    } else if (
+      activity.tool_outcome === "completed" &&
+      (!failed.get(key) || ref.web_bundle) &&
+      failed.delete(key)
+    ) {
+      recovered.add(activity.id)
+    }
+  }
+  return recovered
+}
+
 export function harnessToolActivity(
   activity: ConversationActivity,
-  running: boolean
+  running: boolean,
+  recovered = false
 ): NativeToolActivity {
   const ended = activity.type === "tool_completed"
   const state = ended
@@ -79,12 +115,30 @@ export function harnessToolActivity(
       : activity.action === "updating_file"
         ? "write"
         : "other")
+  const displayName = activity.artifact_ref?.display_name
   return {
     item: displayItem(activity),
     method: ended ? "item/completed" : "item/started",
     stopped: state === "stopped",
-    ...(state !== "completed" && state !== "running"
-      ? { result: { category, state } }
-      : {}),
+    ...(state === "completed" && category === "artifact"
+      ? {
+          result: {
+            category,
+            displayName,
+            state: recovered ? ("recovered" as const) : ("registered" as const),
+          },
+        }
+      : state !== "completed" && state !== "running"
+        ? {
+            result: {
+              category,
+              state,
+              displayName,
+              ...(activity.artifact_failure
+                ? { failure: activity.artifact_failure }
+                : {}),
+            },
+          }
+        : {}),
   }
 }

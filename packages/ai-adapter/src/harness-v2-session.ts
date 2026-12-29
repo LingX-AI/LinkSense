@@ -4,12 +4,12 @@ import { isAbsolute } from "node:path";
 import type { HarnessV2, HarnessV2Skill } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
 import type { ModelMessage, ToolApprovalResponse, ToolSet } from "@ai-sdk/provider-utils";
-import { aiHarnessCapabilities, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type HarnessPlan, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
+import { aiHarnessCapabilities, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind, type ArtifactFailureReason, type ArtifactReference, type HarnessPlan, type HarnessToolOutcome, type HarnessToolPreview } from "@linksense/shared";
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
 import { connectHarnessMcpTools } from "./core-mcp-tools.js";
-import { harnessToolOutcome } from "./harness-events.js";
+import { harnessToolResult, isCodexReasoningSummary } from "./harness-events.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
 import { gitBashPath, type createWorkspaceSandbox, type DevServerObserver, type WorkspaceFileChange } from "./workspace-sandbox.js";
 
@@ -100,6 +100,7 @@ export const sessionConfigurationSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
+  supportsImageInput: z.boolean().optional(),
   maxOutputTokens: modelContextWindowSchema.optional(),
   reasoningEffort: harnessReasoningEffortSchema.optional(),
   mcpServers: mcpServerSchema.optional(),
@@ -144,9 +145,9 @@ export type HarnessTurnEvent =
   | { type: "finish-step" }
   | { type: "text-delta"; id: string; delta: string }
   | { type: "reasoning-start" | "reasoning-end"; id: string }
-  | { type: "reasoning-delta"; id: string; delta: string }
-  | ({ type: "tool-call"; canonicalKind?: string; preview?: HarnessToolPreview; plan?: HarnessPlan } & HarnessToolApproval)
-  | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; outcome: HarnessToolOutcome; output?: unknown }
+  | { type: "reasoning-delta"; id: string; delta: string; summary?: true }
+  | ({ type: "tool-call"; canonicalKind?: string; preview?: HarnessToolPreview; plan?: HarnessPlan; artifactRef?: ArtifactReference } & HarnessToolApproval)
+  | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; outcome: HarnessToolOutcome; artifactFailure?: ArtifactFailureReason; imageFileId?: string; output?: unknown }
   | { type: "file-change"; toolCallId: string; files: WorkspaceFileChange[] }
   | { type: "compaction"; toolCallId: string }
   | {
@@ -170,6 +171,7 @@ export type HarnessTurn = {
     emit(part: HarnessTurnEvent): void;
     projectToolPreview?(tool: HarnessToolApproval & { toolMetadata?: unknown }): HarnessToolPreview | undefined;
     projectToolPlan?(tool: HarnessToolApproval): HarnessPlan | undefined;
+    projectArtifactRef?(tool: HarnessToolApproval): ArtifactReference | undefined;
   }): Promise<void>;
   steer?: (text: string) => Promise<void>;
   exportCheckpoint(): Promise<{
@@ -345,7 +347,7 @@ export async function openHarnessV2Session(options: {
             await agent.steer({ session, prompt: text });
           },
         } : {}),
-        async stream({ prompt, abortSignal, emit, isOutputLimited, projectToolPreview, projectToolPlan }) {
+        async stream({ prompt, abortSignal, emit, isOutputLimited, projectToolPreview, projectToolPlan, projectArtifactRef }) {
           if (state !== "idle" || !prompt) throw new Error("Expected one non-empty prompt");
           const signal = abortSignal ? AbortSignal.any([input.signal, abortSignal]) : input.signal;
           signal.throwIfAborted();
@@ -376,7 +378,10 @@ export async function openHarnessV2Session(options: {
                     emit({ type: part.type, id: part.id });
                     break;
                   case "reasoning-delta":
-                    if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
+                    if (part.text) emit({
+                      type: part.type, id: part.id, delta: part.text,
+                      ...(harnessId === "codex" && isCodexReasoningSummary(part.providerMetadata) ? { summary: true } : {}),
+                    });
                     break;
                   case "text-delta":
                     if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
@@ -384,21 +389,23 @@ export async function openHarnessV2Session(options: {
                   case "tool-call": {
                     const preview = projectToolPreview?.(part);
                     const plan = projectToolPlan?.(part);
+                    const artifactRef = projectArtifactRef?.(part);
                     emit({
                       type: part.type, ...toolIdentity(part),
                       ...(input.host && { input: part.input }),
                       ...(preview && { preview }),
                       ...(plan && { plan }),
+                      ...(artifactRef && { artifactRef }),
                     });
                     break;
                   }
                   case "tool-result":
                   case "tool-error":
                   case "tool-output-denied": {
-                    const outcome = harnessToolOutcome(part);
-                    if (!outcome) break;
+                    const result = harnessToolResult(part);
+                    if (!result) break;
                     emit({
-                      type: "tool-result", ...toolIdentity(part), outcome,
+                      type: "tool-result", ...toolIdentity(part), ...result,
                       ...(input.host && part.type === "tool-result" && { output: part.output }),
                     });
                     if (part.type !== "tool-output-denied") {

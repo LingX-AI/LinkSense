@@ -10,14 +10,12 @@ import {
   harnessLimitReasonSchema,
   maxHarnessToolEvents,
   type HarnessFinishReason,
-  type HarnessPlan,
   type HarnessToolActivity,
   type HarnessToolOutcome,
-  type HarnessToolPreview,
 } from "@linksense/shared";
 
 import { harnessPlan } from "./timeline.js";
-import { harnessToolPreview } from "./tool-preview.js";
+import { harnessArtifactReference, harnessToolPreview } from "./tool-preview.js";
 import {
   harnessChildInputSchema,
   harnessNativeHistoryFile,
@@ -197,8 +195,7 @@ try {
         toolCallId: string,
         status: "started" | HarnessToolOutcome,
         kind: HarnessToolActivity,
-        preview?: HarnessToolPreview,
-        plan?: HarnessPlan,
+        details: Pick<Extract<HarnessChildOutput, { type: "tool" }>, "preview" | "plan" | "artifactRef" | "artifactFailure" | "imageFileId">,
       ) => {
         if (++toolEvents > maxHarnessToolEvents) {
           failed = true;
@@ -206,7 +203,7 @@ try {
           return;
         }
         pendingWrites = pendingWrites.then(() => writeHarnessFrame(output, {
-          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind, ...(preview ? { preview } : {}), ...(plan ? { plan } : {}),
+          type: "tool", toolCallId: toolCallKey(toolCallId), status, kind, ...details,
         })).catch(() => {
           failed = true;
           controller.abort();
@@ -236,6 +233,7 @@ try {
             pendingWrites = pendingWrites.then(async () => {
               await writeHarnessFrame(output, {
                 type: part.type === "text-delta" ? "text" : "reasoning", delta: chunk, id: toolCallKey(part.id),
+                ...(part.type === "reasoning-delta" && part.summary ? { summary: true } : {}),
               });
               pendingCharacters -= chunk.length;
             }).catch(() => {
@@ -251,9 +249,13 @@ try {
             (part.finishReason === "stop" || part.finishReason === "length" ||
               (part.finishReason === "error" && outputLimited) ? part.finishReason : undefined);
         } else if (part.type === "tool-call") {
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName, part.canonicalKind), part.preview, part.plan);
+          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName, part.canonicalKind), {
+            preview: part.preview, plan: part.plan, artifactRef: part.artifactRef,
+          });
         } else if (part.type === "tool-result") {
-          reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName, part.canonicalKind));
+          reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName, part.canonicalKind), {
+            artifactFailure: part.artifactFailure, imageFileId: part.imageFileId,
+          });
         }
       };
       if (command.type === "compact") throw new Error("Harness compaction is not supported");
@@ -266,6 +268,7 @@ try {
           isOutputLimited: () => outputLimited,
           projectToolPreview: (part) => harnessToolPreview(part, context),
           projectToolPlan: (part) => harnessPlan(part, context),
+          projectArtifactRef: (part) => harnessArtifactReference(configuration.sessionId, part, context),
         });
       } finally {
         streaming = false;

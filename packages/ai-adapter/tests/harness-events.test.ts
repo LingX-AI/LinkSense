@@ -1,22 +1,48 @@
 import { APICallError } from "@ai-sdk/provider";
 import { describe, expect, it } from "vitest";
-import { harnessModelFailure, harnessToolOutcome } from "../src/harness-events.js";
+import { artifactFailureReason, harnessModelFailure, harnessToolResult } from "../src/harness-events.js";
+
+it("projects only the private preview ID of approved image tools", () => {
+  const id = "40000000-0000-4000-8000-000000000001";
+  const output = { content: [{ type: "text", text: JSON.stringify({ file_id: id }) }, { type: "image", data: "private" }] };
+  for (const toolName of ["mcp__linksense_core__view_image", "mcp_linksense_core__view_image"]) {
+    expect(harnessToolResult({ type: "tool-result", toolName, output })).toEqual({ outcome: "completed", imageFileId: id });
+    const acp = output.content.map(content => ({ type: "content", content }));
+    expect(harnessToolResult({ type: "tool-result", toolName, output: acp })).toEqual({ outcome: "completed", imageFileId: id });
+  }
+  expect(harnessToolResult({ type: "tool-result", toolName: "mcp__other__view_image", output })).toEqual({ outcome: "completed" });
+});
+
+it("recognizes only safe artifact failures from MCP, SDK and ACP results", () => {
+  const name = "mcp__linksense_core__register_artifact";
+  const text = JSON.stringify({ code: "WEB_SITE_RESOURCES_MISSING", retryable: false, message: "private path" });
+  expect(harnessToolResult({ type: "tool-result", toolName: name, output: text })).toEqual({ outcome: "failed", artifactFailure: "resources" });
+  expect(harnessToolResult({ type: "tool-result", toolName: "mcp__external__register_artifact", output: text })).toEqual({ outcome: "completed" });
+  expect(artifactFailureReason(name, { content: [{ type: "text", text }] })).toBe("resources");
+  expect(artifactFailureReason(name, new Error(text))).toBe("resources");
+  expect(artifactFailureReason(name, { type: "error-text", value: text })).toBe("resources");
+  expect(artifactFailureReason(name, { code: "FILE_SERVICE_FORBIDDEN" })).toBe("permission");
+  expect(artifactFailureReason(name, { code: "FILE_LIMIT_EXCEEDED" })).toBe("size");
+  expect(artifactFailureReason(name, "private path FILE_LIMIT_EXCEEDED")).toBeUndefined();
+  expect(artifactFailureReason("mcp__external__register_artifact", text)).toBeUndefined();
+  expect(artifactFailureReason("mcp__linksense_core__generate_image", { code: "IMAGE_GENERATION_ARTIFACT_REGISTRATION_FAILED" })).toBe("registration");
+});
 
 describe("Harness V2 event mapping", () => {
   it("settles only final tool events", () => {
-    expect(harnessToolOutcome({ type: "tool-result", preliminary: true })).toBeUndefined();
-    expect(harnessToolOutcome({ type: "tool-result" })).toBe("completed");
-    expect(harnessToolOutcome({ type: "tool-error" })).toBe("failed");
-    expect(harnessToolOutcome({ type: "tool-output-denied" })).toBe("denied");
+    expect(harnessToolResult({ type: "tool-result", preliminary: true })).toBeUndefined();
+    expect(harnessToolResult({ type: "tool-result" })).toEqual({ outcome: "completed" });
+    expect(harnessToolResult({ type: "tool-error" })).toEqual({ outcome: "failed" });
+    expect(harnessToolResult({ type: "tool-output-denied" })).toEqual({ outcome: "denied" });
   });
 
   it("uses the Codex shell exit code without treating arbitrary tool data as process status", () => {
     const result = { type: "tool-result" as const, toolName: "shell", output: { exitCode: 7, output: "private" } };
-    expect(harnessToolOutcome(result)).toBe("failed");
-    expect(harnessToolOutcome({ ...result, preliminary: true })).toBeUndefined();
-    expect(harnessToolOutcome({ ...result, output: { exitCode: 0 } })).toBe("completed");
-    expect(harnessToolOutcome({ ...result, toolName: "unrelated" })).toBe("completed");
-    expect(harnessToolOutcome({ ...result, toolName: "mcp__linksense_core__generate_image", output: { isError: true } })).toBe("failed");
+    expect(harnessToolResult(result)).toEqual({ outcome: "failed" });
+    expect(harnessToolResult({ ...result, preliminary: true })).toBeUndefined();
+    expect(harnessToolResult({ ...result, output: { exitCode: 0 } })).toEqual({ outcome: "completed" });
+    expect(harnessToolResult({ ...result, toolName: "unrelated" })).toEqual({ outcome: "completed" });
+    expect(harnessToolResult({ ...result, toolName: "mcp__linksense_core__generate_image", output: { isError: true } })).toEqual({ outcome: "failed" });
   });
 
   it.each([

@@ -238,6 +238,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   "AI_HARNESS_UNSUPPORTED": "O ambiente de execução de IA configurado não oferece suporte a esta ação.",
   "AI_HARNESS_SELECTION_REQUIRED": "Escolha um agente padrão antes de criar uma tarefa.",
   AI_HARNESS_OUTPUT_LIMIT: "A geração atingiu o limite de saída. O resultado pode estar incompleto. Você pode continuar gerando conteúdo.",
+  ARTIFACT_DELIVERY_FAILED: "Não foi possível entregar alguns arquivos. Você pode pedir os arquivos que faltam nesta conversa.",
   AI_HARNESS_NO_OUTPUT: "Esta tarefa não gerou uma resposta útil nem um arquivo para download.",
   "AI_HARNESS_TURN_FAILED": "A execução da IA não foi concluída. Revise o conteúdo salvo antes de continuar.",
   "DEPLOYMENT_STOPPED": "Esta tarefa foi interrompida para uma atualização do sistema. O conteúdo existente foi mantido. Revise o progresso antes de continuar manualmente.",

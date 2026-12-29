@@ -4,6 +4,8 @@ import type { Readable, Writable } from "node:stream";
 
 import {
   aiHarnessKindSchema,
+  artifactFailureSchema,
+  artifactReferenceSchema,
   harnessFinishReasonSchema,
   harnessPlanSchema,
   harnessToolActivitySchema,
@@ -103,6 +105,7 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     gatewayToken: z.string().regex(/^[\w-]{43}$/u),
     model: modelIdentifierSchema,
     contextWindow: modelContextWindowSchema.optional(),
+    supportsImageInput: z.boolean().optional(),
     maxOutputTokens: modelContextWindowSchema.optional(),
     disableBuiltinTools: z.literal(true).optional(),
     validateWorkDirSkills: z.array(z.string().min(1).max(160)).max(20).optional(),
@@ -133,6 +136,7 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("reasoning"), id: z.string().min(1).max(160),
     delta: z.string().max(maxHarnessDeltaCharacters),
+    summary: z.literal(true).optional(),
   }),
   z.strictObject({ type: z.literal("reasoning-end") }),
   z.strictObject({ type: z.literal("finish-step") }),
@@ -142,6 +146,9 @@ export const harnessChildOutputSchema = z.discriminatedUnion("type", [
     toolCallId: z.string().min(1).max(200),
     status: harnessToolOutcomeSchema.or(z.literal("started")),
     kind: harnessToolActivitySchema,
+    artifactRef: artifactReferenceSchema.optional(),
+    artifactFailure: artifactFailureSchema.optional(),
+    imageFileId: z.uuid().optional(),
     preview: harnessToolPreviewSchema.optional(),
     plan: harnessPlanSchema.optional(),
   }),

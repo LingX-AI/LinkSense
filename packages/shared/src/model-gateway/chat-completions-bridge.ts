@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { maxHarnessReasoningCharacters } from "../events.js";
 import {
   nativeProviderFailureCode,
   nativeProviderSpendLimitCode,
@@ -94,6 +95,10 @@ export function buildChatCompletionRequest(
   return result;
 }
 
+function reasoningItem(id: string, text: string, status: TerminalStatus): JsonObject {
+  return { id, type: "reasoning", status, summary: [], content: [{ type: "reasoning_text", text }] };
+}
+
 export function chatCompletionToResponse(
   source: JsonObject,
   fallbackModel: string,
@@ -106,12 +111,15 @@ export function chatCompletionToResponse(
   const status = terminal === "completed" ? "completed" : "incomplete";
   const message = firstChoice.message;
   const output: JsonObject[] = [];
+  if (typeof message.reasoning_content === "string" && message.reasoning_content) {
+    output.push(reasoningItem(itemId("rs"), message.reasoning_content.slice(0, maxHarnessReasoningCharacters), status));
+  }
   const callIds = new Set<string>();
   for (const call of chatToolCalls(message.tool_calls)) {
     output.push(chatToolCallToResponseItem(call, status, callIds));
   }
   const text = chatContentText(message.content) || stringValue(message.refusal);
-  if (status === "completed" && !text && !output.length) {
+  if (status === "completed" && !text && !callIds.size) {
     throw new Error("model provider returned an empty chat completion");
   }
   if (text !== "" || output.length === 0) {
@@ -150,6 +158,24 @@ export async function* chatCompletionStreamToResponses(
       }
     | undefined;
   const toolStates = new Map<number, ToolStreamState>();
+  const indexedOutput: IndexedOutput[] = [];
+  let reasoning: { outputIndex: number; id: string; text: string } | undefined;
+  let reasoningLength = 0;
+  const reasoningEvent = (type: string, data: JsonObject): ResponsesStreamEvent => ({
+    event: type, data: { type, sequence_number: sequence++, ...data },
+  });
+  function* closeReasoning(status: TerminalStatus): Generator<ResponsesStreamEvent> {
+    if (!reasoning) return;
+    const { outputIndex, id, text } = reasoning;
+    reasoning = undefined;
+    const item = reasoningItem(id, text, status);
+    indexedOutput.push({ outputIndex, item });
+    if (status === "incomplete") return;
+    const location = { output_index: outputIndex, item_id: id, content_index: 0 };
+    yield reasoningEvent("response.reasoning_text.done", { ...location, text });
+    yield reasoningEvent("response.content_part.done", { ...location, part: { type: "reasoning_text", text } });
+    yield reasoningEvent("response.output_item.done", { output_index: outputIndex, item });
+  }
   let terminal: ChatTerminal | undefined;
   let usage: unknown;
 
@@ -217,7 +243,32 @@ export async function* chatCompletionStreamToResponses(
         : isRecord(choice.message)
           ? choice.message
           : {};
+      // Only explicit plain text belongs in the reasoning channel. It must
+      // never become assistant output or count as a completed answer.
+      const thought = typeof delta.reasoning_content === "string"
+        ? delta.reasoning_content.slice(0, maxHarnessReasoningCharacters - reasoningLength) : "";
+      if (thought) {
+        reasoningLength += thought.length;
+        if (!reasoning) {
+          reasoning = { outputIndex: nextOutputIndex++, id: itemId("rs"), text: "" };
+          yield reasoningEvent("response.output_item.added", {
+            output_index: reasoning.outputIndex,
+            item: { type: "reasoning", id: reasoning.id, status: "in_progress", content: [], summary: [] },
+          });
+          yield reasoningEvent("response.content_part.added", {
+            output_index: reasoning.outputIndex, item_id: reasoning.id, content_index: 0,
+            part: { type: "reasoning_text", text: "" },
+          });
+        }
+        reasoning.text += thought;
+        yield reasoningEvent("response.reasoning_text.delta", {
+          item_id: reasoning.id, output_index: reasoning.outputIndex, content_index: 0, delta: thought,
+        });
+      }
       const content = chatContentText(delta.content) || stringValue(delta.refusal);
+      if (reasoning && (content || (Array.isArray(delta.tool_calls) && delta.tool_calls.length))) {
+        yield* closeReasoning("completed");
+      }
       if (content !== "") {
         if (!textState) {
           textState = {
@@ -361,7 +412,7 @@ export async function* chatCompletionStreamToResponses(
     }
   }
   const status = incomplete ? "incomplete" : "completed";
-  const indexedOutput: IndexedOutput[] = [];
+  yield* closeReasoning(status);
   for (const state of toolStates.values()) {
     const item = {
       id: state.itemId,

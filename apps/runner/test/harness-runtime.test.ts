@@ -782,6 +782,30 @@ it("forwards only a recognized model error from the child and never replays the 
   ]);
 });
 
+it("forwards DSH registration identity and the safe cause while preserving its native completion", async () => {
+  const { input, runtime, outbox, children } = await fixture({ harness: "dsh" });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+  const artifactRef = { key: "a".repeat(64), display_name: "report.pdf" };
+  child.emit({ type: "tool", toolCallId: "file", kind: "artifact", status: "started", artifactRef });
+  child.emit({ type: "tool", toolCallId: "file", kind: "artifact", status: "failed", artifactFailure: "permission" });
+  child.emit({ type: "text", delta: "Report" });
+  child.emit({
+    type: "complete", finishReason: "stop",
+    resumeFrom: { type: "resume-session", harnessId: "dsh", specificationVersion: "harness-v1", data: {} },
+  });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  const events = (await outbox.list(input.conversationId)).map(row => row.event);
+  expect(events.filter(e => "harness" in e && e.eventType.startsWith("conversation.tool."))).toMatchObject([
+    { payload: { activity: "artifact", artifact_ref: artifactRef } },
+    { payload: { activity: "artifact", outcome: "failed", artifact_failure: "permission" } },
+  ]);
+  expect(events.at(-1)).toMatchObject({ payload: { turn_status: "completed" } });
+});
+
 it("keeps tool failures and denials distinct without failing a recovered turn", async () => {
   const { input, runtime, outbox, children } = await fixture();
   await runtime.beginStartOperation(input);
@@ -851,7 +875,8 @@ it.each(["dsh", "ai-sdk", "pi", "claude", "codex"] as const)(
       { eventType: "conversation.message.delta", payload: { delta: delta.repeat(200) } },
       { eventType: "conversation.harness.activity", payload: { kind: "commentary", text: "first" + delta.repeat(200) } },
       { eventType: "conversation.tool.started" },
-      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Review changes" } },
+      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Review", streaming: true } },
+      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Review changes", streaming: false } },
       { eventType: "conversation.message.delta", payload: { delta: full } },
       { eventType: "conversation.message.delta", payload: { delta: "end" } },
       { eventType: "conversation.message.completed", payload: { text: full + "end" } },
@@ -921,7 +946,7 @@ it("reports harness tool calls as sanitized activity events and completes the tu
 it("keeps the MCP user form available for Codex default turns but not Plan", async () => {
   const envFor = (conversationId: string, tokens: CoreToolTokens) => ({
     LINKSENSE_CONVERSATION_ID: conversationId,
-    LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
+    LINKSENSE_FORM_SERVICE_TOKEN: tokens.interactiveForm,
   });
   const options = {
     harness: "codex" as const,
@@ -933,14 +958,20 @@ it("keeps the MCP user form available for Codex default turns but not Plan", asy
   const defaultChild = await childAt(first.children, 0);
   const defaultOpen = defaultChild.messages[0];
   if (defaultOpen?.type !== "open" || !defaultOpen.coreMcpServer) throw new Error("missing core MCP configuration");
-  expect(defaultOpen.coreMcpServer.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM).toBe("1");
+  const defaultToken = defaultOpen.coreMcpServer.env.LINKSENSE_FORM_SERVICE_TOKEN;
+  if (!defaultToken) throw new Error("missing form credential");
+  expect(first.runtime.authorizeCoreToolTurn(first.input.conversationId, "interactiveForm", defaultToken)).toMatchObject({
+    collaborationMode: "default",
+  });
 
   const second = await fixture(options);
   await second.runtime.beginStartOperation({ ...second.input, collaborationMode: "plan" });
   const planChild = await childAt(second.children, 0);
   const planOpen = planChild.messages[0];
   if (planOpen?.type !== "open" || !planOpen.coreMcpServer) throw new Error("missing core MCP configuration");
-  expect(planOpen.coreMcpServer.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM).toBeUndefined();
+  const planToken = planOpen.coreMcpServer.env.LINKSENSE_FORM_SERVICE_TOKEN;
+  if (!planToken) throw new Error("missing catalog credential");
+  expect(second.runtime.authorizeCoreToolTurn(second.input.conversationId, "interactiveForm", planToken)).toBeNull();
 });
 
 it("launches the core MCP server with per-turn tokens and authorizes its requests only while the turn runs", async () => {
@@ -965,7 +996,7 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(open.coreMcpServer.args).toEqual(["/opt/linksense/core-server.js"]);
   expect(open.coreMcpServer.env.LINKSENSE_CONVERSATION_ID).toBe(input.conversationId);
   expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_PROFILE).toBe("harness");
-  expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM).toBeUndefined();
+  expect(open.coreMcpServer.env.LINKSENSE_AUTOMATION_EXECUTION).toBeUndefined();
   expect(open.coreMcpServer.env).not.toHaveProperty("LINKSENSE_WEB_SITE_TOKEN");
   expect(siteToken).toBeTruthy();
   expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", siteToken)).toBeNull();
@@ -1408,6 +1439,32 @@ it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before
   expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
 });
 
+it("blocks interactive form requests in automated turns even with a valid service token", async () => {
+  const { input, runtime, children } = await fixture({
+    harness: "codex",
+    coreMcpServer: { command: "node", args: [] },
+    coreToolEnvironmentFor: (_, tokens) => ({ LINKSENSE_FORM_SERVICE_TOKEN: tokens.interactiveForm }),
+  });
+  await runtime.beginStartOperation({ ...input, automationExecution: true });
+  const child = await childAt(children, 0);
+  const open = child.messages[0];
+  if (open?.type !== "open" || !open.coreMcpServer) throw new Error("missing core MCP configuration");
+  expect(open.coreMcpServer.env.LINKSENSE_AUTOMATION_EXECUTION).toBe("true");
+  const token = open.coreMcpServer.env.LINKSENSE_FORM_SERVICE_TOKEN;
+  if (!token) throw new Error("missing form credential");
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  await expect(runtime.requestUserForm(input.conversationId, token, {
+    message: "Choose scope",
+    requestedSchema: conversationFormRequestedSchema.parse({
+      type: "object", properties: { scope: { type: "string", enum: ["small", "full"] } }, required: ["scope"],
+    }),
+    uiHints: {},
+    responseSemantics: { kind: "input" },
+    waitingPolicy: { kind: "required" },
+  }, AbortSignal.timeout(1_000))).rejects.toMatchObject({ code: "INTERACTIVE_FORM_FORBIDDEN" });
+});
+
 it("bridges request_user_form through the projected Harness V2 turn", async () => {
   let tokens: CoreToolTokens | undefined;
   const { input, runtime, children, outbox } = await fixture({
@@ -1660,7 +1717,7 @@ it("declares the complete durable Codex Plan catalog without granting write acce
   await runtime.prepareDurableTurn({ ...input, collaborationMode: "plan" });
   const environment = runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId);
   if (!environment) throw new Error("missing durable Plan tools");
-  const server = createCoreServiceServer(environment, { includeDefaultCatalog: true });
+  const server = createCoreServiceServer(environment, { workspaceRoot: process.cwd(), includeDefaultCatalog: true });
   const client = new Client({ name: "durable-plan", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
@@ -1668,7 +1725,8 @@ it("declares the complete durable Codex Plan catalog without granting write acce
     await client.connect(clientTransport);
     const names = (await client.listTools()).tools.map(tool => tool.name);
     expect(names).toEqual(expect.arrayContaining(["get_current_user_info", "register_artifact", "unpublish_site"]));
-    expect(names).not.toContain("request_user_form");
+    expect(names).toContain("request_user_form");
+    await expect(client.callTool({ name: "request_user_form", arguments: {} })).rejects.toThrow("unavailable");
     await expect(client.callTool({ name: "unpublish_site", arguments: {} })).rejects.toThrow("unavailable");
     expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", environment.LINKSENSE_FILE_SERVICE_TOKEN ?? "")).toBeNull();
     expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", environment.LINKSENSE_WEB_SITE_TOKEN ?? "")).toBeNull();

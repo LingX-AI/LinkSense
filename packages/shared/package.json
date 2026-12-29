@@ -19,6 +19,11 @@
       "development": "./src/model-gateway/index.ts",
       "import": "./dist/model-gateway/index.js"
     },
+    "./artifact-delivery": {
+      "types": "./src/artifact-delivery.ts",
+      "development": "./src/artifact-delivery.ts",
+      "import": "./dist/artifact-delivery.js"
+    },
     "./windows-host": {
       "types": "./src/windows-host.ts",
       "development": "./src/windows-host.ts",

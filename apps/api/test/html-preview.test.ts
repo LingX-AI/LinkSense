@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { captureWebBundle } from "../src/modules/web-sites/bundle.js";
 import { describe, expect, it, vi } from "vitest";
 import { HtmlPreviewService, type HtmlPreviewSessionStore } from "../src/modules/html-preview/service.js";
 import { WebArtifactResources } from "../src/modules/web-sites/artifact-resources.js";
@@ -24,6 +28,31 @@ function fixture() {
 }
 
 describe("private HTML resource sessions", () => {
+  it("serves both local images from the captured website even after its workspace is gone", async () => {
+    const f = fixture();
+    const workspace = await realpath(await mkdtemp(join(tmpdir(), "linksense-preview-")));
+    const entry = join(workspace, "site/index.html");
+    const data = Buffer.from('<img src="a.png"><link rel="stylesheet" href="assets/main.css">');
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    try {
+      await mkdir(join(workspace, "site/assets"), { recursive: true });
+      await writeFile(entry, data);
+      await writeFile(join(workspace, "site/a.png"), png);
+      await writeFile(join(workspace, "site/assets/main.css"), "body{background:url(b.png)}");
+      await writeFile(join(workspace, "site/assets/b.png"), png);
+      const manifest = await captureWebBundle({
+        workspaceRoot: workspace, directory: "site", entry, entryData: data, fileId, storage: f.storage,
+      });
+      f.source.bundle = { fileId, ownerId, conversationId: taskId, createdAt: f.row.site.createdAt, manifestJson: manifest };
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+    const preview = await f.service.open(ownerId, taskId, fileId);
+    expect(preview.missing_resources).toEqual([]);
+    for (const path of ["a.png", "assets/b.png"]) {
+      expect((await f.service.resource(preview.session_id, path)).data).toEqual(png);
+    }
+  });
   it("opens an existing directory snapshot without publishing and serves its CSS and scripts", async () => {
     const f = fixture();
     const main = 'import { count } from "./counter.js"; import("./counter.js"); document.body.dataset.count = count;';

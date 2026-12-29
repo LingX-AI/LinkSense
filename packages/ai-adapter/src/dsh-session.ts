@@ -36,7 +36,9 @@ import {
 import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
 import { z } from "zod";
 
+import { dshImagesSchema, restoreDshImages, saveDshImages } from "./dsh-images.js";
 import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
+import { harnessToolResult } from "./harness-events.js";
 import {
   harnessReasoningEffortSchema,
   type HarnessToolApproval,
@@ -82,6 +84,7 @@ const settingsSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
+  supportsImageInput: z.boolean().optional(),
   maxOutputTokens: modelContextWindowSchema.optional(),
   reasoningEffort: harnessReasoningEffortSchema.optional(),
   /** The owner's toolchain for DSH's builtin bash, read, write, and search tools. */
@@ -131,6 +134,7 @@ const checkpointSchema = z.strictObject({
   projectDirectory: z.string().regex(/^--[A-Za-z0-9._~-]{1,251}--$/u),
   journal: z.string().min(1).max(maxJournalBytes)
     .refine((journal) => Buffer.byteLength(journal) <= maxJournalBytes).nullable(),
+  images: dshImagesSchema.optional(),
   nativeState: nativeStateSchema,
 });
 const resumeSchema = z.strictObject({
@@ -190,7 +194,7 @@ export async function openDshTurn(input: OpenDshSessionInput) {
   return {
     session: {
       steer: undefined,
-      async stream({ prompt, emit, projectToolPreview, projectToolPlan }: Parameters<HarnessTurn["stream"]>[0]) {
+      async stream({ prompt, emit, projectToolPreview, projectToolPlan, projectArtifactRef }: Parameters<HarnessTurn["stream"]>[0]) {
         if (typeof prompt !== "string") throw unsupported("DSH accepts text prompts only");
         const turn = await session.doPromptTurn({
           prompt, model, tools: [], skills: [], abortSignal: input.signal,
@@ -210,12 +214,18 @@ export async function openDshTurn(input: OpenDshSessionInput) {
               case "tool-call": {
                 const preview = projectToolPreview?.(part);
                 const plan = projectToolPlan?.(part);
-                emit({ ...part, ...(preview && { preview }), ...(plan && { plan }) });
+                const artifactRef = projectArtifactRef?.(part);
+                emit({ ...part, ...(preview && { preview }), ...(plan && { plan }), ...(artifactRef && { artifactRef }) });
                 break;
               }
-              case "tool-result":
-                emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, outcome: part.isError ? "failed" : "completed" });
+              case "tool-result": {
+                if (part.preliminary) break;
+                const result = harnessToolResult(part.isError
+                  ? { type: "tool-error", toolName: part.toolName, error: part.result }
+                  : { type: "tool-result", toolName: part.toolName, output: part.result });
+                if (result) emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, ...result });
                 break;
+              }
               case "raw": {
                 const compaction = readDshCompaction(part.rawValue);
                 if (compaction) emit(compaction);
@@ -527,6 +537,10 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     writeFile(join(profile, "cordis.patch.yml"), toolProfile(settings, sessionsRoot, checkpoint?.model), { flag: "wx", mode: 0o600 }),
   ]);
   if (checkpoint) {
+    if (checkpoint.images) {
+      await restoreDshImages(runtimeHome, checkpoint.images,
+        !settings.desktopApproval && checkpoint.journal === null ? settings.nativeHistoryPath : undefined);
+    }
     await restoreJournal(settings, checkpoint, sessionsRoot);
   }
 
@@ -711,7 +725,7 @@ export function toolProfile(settings: Settings, sessionsRoot: string, previousMo
     id,
     name: id,
     ...limits,
-    input: ["text"],
+    input: desktop || settings.supportsImageInput === false ? ["text"] : ["text", "image"],
     reasoningEfforts,
   }));
   // Keep DSH compaction valid for every configured window: the plugin rejects
@@ -740,6 +754,7 @@ export function toolProfile(settings: Settings, sessionsRoot: string, previousMo
   // services. Isolation comes from the Worker container, as it does for Codex.
   return JSON.stringify([{ insert: [
     { id: "session", name: "@deepseek-ai/dsh-session-store" },
+    ...(desktop ? [] : [{ id: "attachment-local", name: "@deepseek-ai/dsh-attachment-local" }]),
     ...[
       "llm",
       "session-data-persisted",
@@ -768,7 +783,7 @@ export function toolProfile(settings: Settings, sessionsRoot: string, previousMo
         config: { read: true, readImage: false, edit: false, write: false, applyPatch: false } }]
       : [
         { id: "tool-bash", name: "@deepseek-ai/dsh-tool-bash" },
-        { id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs" },
+        { id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs", config: { readImage: false } },
         {
           id: "tool-fs-search", name: "@deepseek-ai/dsh-tool-fs-search",
           config: { sampleOverCapGlobResults: false },
@@ -841,7 +856,10 @@ async function readCheckpoint(
     await journalFile.close();
   }
   if (settings.nativeHistoryPath) await rename(journalPath, settings.nativeHistoryPath);
+  // Desktop stores its native journal as UTF-8 and can keep image bytes in the receipt.
+  const images = await saveDshImages(settings.runtimeHome, settings.desktopApproval ? undefined : settings.nativeHistoryPath);
   return checkpointSchema.parse({
+    ...(images ? { images } : {}),
     sessionId: settings.sessionId,
     model: settings.model,
     projectDirectory,

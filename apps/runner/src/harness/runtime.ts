@@ -346,6 +346,7 @@ type ActiveTurn = {
   /** Per-service credentials for LinkSense's core MCP tools, live for this turn only. */
   coreToolTokens: CoreToolTokens | null;
   queue?: OrderedBatchQueue<RunnerHarnessTurnEvent>;
+  allowUserForm: boolean;
   pendingForms: Map<number, PendingHarnessForm>;
   steering?: {
     send: HarnessChild["send"];
@@ -704,7 +705,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     if (!run || !run.coreToolTokens || !run.queue || run.finishing || run.cancellation.signal.aborted) {
       throw new InteractiveFormRequestError("INTERACTIVE_FORM_TURN_INACTIVE", false, 409);
     }
-    if (!coreToolTokenMatches(run.coreToolTokens.interactiveForm, token)) {
+    if (!run.allowUserForm || !coreToolTokenMatches(run.coreToolTokens.interactiveForm, token)) {
       throw new InteractiveFormRequestError("INTERACTIVE_FORM_FORBIDDEN", false, 403);
     }
     if (
@@ -893,6 +894,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         finishing: false,
         done,
         coreToolTokens: compact ? null : issueCoreToolTokens(),
+        allowUserForm: !input.automationExecution && input.collaborationMode !== "plan",
         pendingForms: new Map(),
         releaseProcessSlot: () => {
           if (releaseReservation) {
@@ -1209,6 +1211,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           output_price_per_million: "0",
         },
         supportsImageInput: input.modelProvider.supportsImageInput,
+        automationExecution: input.automationExecution,
         harness,
         ...(harness === "claude" ? { reasoningEffort: input.reasoningEffort } : {}),
         modelContextWindow: input.modelProvider.modelContextWindow,
@@ -1253,9 +1256,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             env: {
               ...environment,
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
-              ...(harness === "codex" && !planning
-                ? { LINKSENSE_CORE_TOOL_ALLOW_USER_FORM: "1" }
-                : {}),
+              ...(input.automationExecution ? { LINKSENSE_AUTOMATION_EXECUTION: "true" } : {}),
               LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(
                 this.options.workspaceManager.pathsFor(conversationId).home, taskWorkspace,
               ).split(sep).join("/"),
@@ -1290,6 +1291,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
         ...(input.modelProvider.modelContextWindow === undefined
           ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
+        ...(input.modelProvider.supportsImageInput === undefined ? {} : { supportsImageInput: input.modelProvider.supportsImageInput }),
         ...(input.modelProvider.maxOutputTokens === undefined ? {} : { maxOutputTokens: input.modelProvider.maxOutputTokens }),
         ...(input.modelProvider.modelAutoCompactTokenLimit === undefined
           ? {} : { modelAutoCompactTokenLimit: input.modelProvider.modelAutoCompactTokenLimit }),
@@ -1359,7 +1361,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           }
           const id = frame.id ?? projectionTurnId;
           if (timeline.changes(frame.type, id)) publishActivity(timeline.boundary());
-          publishActivity(timeline.append(frame.type, id, frame.delta));
+          publishActivity(timeline.append(frame.type, id, frame.delta, frame.type === "reasoning" && frame.summary));
           if (frame.type === "reasoning") continue;
           // Only consecutive text deltas can coalesce; usage closes the batch tail.
           void queue.enqueue({
@@ -1398,6 +1400,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
               activity: frame.kind,
               ...(frame.status === "started" ? { step: timeline.step } : {}),
               ...(frame.status === "started" && frame.preview ? { preview: frame.preview } : {}),
+              ...(frame.status === "started" && frame.artifactRef ? { artifact_ref: frame.artifactRef } : {}),
+              ...(frame.status === "completed" && frame.imageFileId ? { image_file_id: frame.imageFileId } : {}),
+              ...(frame.status === "failed" && frame.artifactFailure ? { artifact_failure: frame.artifactFailure } : {}),
               ...(frame.status === "started" ? {} : { outcome: frame.status }),
             },
           }, projectionTurnId, Buffer.byteLength(JSON.stringify(frame))).catch(() => {

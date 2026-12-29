@@ -1,7 +1,11 @@
 import { fromMarkdown } from "mdast-util-from-markdown"
 import { toString } from "mdast-util-to-string"
 
-import { getNativeCodexPayload, type ConversationEvent } from "@/api/contracts"
+import {
+  getHarnessActivity,
+  getNativeCodexPayload,
+  type ConversationEvent,
+} from "@/api/contracts"
 import type { StreamingReasoningSummaries } from "@/features/conversations/streaming-reasoning-summaries"
 
 export type ReasoningActivitySummary = { text: string; createdAt: string }
@@ -63,6 +67,29 @@ export function selectReasoningActivitySummary(
   const completedItems = new Map<string, number>()
   for (const event of events) {
     if (event.turn_id !== turnId) continue
+    const activity = getHarnessActivity(event)
+    if (activity?.kind === "reasoning") {
+      const itemId = `harness-${activity.item_id}`
+      // Only an explicit summary belongs in the always-visible status line.
+      // As with native items, the final snapshot supersedes older previews
+      // and may carry the first summary we receive.
+      if (!activity.streaming) {
+        completedItems.set(
+          itemId,
+          Math.max(completedItems.get(itemId) ?? 0, event.sequence_no)
+        )
+      }
+      if (activity.summary) {
+        candidates.push({
+          itemId,
+          content: activity.summary,
+          createdAt: event.created_at,
+          sequence: event.sequence_no,
+          summaryIndex: 0,
+        })
+      }
+      continue
+    }
     const native = getNativeCodexPayload(event)
     if (
       (native?.method !== "item/started" &&

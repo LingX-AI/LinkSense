@@ -167,7 +167,7 @@ export function NativeActivityDetails({
               <dt>{t(row.labelKey)}</dt>
               <dd>
                 {row.kind === "toolResult" ? (
-                  <span className={row.result.state === "ended" ? undefined : "text-destructive"}>
+                  <span className={["failed", "denied", "stopped"].includes(row.result.state) ? "text-destructive" : undefined}>
                     {translateToolResult(row.result, t, row.target)}
                   </span>
                 ) : row.kind === "duration" ? (
