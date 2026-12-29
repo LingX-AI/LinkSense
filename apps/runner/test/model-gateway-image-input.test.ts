@@ -1,4 +1,5 @@
 import sharp, { type Sharp } from "sharp";
+import { countTokens } from "gpt-tokenizer/encoding/cl100k_base";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +8,8 @@ import {
   ModelRequestImageTimeoutError,
   prepareModelRequestImages,
 } from "../src/model-gateway/image-input.js";
+import { estimateModelTokens, serializeModelContent } from "../src/model-gateway/token-estimation.js";
+import { noisePng } from "./fixtures/model-image.js";
 
 const bodyLimit = 128 * 1024 * 1024;
 const codec: { webp: Sharp["webp"]; toBuffer: () => Promise<Buffer> } = sharp.prototype;
@@ -14,6 +17,73 @@ const codec: { webp: Sharp["webp"]; toBuffer: () => Promise<Buffer> } = sharp.pr
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("multimodal token estimation", () => {
+  const signal = new AbortController().signal;
+  const estimate = (body: unknown, model = "gpt-4o") =>
+    estimateModelTokens(serializeModelContent(body), { ownerId: "image-sizes", model }, { signal });
+
+  it("preserves all text including tool definitions, arguments and textual results", async () => {
+    const body = { instructions: "system", tools: [{ name: "tool", parameters: { example: { type: "image_url", description: "schema" } } }],
+      input: [{ role: "user", content: "history" },
+        { type: "function_call", arguments: JSON.stringify({ type: "input_image", file_id: "argument" }) },
+        { type: "function_call_output", output: [{ type: "input_text", text: "tool text" }] }] };
+    const tokens = countTokens(JSON.stringify(body));
+    expect(await estimate(body)).toMatchObject({ textTokens: tokens, imageCount: 0, imageTokens: 0, totalTokens: tokens });
+  });
+
+  it("reads repeated pixels once but counts each visual part across protocols without mutating history", async () => {
+    const url = await noisePng(641, 496);
+    const body = { messages: [{ role: "user", content: [
+      { type: "image_url", image_url: { url, detail: "low" } },
+      { type: "input_image", image_url: url, detail: "high" },
+      { type: "tool_result", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: url.split(",")[1] } }] },
+    ] }] };
+    const before = JSON.stringify(body);
+    const decode = vi.spyOn(codec, "toBuffer");
+    const content = serializeModelContent(body);
+    expect(content.text).not.toContain("base64");
+    expect(content.text.length).toBeLessThan(160);
+    const result = await estimate(body, "openai/gpt-4o-2024-08-06");
+    expect(result).toMatchObject({ imageCount: 3, imageTokens: 85 + 2 * (85 + 2 * 170) });
+    expect(result.totalTokens).toBe(countTokens(content.text) + result.imageTokens);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(JSON.stringify(body) === before).toBe(true);
+  });
+
+  it("uses model and detail sizing rules independently of the file encoding", async () => {
+    const image = await noisePng(1024, 1024);
+    const compressed = await sharp(imageBytes(image)).webp({ quality: 35 }).toBuffer();
+    const webp = "data:image/webp;base64," + compressed.toString("base64");
+    const part = (image_url: string, detail: string) => ({ type: "input_image", image_url, detail });
+    expect((await estimate(part(image, "high"))).imageTokens).toBe(765);
+    expect((await estimate(part(webp, "high"))).imageTokens).toBe(765);
+    expect((await estimate(part(image, "high"), "gpt-5.5")).imageTokens).toBe(1229);
+    expect((await estimate(part(image, "low"), "gpt-5.5")).imageTokens).toBe(308);
+    expect((await estimate(part(image, "auto"), "claude-sonnet-4-6")).imageTokens).toBe(37 * 37);
+    const large = await noisePng(2048, 2048);
+    expect((await estimate(part(large, "high"), "gpt-5.4")).imageTokens).toBe(3000);
+    expect((await estimate(part(large, "original"), "gpt-5.4")).imageTokens).toBe(4916);
+  });
+
+  it("reserves nonzero estimates for URLs and files without network access or trusting unknown dimensions", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not fetch"));
+    const result = await estimate([{ type: "input_image", file_id: "file-fixture" },
+      { type: "image_url", image_url: { url: "https://images.example.test/image.png", detail: "high" } }], "other-vision");
+    expect(result.imageCount).toBe(2);
+    expect(result.imageTokens).toBeGreaterThan(0);
+    expect(result.uncertainImageTokens).toBe(result.imageTokens);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes truncated inline images from a decoder timeout during budgeting", async () => {
+    const url = await noisePng(640, 497);
+    const truncated = "data:image/png;base64," + imageBytes(url).subarray(0, -2500).toString("base64");
+    await expect(estimate({ type: "input_image", image_url: truncated })).rejects.toBeInstanceOf(ModelRequestImageError);
+    vi.spyOn(codec, "toBuffer").mockRejectedValueOnce(new Error("timeout: 51% complete"));
+    await expect(estimate({ type: "input_image", image_url: url })).rejects.toBeInstanceOf(ModelRequestImageTimeoutError);
+  });
 });
 
 describe("prepareModelRequestImages", () => {

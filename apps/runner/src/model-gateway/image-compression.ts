@@ -48,6 +48,32 @@ const cache = new LRUCache<string, Encoding>({
   sizeCalculation: (entry, key) => key.length + (entry.replacement?.length ?? 0),
 });
 const activeEncodes = new Map<string, Promise<Buffer>>();
+export type ModelImageSize = { width: number; height: number };
+const sizes = new LRUCache<string, ModelImageSize>({ max: 512, ttl: 15 * 60_000 });
+
+function imageKey(ownerId: string, url: string): string {
+  return createHash("sha256").update(ownerId).update("\0").update(url).digest("hex");
+}
+
+export async function readModelImageSize(url: string, ownerId: string): Promise<ModelImageSize> {
+  const key = imageKey(ownerId, url);
+  const cached = sizes.get(key);
+  if (cached) return cached;
+  const bytes = rasterBytes(url);
+  await validateOriginal(bytes);
+  try {
+    const metadata = await sharp(bytes, INPUT_OPTIONS)
+      .timeout({ seconds: IMAGE_OPERATION_TIMEOUT_MS / 1000 })
+      .metadata();
+    // An animated image's full decoder height stacks its frames vertically.
+    const size = { width: metadata.width, height: metadata.pageHeight ?? metadata.height };
+    sizes.set(key, size);
+    return size;
+  } catch (error) {
+    if (isCodecTimeout(error)) throw new ModelRequestImageTimeoutError();
+    throw new ModelRequestImageError();
+  }
+}
 
 export async function compressModelImage(
   url: string,
@@ -57,7 +83,7 @@ export async function compressModelImage(
   signal: AbortSignal,
 ): Promise<{ url: string; timedOut: boolean }> {
   signal.throwIfAborted();
-  const key = createHash("sha256").update(ownerId).update("\0").update(url).digest("hex");
+  const key = imageKey(ownerId, url);
   const cached = cache.get(key);
   // A growing history changes the target. Resume at the next quality setting
   // for a tighter budget, but retry from lossless if an earlier pass now fits.
