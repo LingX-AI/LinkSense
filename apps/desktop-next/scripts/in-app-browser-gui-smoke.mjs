@@ -1,5 +1,5 @@
 // Exercise the desktop window and its native, isolated Chromium view with a local HTTP fixture.
-/* global document, localStorage, window */
+/* global document, localStorage, requestAnimationFrame, window */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -202,6 +202,11 @@ try {
   ]), scopeId)
   const reopened = await expectNativeBounds(expectedBounds, 'A rapid reopen must not leave the panel blank')
   assert.equal(reopened.id, nativeBrowser.id)
+  await browser.locator('input:focus').waitFor()
+  assert.ok(await address.evaluate(async input => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return document.activeElement === input
+  }), 'A pending close must not steal focus from the reopened address bar')
   await fileTab.click()
   await browser.waitFor({ state: 'detached' })
   await browserTab.click()

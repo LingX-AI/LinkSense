@@ -90,12 +90,15 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     }, () => undefined)
   }, [])
 
-  useEffect(() => {
-    if (previousVisible.current && !state?.visible) {
-      requestAnimationFrame(() => requestAnimationFrame(() => focusBrowserAnnotationComposer()))
-    }
-    previousVisible.current = !!state?.visible
-  }, [state?.visible])
+  useLayoutEffect(() => {
+    const closed = previousVisible.current && !visible
+    previousVisible.current = visible
+    if (!closed) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(focusBrowserAnnotationComposer)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [scopeId, visible])
 
   const send = useCallback((command: DesktopBrowserCommand) => {
     const scopeId = scope.current
