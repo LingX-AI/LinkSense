@@ -248,6 +248,7 @@ export type RunnerStartInput = {
     approvedPlanText?: string;
     requireFinalResponse?: boolean;
     automationExecution?: true;
+    organizationMemoryEnabled?: boolean;
     applicationInstructions?: string;
     selectedKnowledgeBases?: RunnerKnowledgeBaseSelection;
     officeSelectionContext?: string;

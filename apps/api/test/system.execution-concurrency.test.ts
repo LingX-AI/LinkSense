@@ -111,6 +111,7 @@ describe("system execution concurrency settings", () => {
       .fn()
       .mockResolvedValueOnce({
         settingsJson: {
+          organization_memory_enabled: true,
           execution_concurrency: {
             max_concurrent_conversations: 7,
             runner_app_server_process_limit: null,
@@ -129,14 +130,22 @@ describe("system execution concurrency settings", () => {
       systemSetting: { findUnique },
     } as unknown as PrismaClient)
 
-    await expect(service.resolveExecutionConcurrencySettings()).resolves.toEqual({
-      max_concurrent_conversations: 7,
-      runner_app_server_process_limit: 16,
+    await expect(service.resolveTurnExecutionSettings()).resolves.toEqual({
+      organizationMemoryEnabled: true,
+      concurrency: { max_concurrent_conversations: 7, runner_app_server_process_limit: 16 },
     })
-    await expect(service.resolveExecutionConcurrencySettings()).resolves.toEqual({
-      max_concurrent_conversations: 5,
-      runner_app_server_process_limit: 9,
+    await expect(service.resolveTurnExecutionSettings()).resolves.toEqual({
+      organizationMemoryEnabled: false,
+      concurrency: { max_concurrent_conversations: 5, runner_app_server_process_limit: 9 },
     })
+    expect(findUnique).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([false, "true", 1, null])("requires an explicit boolean grant instead of %s", async (value) => {
+    const service = executionConcurrencyService({
+      systemSetting: { findUnique: vi.fn().mockResolvedValue({ settingsJson: { organization_memory_enabled: value } }) },
+    } as unknown as PrismaClient)
+    await expect(service.resolveTurnExecutionSettings()).resolves.toMatchObject({ organizationMemoryEnabled: false })
   })
 })
 

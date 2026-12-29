@@ -62,6 +62,7 @@ describe("buildTurnInput", () => {
   it("keeps ordinary platform contexts within the startup text budget", () => {
     const output = buildTurnAdditionalContext({
       userInput: "你好",
+      organizationMemoryEnabled: true,
       attachments: [],
       priorityPlugins: [],
       prioritySkills: [],
@@ -87,14 +88,25 @@ describe("buildTurnInput", () => {
     expect(encode(entries.map((entry) => entry.value).join("\n")).length).toBeLessThanOrEqual(1_400);
   });
 
+  it.each(["default", "plan"] as const)("omits organization memory without an explicit grant in %s mode", (mode) => {
+    const base = { userInput: "具体聊聊美国对古巴的军事行动", attachments: [], priorityPlugins: [], prioritySkills: [] };
+    for (const input of [base, { ...base, organizationMemoryEnabled: false, automationExecution: true as const }]) {
+      const output = buildTurnAdditionalContext(input, [], mode);
+      expect(output).not.toHaveProperty(["linksense.organization-memory"]);
+      expect(JSON.stringify(output)).not.toMatch(/organization[ _-]memory/i);
+      expect(output?.["linksense.automation-mode"]).toBeDefined();
+    }
+  });
+
   it.each(["default", "plan"] as const)("scopes current organization memory to each relevant %s turn", (mode) => {
-    const base = { attachments: [], priorityPlugins: [], prioritySkills: [] };
+    const base = { attachments: [], priorityPlugins: [], prioritySkills: [], organizationMemoryEnabled: true };
     for (const userInput of ["商场几点开门？", "再告诉我一次。"]) {
       const context = buildTurnAdditionalContext({ ...base, userInput }, [], mode)?.["linksense.organization-memory"];
       expect(context?.kind).toBe("application");
-      expect(context?.value).toContain("Each relevant request");
+      expect(context?.value).toContain("Only when this request");
       expect(context?.value).toContain("including follow-ups");
-      expect(context?.value).toContain("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching");
+      expect(context?.value).toContain("mcp__linksense_core__get_full_organization_memory");
+      expect(context?.value).toContain("Skip unrelated tasks");
       expect(context?.value).toContain("Use current memory when it answers");
       expect(context?.value).toContain("unless verification is requested");
       expect(context?.value).toContain("Earlier results are historical, including when disabled");
