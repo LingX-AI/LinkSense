@@ -47,6 +47,7 @@ import {
   CONTEXT_LENGTH_EXCEEDED,
   PRIVACY_MASKING_ACTIVITY_HINT_LIMIT,
   coreMcpServerKey,
+  organizationMemoryToolNames,
   createModelProviderFetch,
   isContextLengthExceededError,
   isModelProviderEndpointMissing,
@@ -145,16 +146,17 @@ const codexKnowledgeToolNames = new Set(
     .map(name => `mcp_${coreMcpServerKey}__${name}`),
 );
 
-const formToolNames = new Set([
-  `mcp_${coreMcpServerKey}__request_user_form`,
-  `mcp__${coreMcpServerKey}__request_user_form`,
-  `mcp__harness__mcp__${coreMcpServerKey}__request_user_form`,
-]);
-const imageViewerNames = new Set([
-  `mcp_${coreMcpServerKey}__view_image`,
-  `mcp__${coreMcpServerKey}__view_image`,
-  `mcp__harness__mcp__${coreMcpServerKey}__view_image`,
-]);
+function coreToolAliases(name: string): string[] {
+  return [
+    `mcp_${coreMcpServerKey}__${name}`,
+    `mcp__${coreMcpServerKey}__${name}`,
+    `mcp__harness__mcp__${coreMcpServerKey}__${name}`,
+  ];
+}
+const formToolNames = new Set(coreToolAliases("request_user_form"));
+const imageViewerNames = new Set(coreToolAliases("view_image"));
+const memoryToolNames = new Set(Object.values(organizationMemoryToolNames).flatMap(coreToolAliases));
+const memoryProposalNames = new Set(coreToolAliases(organizationMemoryToolNames.propose));
 
 function restrictHarnessTools(
   body: JsonObject,
@@ -162,43 +164,54 @@ function restrictHarnessTools(
   edition: LinkSenseEdition | undefined,
 ): void {
   const omitKnowledge = edition === "core" && lease.harness === "codex";
-  if (lease.harness === "codex" || lease.supportsImageInput === false || lease.automationExecution) {
-    // Codex restores saved declarations on resume. Keep the SDK's sandbox
-    // feature flags intact and remove only questions without a host responder.
-    const visible = (tool: unknown) => {
-      if (!isRecord(tool) || typeof tool.name !== "string") return true;
-      if (lease.harness === "codex" && (tool.name === "request_user_input" || tool.name === "message_user__request_user_input")) return false;
-      if (lease.automationExecution && formToolNames.has(tool.name)) return false;
-      if (omitKnowledge && codexKnowledgeToolNames.has(tool.name)) return false;
-      return lease.supportsImageInput !== false || !imageViewerNames.has(tool.name);
-    };
-    const filterTools = (tools: unknown[]) => tools.filter(visible).flatMap(tool => {
-      if (lease.harness !== "codex" || !isRecord(tool) || tool.type !== "namespace" ||
-        tool.name !== "message_user" || !Array.isArray(tool.tools)) return [tool];
-      const children = tool.tools.filter(visible);
-      return children.length ? [{ ...tool, tools: children }] : [];
-    });
-    if (Array.isArray(body.tools)) body.tools = filterTools(body.tools);
-    if (Array.isArray(body.input)) {
-      body.input = body.input.map((item: unknown) =>
-        isRecord(item) && item.type === "additional_tools" && Array.isArray(item.tools)
-          ? { ...item, tools: filterTools(item.tools) }
-          : item,
-      );
+  // The Claude adapter applies its own Plan allowlist before conversion.
+  const planTools = lease.toolPolicy === "harness-plan" && lease.harness !== "claude"
+    ? (lease.harness === "codex" ? codexPlanToolNames : harnessPlanToolNames)
+    : undefined;
+  // Resumed Codex threads can restore saved declarations independently of
+  // today's MCP list. Filter declarations only, preserving past tool results.
+  const visible = (tool: unknown, namespace?: string) => {
+    if (!isRecord(tool) || typeof tool.name !== "string") return !planTools;
+    const name = namespace ? `${namespace}__${tool.name}` : tool.name;
+    if (planTools && (tool.type !== "function" || !planTools.has(name))) return false;
+    if (memoryToolNames.has(name)) {
+      return lease.organizationMemoryEnabled === true &&
+        (lease.toolPolicy !== "harness-plan" || !memoryProposalNames.has(name));
     }
+    if (lease.harness === "codex" && (name === "request_user_input" || name === "message_user__request_user_input")) return false;
+    if (lease.automationExecution && formToolNames.has(name)) return false;
+    if (omitKnowledge && codexKnowledgeToolNames.has(name)) return false;
+    return lease.supportsImageInput !== false || !imageViewerNames.has(name);
+  };
+  const filterTools = (tools: unknown[]) => tools.flatMap(tool => {
+    if (!isRecord(tool) || tool.type !== "namespace" || typeof tool.name !== "string" || !Array.isArray(tool.tools)) {
+      return visible(tool) ? [tool] : [];
+    }
+    const namespace = tool.name;
+    const children = tool.tools.filter((child: unknown) => visible(child, namespace));
+    return children.length ? [{ ...tool, tools: children }] : [];
+  });
+  const tools = Array.isArray(body.tools) ? filterTools(body.tools) : [];
+  if (planTools || Array.isArray(body.tools)) body.tools = tools;
+  let hasTools = tools.length > 0;
+  if (Array.isArray(body.input)) {
+    body.input = body.input.flatMap((item: unknown) => {
+      if (!isRecord(item) || item.type !== "additional_tools" || !Array.isArray(item.tools)) return [item];
+      const additional = filterTools(item.tools);
+      if (!additional.length) return [];
+      hasTools = true;
+      return [{ ...item, tools: additional }];
+    });
   }
-  if (lease.toolPolicy !== "harness-plan") return;
-  const allowed = lease.harness === "codex" ? codexPlanToolNames : harnessPlanToolNames;
-  const tools = Array.isArray(body.tools) ? body.tools.filter((tool: unknown) =>
-    isRecord(tool) && tool.type === "function" && typeof tool.name === "string" &&
-    allowed.has(tool.name)) : [];
-  body.tools = tools;
-  if (body.tool_choice !== "none") body.tool_choice = tools.length ? "auto" : "none";
-  if (!tools.length) delete body.parallel_tool_calls;
+  if (body.tool_choice !== "none" && (planTools || !visible(body.tool_choice))) {
+    body.tool_choice = hasTools ? "auto" : "none";
+  }
+  if (planTools && !hasTools) delete body.parallel_tool_calls;
 }
 
 export type ModelGatewayLeaseInput = {
   automationExecution?: boolean | undefined;
+  organizationMemoryEnabled?: boolean;
   /** Selects the adapter-specific protocol and tool names. */
   harness?: "claude" | "codex" | "pi" | "dsh" | "ai-sdk";
   modelContextWindow?: number | undefined;
@@ -1581,7 +1594,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
         throw new GatewayHttpError(400, "model_provider_invalid_request");
       }
-      if (!claude || authorizedLease.toolPolicy !== "harness-plan") restrictHarnessTools(body, authorizedLease, this.options.edition);
+      restrictHarnessTools(body, authorizedLease, this.options.edition);
       if (authorizedLease.toolPolicy === "none") {
         if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&
           body.input.some(item => !isRecord(item) ||

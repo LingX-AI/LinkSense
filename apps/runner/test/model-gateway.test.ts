@@ -363,6 +363,9 @@ describe("ModelGateway", () => {
       type: "function", name, parameters: { type: "object", properties: {} },
     }));
     const expectedTools = edition === "core" ? tools.slice(0, 2) : [...tools];
+    for (const name of ["mcp_linksense_core__get_full_organization_memory", "mcp__linksense_core__get_organization_memory_entry", "mcp_linksense_core__propose_organization_memory_update"]) {
+      tools.push({ type: "function", name, parameters: { type: "object", properties: {} } });
+    }
     tools.push({ type: "function", name: "request_user_input", parameters: { type: "object", properties: {} } });
     const request = { model: "model-a", tool_choice: "auto" };
     const response = await requestGateway(gateway, lease.token, { ...request, input: history, tools });
@@ -388,6 +391,37 @@ describe("ModelGateway", () => {
       : { ...request, input: history, tools: expectedTools });
   });
 
+  it("applies the current grant to the native MCP namespace on resumed Codex turns", async () => {
+    const received: unknown[] = [];
+    const gateway = await startGateway({ fetch: async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json({ id: "resumed", status: "completed", output: [] });
+    } });
+    const tools = ["get_full_organization_memory", "get_organization_memory_entry", "propose_organization_memory_update"]
+      .map(name => ({ type: "function", name, parameters: { type: "object", properties: {} } }));
+    const namespace = { type: "namespace", name: "mcp__linksense_core", tools };
+    const history = [{ role: "user", content: "Continue" }];
+    const additional = { type: "additional_tools", role: "developer", id: "at_native", tools: [namespace] };
+    for (const [organizationMemoryEnabled, toolPolicy] of [[false, "harness-builtin"], [true, "harness-plan"], [true, "harness-builtin"]] as const) {
+      const lease = gateway.issueLease({
+        ...leaseMetering, harness: "codex", conversationId: "resumed", revision: 1,
+        upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+        protocolMode: "native_responses", model: "model-a", organizationMemoryEnabled, toolPolicy,
+      });
+      const response = await requestGateway(gateway, lease.token, {
+        model: "model-a", input: [additional, ...history], tools: [namespace],
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    const reads = [{ ...namespace, tools: tools.slice(0, 2) }];
+    expect(received).toMatchObject([
+      { tools: [], input: history },
+      { tools: reads, input: [{ ...additional, tools: reads }, ...history], tool_choice: "auto" },
+      { tools: [namespace], input: [additional, ...history] },
+    ]);
+  });
+
   it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)("filters both native and MCP tools on a %s planning lease, even if a client sends writes", async (protocolMode) => {
     const received: unknown[] = [];
     const gateway = await startGateway({ fetch: async (_url, init) => {
@@ -398,6 +432,7 @@ describe("ModelGateway", () => {
     } });
     const lease = gateway.issueLease({
       ...leaseMetering, conversationId: "harness-plan", revision: 1,
+      organizationMemoryEnabled: true,
       upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
       protocolMode, model: "model-a", toolPolicy: "harness-plan",
     });
