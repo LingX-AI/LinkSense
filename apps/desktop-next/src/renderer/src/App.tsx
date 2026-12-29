@@ -2087,6 +2087,7 @@ export function App() {
       return
     }
     if (activeWorkbenchTab?.key === key && taskWorkbenchTabs.length === 1) {
+      if (browserVisible) browser.activate()
       requestAnimationFrame(() => {
         const origin = changeOrigin.current
         if (origin?.isConnected) origin.focus({ preventScroll: true })

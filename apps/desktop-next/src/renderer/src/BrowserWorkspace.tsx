@@ -51,18 +51,30 @@ export function useInAppBrowser(): InAppBrowserController {
 export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DesktopBrowserState | null>(null)
   const [scopeId, setScopeId] = useState<string | null>(null)
-  const [tabActive, setTabActive] = useState(false)
+  // A file or side chat can cover an open browser until that scope explicitly reveals it again.
+  const [backgroundTabs, setBackgroundTabs] = useState(() => new Map<string, number>())
+  const visible = Boolean(state?.visible)
+  const activation = state?.visible ? state.activation : null
+  const tabActive = scopeId !== null && activation !== null && backgroundTabs.get(scopeId) !== activation
   const scope = useRef<string | null>(null)
   const scopeSequence = useRef(0)
   const previousVisible = useRef(false)
-  const previousStateVisible = useRef(false)
-  const previousActivation = useRef<number | null>(null)
+
+  const clearBackgroundTab = useCallback((id: string) => {
+    setBackgroundTabs(current => {
+      if (!current.has(id)) return current
+      const next = new Map(current)
+      next.delete(id)
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     return window.linksense.onInAppBrowserState(event => {
+      if (!event.state.visible) clearBackgroundTab(event.scopeId)
       if (event.scopeId === scope.current) setState(event.state)
     })
-  }, [])
+  }, [clearBackgroundTab])
 
   const selectScope = useCallback((nextScope: string | null) => {
     const normalized = nextScope || null
@@ -71,27 +83,12 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     setScopeId(normalized)
     const sequence = ++scopeSequence.current
     setState(null)
-    setTabActive(false)
     previousVisible.current = false
-    previousStateVisible.current = false
-    previousActivation.current = null
     void window.linksense.inAppBrowserSelect(normalized).then(next => {
       if (sequence !== scopeSequence.current || scope.current !== normalized) return
       setState(next)
-      setTabActive(Boolean(next?.visible))
-      previousStateVisible.current = Boolean(next?.visible)
-      previousActivation.current = next?.activation ?? null
     }, () => undefined)
   }, [])
-
-  useEffect(() => {
-    if (!state) return
-    if (!state.visible) setTabActive(false)
-    else if (!previousStateVisible.current || previousActivation.current === null ||
-      state.activation !== previousActivation.current) setTabActive(true)
-    previousStateVisible.current = state.visible
-    previousActivation.current = state.activation
-  }, [state])
 
   useEffect(() => {
     if (previousVisible.current && !state?.visible) {
@@ -112,21 +109,19 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     return window.linksense.inAppBrowserAnnotation({ scopeId, command })
   }, [])
   const open = useCallback((url: string) => send({ type: 'open', url }), [send])
-  const activate = useCallback(() => setTabActive(true), [])
-  const deactivate = useCallback(() => setTabActive(false), [])
+  const activate = useCallback(() => {
+    if (scopeId) clearBackgroundTab(scopeId)
+  }, [clearBackgroundTab, scopeId])
+  const deactivate = useCallback(() => {
+    if (!scopeId || activation === null) return
+    setBackgroundTabs(current => current.get(scopeId) === activation ? current : new Map(current).set(scopeId, activation))
+  }, [scopeId, activation])
   const hide = useCallback(() => send({ type: 'hide' }), [send])
-  const visible = Boolean(state?.visible)
   const toggle = useCallback(async () => {
     if (!scope.current) return
-    if (!visible) {
-      setTabActive(true)
-      await send({ type: 'show' })
-    } else if (!tabActive) {
-      setTabActive(true)
-    } else {
-      await send({ type: 'hide' })
-    }
-  }, [send, tabActive, visible])
+    if (visible && !tabActive) activate()
+    else await send({ type: visible ? 'hide' : 'show' })
+  }, [activate, send, tabActive, visible])
 
   useEffect(() => subscribeBrowserAnnotationCommands(command => {
     const scopeId = scope.current
