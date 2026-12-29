@@ -142,7 +142,7 @@ export function selectLocalCompaction(
   for (const message of messages) {
     if (message.task_id !== taskId || message.agent !== agent || message.role !== 'assistant') continue
     for (const part of message.parts) {
-      if (part.type === 'event' && part.kind === contextCompactedEvent) read(part.data)
+      if (part?.type === 'event' && part.kind === contextCompactedEvent) read(part.data)
     }
   }
   return latest
@@ -171,7 +171,7 @@ export function selectStandaloneCompactions(
   for (const message of messages) {
     if (message.task_id !== taskId || message.role !== 'assistant') continue
     for (const part of message.parts) {
-      if (part.type !== 'event' || part.kind !== contextCompactedEvent) continue
+      if (part?.type !== 'event' || part.kind !== contextCompactedEvent) continue
       const { data } = contextCompactedSchema.safeParse(part.data)
       if (data) inlineCompletions.add(message.agent + '/' + Date.parse(data.at))
     }

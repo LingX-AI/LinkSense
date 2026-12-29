@@ -32,7 +32,7 @@ function parseTokenCount(value: string | undefined): bigint | null {
 function lastTurnUsage(message: Message) {
   for (let index = message.parts.length - 1; index >= 0; index--) {
     const part = message.parts[index]
-    if (part.type !== 'event' || part.kind !== turnUsageEvent) continue
+    if (part?.type !== 'event' || part.kind !== turnUsageEvent) continue
     const parsed = turnUsageSchema.safeParse(part.data)
     if (parsed.success) return parsed.data
   }

@@ -4,6 +4,7 @@ import type { AgentEvent, AgentId, Message, Part } from '../src/shared/protocol'
 import {
   contextPanelRows, contextUsageCapacity, isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions,
 } from '../src/renderer/src/contextUsage.ts'
+import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from '../src/renderer/src/transcriptUpdates.ts'
 import { normalizeClaudeContext } from '../src/main/runtime/claude-context.ts'
 
 const taskId = 'selected-task'
@@ -161,6 +162,22 @@ test('the last compaction comes from completed events for the selected local run
   assert.equal(selectLocalCompaction([newest], [old, unrelated], taskId, 'codex'), null)
 })
 
+test('returning to a streaming task reads compaction before its history arrives', () => {
+  const at = '2026-12-16T01:03:00.000Z'
+  const compacted = { type: 'event', kind: 'context.compacted', data: { at } } satisfies Part
+  const stored = { ...reply('claude', [{ type: 'text', text: 'Earlier text' }]), status: 'streaming' as const }
+  const frame: UpdateFrame = new Map()
+  collectUpdate(frame, { task_id: taskId, message_id: stored.id, part_index: 1, part: compacted })
+  const live = applyUpdates([], frame, taskId, 'claude')
+  assert.equal(0 in live[0].parts, false)
+  assert.equal(selectLocalCompaction(live, [], taskId, 'claude'), at)
+
+  const [completed] = mergeLoadedHistory([stored], [{ ...live[0], status: 'done' }])
+  assert.equal(completed.status, 'done')
+  assert.deepEqual(completed.parts, [...stored.parts, compacted])
+  assert.equal(selectLocalCompaction([completed], [], taskId, 'claude'), at)
+})
+
 test('standalone compactions keep their chronological place without repeating a message-part event', () => {
   const first = reply('claude', [], '2026-12-16T01:01:00.000Z')
   const followUp = { ...reply('claude', [], '2026-12-16T01:04:00.000Z'), role: 'user' as const, id: 'follow-up' }
@@ -170,7 +187,7 @@ test('standalone compactions keep their chronological place without repeating a 
   const early = completed('early', '2026-12-16T01:02:00.000Z')
   const late = completed('late', '2026-12-16T01:05:00.000Z')
   const inReply = completed('in-reply', '2026-12-16T01:03:00.000Z')
-  first.parts = [{ type: 'event', kind: inReply.kind, data: inReply.data }]
+  first.parts[1] = { type: 'event', kind: inReply.kind, data: inReply.data }
   const otherTask = { ...late, id: 'elsewhere', task_id: 'other' }
   assert.deepEqual(
     selectStandaloneCompactions([first, followUp], [late, inReply, early, early, otherTask, completed('bad', 'invalid')], taskId),

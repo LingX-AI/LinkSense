@@ -46,6 +46,14 @@ test('session usage reads the last cumulative turn usage event per reply with ca
   assert.equal(usage.outputTokens, 50n)
 })
 
+test('session usage can read a streaming reply with missing part indices', () => {
+  const reply = message({ status: 'streaming', parts: [usageEvent({ inputTokens: 100, outputTokens: 5 })] })
+  reply.parts[2] = { type: 'text', text: 'Continuing' }
+  const usage = sessionUsage([reply])
+  assert.equal(usage.inputTokens, 100n)
+  assert.equal(usage.outputTokens, 5n)
+})
+
 test('session usage falls back to per-message output readings when no usage event exists', () => {
   const usage = sessionUsage([
     message({ id: 'a1', usage: { outputTokens: 30 } }),
