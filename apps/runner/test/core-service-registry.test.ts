@@ -21,6 +21,34 @@ const knowledgeTools = [
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
+  it("offers working form and image tools to interactive Harness sessions", async () => {
+    const client = new Client({ name: "interactive-tools", version: "1" })
+    try {
+      await client.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: ["--import", import.meta.resolve("tsx"), "--conditions=development",
+          fileURLToPath(new URL("../src/mcp/core-service-server.ts", import.meta.url))],
+        env: {
+          ...coreToolEnvironment({
+            conversationId, collaborationMode: "default",
+            endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
+            tokens: issueCoreToolTokens(), knowledgeSearchTimeoutMs: 1_000, edition: "core",
+          }),
+          LINKSENSE_CORE_TOOL_PROFILE: "harness",
+          LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+        },
+      }))
+      const names = (await client.listTools()).tools.map(tool => tool.name)
+      expect(names).toEqual(expect.arrayContaining(["request_user_form", "view_image"]))
+      const form = (await client.listTools()).tools.find(tool => tool.name === "request_user_form")
+      expect(form?.inputSchema.required).toEqual(["message", "fields"])
+      await expect(client.callTool({ name: "view_image", arguments: { path: "../outside.png" } }))
+        .resolves.toMatchObject({ isError: true })
+    } finally {
+      await client.close()
+    }
+  }, 20_000)
+
   it("omits public site tools from a harness without a website credential", async () => {
     const registry = createCoreMcpRegistry({
       environment: {
@@ -50,7 +78,7 @@ describe("Core MCP module registry", () => {
     }
   })
 
-  it.each(["core", "full"] as const)("declares Codex's %s catalog in Plan while refusing writes and hiding the user form", async (edition) => {
+  it.each(["core", "full"] as const)("declares Codex's %s catalog in Plan while refusing default-only calls", async (edition) => {
     const client = new Client({ name: "core-catalog-fixture", version: "1" })
     const environment = coreToolEnvironment({
       conversationId,
@@ -75,9 +103,11 @@ describe("Core MCP module registry", () => {
       const { tools } = await client.listTools()
       expect(tools.map(tool => tool.name).sort()).toEqual(
         coreMcpToolNamesFor("default").filter(name =>
-          name !== "request_user_form" && (edition === "full" || !knowledgeTools.includes(name))
+          edition === "full" || !knowledgeTools.includes(name)
         ).sort(),
       )
+      await expect(client.callTool({ name: "request_user_form", arguments: {} }))
+        .rejects.toThrow("Core MCP tool is unavailable: request_user_form")
       await expect(client.callTool({ name: "register_artifact", arguments: {
         workspace_relative_path: "note.txt", display_name: "note.txt",
       } })).rejects.toThrow("Core MCP tool is unavailable: register_artifact")

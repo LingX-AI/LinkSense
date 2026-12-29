@@ -162,7 +162,7 @@ export async function readWorkspaceDocument(
     }
     throw documentConversionError("DOCUMENT_CONVERSION_UNAVAILABLE", true)
   }
-  if (!targetInfo.isFile() || targetInfo.isSymbolicLink()) {
+  if (!targetInfo.isFile() || targetInfo.nlink !== 1 || targetInfo.isSymbolicLink()) {
     throw documentConversionError("DOCUMENT_CONVERSION_INVALID")
   }
   if (targetInfo.size > maxSourceBytes) {
@@ -221,7 +221,8 @@ export async function readWorkspaceDocument(
       })
     if (
       !isRelativeChild(path.relative(canonicalWorkspace, canonicalTarget)) ||
-      !currentTargetInfo.isFile() ||
+      !currentTargetInfo.isFile() || currentTargetInfo.nlink !== 1 || openedInfo.nlink !== 1 ||
+      targetInfo.dev !== openedInfo.dev || targetInfo.ino !== openedInfo.ino ||
       currentTargetInfo.isSymbolicLink() ||
       currentTargetInfo.dev !== openedInfo.dev ||
       currentTargetInfo.ino !== openedInfo.ino

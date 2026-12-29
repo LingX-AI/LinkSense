@@ -1,7 +1,8 @@
-import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { linksenseRuntimeIdentity } from "@linksense/shared";
 import { fileServiceCoreMcpModule } from "../src/mcp/core-services/file-service.js";
 import { fileServiceErrorFromApi } from "../src/file-service-error.js";
 
@@ -25,6 +26,39 @@ describe("website registration MCP contract", () => {
     expect((await call()).isError).toBe(false);
     expect(fetch).toHaveBeenCalledWith("https://runner.example.test/register", expect.objectContaining({ body: JSON.stringify({ workspaceRelativePath: "site/index.html", displayName: "index.html", webRootRelativePath: "site" }) }));
     expect((await lstat(join(root, "site/assets/main.js"))).mode & 0o040).toBe(0o040);
+  });
+  it("reports a missing directory as a missing resource, without retrying the service", async () => {
+    const { root, fetch, call } = await fixture();
+    await rm(join(root, "site"), { recursive: true });
+    expect(await call()).toMatchObject({ isError: true, content: [
+      { text: JSON.stringify({ code: "WEB_SITE_RESOURCES_MISSING", retryable: false }) },
+    ] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("rejects a hard-linked resource without making the linked file readable", async () => {
+    const { root, fetch, call } = await fixture();
+    const hidden = join(root, "private.txt");
+    await writeFile(hidden, "unpublished", { mode: 0o600 });
+    await link(hidden, join(root, "site/data.txt"));
+    expect((await call()).isError).toBe(true);
+    expect((await lstat(hidden)).mode & 0o040).toBe(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("allows the worker supervisor to prepare private files owned by its task group", async () => {
+    const { root, call } = await fixture();
+    const original = { ...linksenseRuntimeIdentity };
+    const owner = await lstat(join(root, "site/index.html"));
+    // Simulate the container's distinct supervisor and task accounts on a single-user host.
+    const supervisor = owner.uid + 1;
+    const uid = vi.spyOn(process, "getuid").mockReturnValue(supervisor);
+    try {
+      Object.assign(linksenseRuntimeIdentity, { apiUid: supervisor, taskUid: owner.uid, sharedGid: owner.gid });
+      expect((await call()).isError).toBe(false);
+      expect((await lstat(join(root, "site/assets/main.js"))).mode & 0o040).toBe(0o040);
+    } finally {
+      uid.mockRestore();
+      Object.assign(linksenseRuntimeIdentity, original);
+    }
   });
   it("rejects symlinked resources before HTTP registration", async () => {
     const { root, fetch, call } = await fixture();
