@@ -16,8 +16,7 @@ import { ClaudeMessage, claudeError, claudeMessagesRequest, claudeRequestDiagnos
 import { UpstreamLatency } from "./latency.js";
 
 import { createOpenAI } from "@ai-sdk/openai";
-import { countTokens } from "gpt-tokenizer/encoding/cl100k_base";
-import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
+import { APICallError, type LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import type { Logger } from "pino";
 import { ProxyAgent } from "proxy-agent";
 import { getProxyForUrl } from "proxy-from-env";
@@ -35,6 +34,7 @@ import type {
   MemoryExtractionRuntime,
   ReasoningEffort,
   ModelProviderProtocolMode,
+  ModelGatewayFailureCode,
   ModelTokenPricing,
   LocalModelUsage,
   PrivacyMaskingHint,
@@ -54,6 +54,7 @@ import {
   modelProviderFallbackUrl,
   modelGatewayErrorMessages,
   modelGatewayFailureCode,
+  readModelGatewayFailure,
   modelTransitionCompactionFromTurnMetadata,
   nativeProviderSpendLimitCode,
   omitUnsupportedModelImages,
@@ -73,6 +74,7 @@ import {
   ModelRequestImageTimeoutError,
   prepareModelRequestImages,
 } from "./image-input.js";
+import { estimateModelTokens, serializeModelContent, type ModelTokenEstimate } from "./token-estimation.js";
 import {
   beginSseResponse,
   parseSseStream,
@@ -136,8 +138,6 @@ const SAFE_WEBSOCKET_RESPONSE_HEADERS = [
   "x-reasoning-included",
   "x-request-id",
 ] as const;
-const CONTEXT_LENGTH_EXCEEDED_MESSAGE =
-  "The request exceeded the model context window.";
 
 type JsonObject = Record<string, unknown>;
 
@@ -217,6 +217,8 @@ export type ModelGatewayLeaseInput = {
   modelContextWindow?: number | undefined;
   maxOutputTokens?: number | undefined;
   onHarnessFinish?: (reason: HarnessFinishReason) => Promise<void>;
+  /** Some SDKs discard the response body before reporting a terminal error. */
+  onHarnessFailure?: (code: ModelGatewayFailureCode) => Promise<void>;
   reasoningEffort?: ReasoningEffort;
   /**
    * `none` is for runtimes that never expose executable tools to inference.
@@ -339,6 +341,8 @@ type ModelGatewayAbortSource =
   | "upstream_stream_cancelled";
 
 type ModelGatewayRequestContext = {
+  tokenEstimate?: ModelTokenEstimate;
+  modelInfo?: { model: string; harness: string; contextWindow: number | null };
   localSensitiveDataRoute?: boolean;
   latency?: UpstreamLatency;
   upstreamStreaming?: boolean;
@@ -1268,6 +1272,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     }
     const context = createRequestContext();
     context.conversationId = lease.conversationId;
+    context.modelInfo = modelLogFields(authorizedLease);
     context.leaseTurnCorrelation = lease.turnCorrelation;
     applyTurnCorrelation(context, lease.turnCorrelation.current);
     // Codex reuses a Responses WebSocket across turns. Handshake headers only
@@ -1302,6 +1307,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       );
     } catch (error) {
       if (!(error instanceof GatewayHttpError)) throw error;
+      this.logPreparationFailure(context, error.code);
       await sendWebSocketError(
         downstream, error.statusCode, error.code, publicErrorMessage(error.code),
         this.webSocketQueueLimit,
@@ -1326,6 +1332,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       }
     }
     if (Buffer.byteLength(JSON.stringify(body)) > (this.options.requestBodyLimit ?? DEFAULT_REQUEST_BODY_LIMIT)) {
+      this.logPreparationFailure(context, "request_body_too_large");
       await sendWebSocketError(
         downstream, 413, "request_body_too_large", publicErrorMessage("request_body_too_large"),
         this.webSocketQueueLimit,
@@ -1523,6 +1530,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     context.leaseTurnCorrelation = lease.turnCorrelation;
     applyTurnCorrelation(context, lease.turnCorrelation.current);
     context.memoryOperation = observesHarness(lease) ? null : memoryOperationFromHeaders(request.headers);
+    context.modelInfo = modelLogFields(lease);
 
     const upstreamAbort = createRequestAbort(context);
     const abortOnRequest = () => {
@@ -1587,8 +1595,10 @@ export class ModelGateway implements ModelGatewayRuntime {
         : extractionRequestBody(normalizeResponsesRequest(raw), authorizedLease, context.memoryOperation);
       if (!body) {
         if (claude) {
+          const diagnostics = claudeRequestDiagnostics(raw);
+          if (diagnostics.invalidImage) throw new ModelRequestImageError();
           this.options.logger.warn(
-            { requestedModel: lease.model, ...claudeRequestDiagnostics(raw) },
+            { requestedModel: lease.model, ...diagnostics },
             "claude messages request rejected",
           );
         }
@@ -1609,7 +1619,10 @@ export class ModelGateway implements ModelGatewayRuntime {
       if (countOnly) {
         // The managed protocols have no Anthropic tokenizer. Estimate locally, never run paid inference.
         if (lease.supportsImageInput === false) omitUnsupportedModelImages(body);
-        writeJson(response, 200, { input_tokens: estimateSerializedTokens(body) });
+        const estimate = await estimateModelTokens(serializeModelContent(body), authorizedLease, { signal: upstreamAbort.controller.signal });
+        context.tokenEstimate = estimate;
+        if (estimate.imageCount) this.options.logger.info(requestLogFields(context), "model input tokens counted");
+        writeJson(response, 200, { input_tokens: estimate.totalTokens });
         return;
       }
       const masker = this.privacyMaskers.get(token) ?? null;
@@ -1687,6 +1700,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
       }
       upstreamAbort.controller.signal.throwIfAborted();
+      context.modelInfo = modelLogFields(authorizedLease);
       await this.prepareRequestImages(
         body,
         upstreamAbort.controller.signal,
@@ -1700,7 +1714,20 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
       }
       if (observesHarness(authorizedLease) && !context.localSensitiveDataRoute) {
-        applyOutputBudget(body, authorizedLease);
+        const fits = await applyOutputBudget(body, authorizedLease, upstreamAbort.controller.signal, context);
+        if (!fits) {
+          this.options.logger.warn({
+            ...requestLogFields(context), rejectionStage: "local_context_budget", failureCode: CONTEXT_LENGTH_EXCEEDED,
+          }, "model request exceeds local context budget");
+          await authorizedLease.onHarnessFailure?.("model_request_context_exceeded");
+          await writeContextLengthExceeded(response, context, body.stream === true, modelGatewayErrorMessages.model_request_context_exceeded);
+          return;
+        }
+        if (context.tokenEstimate?.imageCount) {
+          this.options.logger.info({
+            ...requestLogFields(context), outputBudget: body.max_output_tokens,
+          }, "multimodal model request budgeted");
+        }
       }
       if (claude) {
         await this.forwardClaudeMessages(authorizedLease, lease.model, body, response, upstreamAbort, context, masker);
@@ -1741,6 +1768,21 @@ export class ModelGateway implements ModelGatewayRuntime {
         body,
         masker,
       );
+    } catch (error) {
+      // The SDK talks to our own Responses endpoint. Only propagate known
+      // gateway codes through the outer V4 transport.
+      if (aiSdkLanguageModel && APICallError.isInstance(error) && error.statusCode) {
+        const code = readModelGatewayFailure(error.data) ??
+          (error.responseBody && readModelGatewayFailure(parseJsonObject(error.responseBody)));
+        if (code) throw new GatewayHttpError(error.statusCode, code);
+      }
+      const failure = error instanceof ModelRequestImageError || error instanceof ModelRequestImageTimeoutError
+        ? imageRequestFailure(error) : error;
+      if (!countOnly && !aiSdkLanguageModel && failure instanceof GatewayHttpError && lease.onHarnessFailure) {
+        const code = readModelGatewayFailure(failure);
+        if (code) await lease.onHarnessFailure(code);
+      }
+      throw failure;
     } finally {
       lease.claudeLifetime?.signal.removeEventListener("abort", abortOnRelease);
       request.off("aborted", abortOnRequest);
@@ -2437,16 +2479,10 @@ export class ModelGateway implements ModelGatewayRuntime {
       if (error instanceof ModelRequestBodyTooLargeError) {
         throw new GatewayHttpError(413, "request_body_too_large");
       }
-      const timeout = error instanceof ModelRequestImageTimeoutError;
-      if (!timeout && !(error instanceof ModelRequestImageError)) throw error;
-      const failure = timeout
-        ? new GatewayHttpError(error.bodyTooLarge ? 413 : 422, "model_request_image_timeout")
-        : new GatewayHttpError(400, "model_request_image_invalid");
-      this.options.logger.warn(
-        { ...requestLogFields(context), failureCode: failure.code },
-        "model request image preparation failed",
-      );
-      throw failure;
+      if (error instanceof ModelRequestImageError || error instanceof ModelRequestImageTimeoutError) {
+        throw imageRequestFailure(error);
+      }
+      throw error;
     }
   }
 
@@ -2515,6 +2551,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         protocolMode: lease.protocolMode,
         upstreamStatus: upstream.status,
         model: lease.model,
+        rejectionStage: "upstream",
         failureCode,
         upstreamRequestId: context.claudeMessages ? undefined :
           upstream.headers.get("x-request-id") ?? upstream.headers.get("request-id"),
@@ -2524,34 +2561,12 @@ export class ModelGateway implements ModelGatewayRuntime {
       },
       "model provider request failed",
     );
-    if (context.claudeMessages) throw new GatewayHttpError(contextLengthExceeded ? 400 : statusCode, failureCode);
     if (contextLengthExceeded) {
-      if (streamRequested) {
-        beginSseResponse(response);
-        await writeSseEvent(response, "response.failed", {
-          type: "response.failed",
-          sequence_number: 0,
-          response: {
-            status: "failed",
-            error: {
-              type: "invalid_request_error",
-              code: CONTEXT_LENGTH_EXCEEDED,
-              message: CONTEXT_LENGTH_EXCEEDED_MESSAGE,
-            },
-          },
-        });
-        response.end();
-      } else {
-        writeJson(response, 400, {
-          error: {
-            type: "invalid_request_error",
-            code: CONTEXT_LENGTH_EXCEEDED,
-            message: CONTEXT_LENGTH_EXCEEDED_MESSAGE,
-          },
-        });
-      }
+      await lease.onHarnessFailure?.(CONTEXT_LENGTH_EXCEEDED);
+      await writeContextLengthExceeded(response, context, streamRequested, modelGatewayErrorMessages[CONTEXT_LENGTH_EXCEEDED]);
       return true;
     }
+    if (context.claudeMessages) throw new GatewayHttpError(statusCode, failureCode);
     if (gatewaySpendLimit) {
       writeJson(response, statusCode, { error: gatewaySpendLimit });
       return true;
@@ -2566,10 +2581,19 @@ export class ModelGateway implements ModelGatewayRuntime {
     context: ModelGatewayRequestContext,
     eventType = stringValue(payload.type),
   ): Promise<void> {
-    if (!observesHarness(lease) || !isRecord(payload.response)) return;
-    if (eventType === "response.completed" || eventType === "response.incomplete" ||
-        (eventType === "response.failed" && readProviderTokenUsage(payload.response))) {
+    if (!observesHarness(lease)) return;
+    if (isRecord(payload.response) && (eventType === "response.completed" || eventType === "response.incomplete" ||
+        (eventType === "response.failed" && readProviderTokenUsage(payload.response)))) {
       await this.captureHarnessUsage(lease, requestBody, payload.response, context, eventType);
+    }
+    if ((eventType === "response.failed" || eventType === "error") && isContextLengthExceededError(payload)) {
+      this.options.logger.warn({
+        ...requestLogFields(context), failureCode: CONTEXT_LENGTH_EXCEEDED, rejectionStage: "upstream_stream",
+      }, "model provider stream exceeded context");
+      if (context.claudeMessages) throw new GatewayHttpError(400, CONTEXT_LENGTH_EXCEEDED);
+      await lease.onHarnessFailure?.(CONTEXT_LENGTH_EXCEEDED);
+      const target = isRecord(payload.response) ? payload.response : payload;
+      if (isRecord(target.error)) target.error.message = modelGatewayErrorMessages[CONTEXT_LENGTH_EXCEEDED];
     }
   }
 
@@ -2595,7 +2619,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     await lease.onHarnessFinish?.(finish);
     if (!lease.onHarnessUsage) return;
     const providerUsage = readProviderTokenUsage(completedResponse);
-    const tokenUsage = providerUsage ?? estimateTokenUsage(requestBody, completedResponse);
+    const tokenUsage = providerUsage ?? await estimateTokenUsage(requestBody, completedResponse, lease, context.tokenEstimate);
     await lease.onHarnessUsage({
       request_id: context.requestId,
       model: lease.model,
@@ -2652,7 +2676,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (!this.options.onMemoryUsage) return;
     const providerUsage = readProviderTokenUsage(completedResponse);
     const tokenUsage =
-      providerUsage ?? estimateTokenUsage(requestBody, completedResponse);
+      providerUsage ?? await estimateTokenUsage(requestBody, completedResponse, lease, context.tokenEstimate);
     try {
       await this.options.onMemoryUsage({
         request_id: randomUUID(),
@@ -2677,6 +2701,13 @@ export class ModelGateway implements ModelGatewayRuntime {
     }
   }
 
+  private logPreparationFailure(context: ModelGatewayRequestContext, code: string): void {
+    this.options.logger.warn({
+      ...requestLogFields(context), failureCode: code,
+      rejectionStage: code === "request_body_too_large" ? "request_size" : "image_processing",
+    }, "model request preparation failed");
+  }
+
   private handleRequestFailure(
     response: ServerResponse,
     error: unknown,
@@ -2690,6 +2721,9 @@ export class ModelGateway implements ModelGatewayRuntime {
     let code = "model_gateway_error";
     if (known) code = error.code;
     else if (timedOut) code = "model_provider_timeout";
+    if (code === "request_body_too_large" || code === "model_request_image_invalid" || code === "model_request_image_timeout") {
+      this.logPreparationFailure(context, code);
+    }
     if (!known) {
       this.options.logger.error(
         {
@@ -2701,8 +2735,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       );
     }
     if (context.claudeMessages) {
-      const message = code === CONTEXT_LENGTH_EXCEEDED ? CONTEXT_LENGTH_EXCEEDED_MESSAGE : publicErrorMessage(code);
-      const failure = claudeError(statusCode, code, message, context.requestId);
+      const failure = claudeError(statusCode, code, publicErrorMessage(code), context.requestId);
       if (!response.headersSent) writeJson(response, statusCode, failure);
       else if (!response.writableEnded && !response.destroyed) {
         response.end(`event: error\ndata: ${JSON.stringify(failure)}\n\n`);
@@ -2841,12 +2874,18 @@ function applyTurnCorrelation(
   context.codexTurnId = correlation.codexTurnId;
 }
 
+function modelLogFields(lease: ModelGatewayLeaseInput) {
+  return { model: lease.model, harness: lease.harness ?? "codex", contextWindow: lease.modelContextWindow ?? null };
+}
+
 function requestLogFields(context: ModelGatewayRequestContext): JsonObject {
   const latestCorrelation = context.leaseTurnCorrelation?.current ?? null;
   const latestMatchesRequest =
     latestCorrelation !== null &&
     (context.turnId === null || latestCorrelation.turnId === context.turnId);
   return {
+    ...context.modelInfo,
+    ...context.tokenEstimate,
     requestId: context.requestId,
     conversationId: context.conversationId,
     turnId: context.turnId ?? latestCorrelation?.turnId ?? null,
@@ -3254,6 +3293,31 @@ async function writeCompletedResponseAsSse(
   response.end();
 }
 
+function imageRequestFailure(error: ModelRequestImageError | ModelRequestImageTimeoutError): GatewayHttpError {
+  return error instanceof ModelRequestImageTimeoutError
+    ? new GatewayHttpError(error.bodyTooLarge ? 413 : 422, "model_request_image_timeout")
+    : new GatewayHttpError(400, "model_request_image_invalid");
+}
+
+async function writeContextLengthExceeded(
+  response: ServerResponse, context: ModelGatewayRequestContext, stream: boolean, message: string,
+): Promise<void> {
+  if (context.claudeMessages) {
+    writeJson(response, 400, claudeError(400, CONTEXT_LENGTH_EXCEEDED, message, context.requestId));
+    return;
+  }
+  const error = { type: "invalid_request_error", code: CONTEXT_LENGTH_EXCEEDED, message };
+  if (!stream) {
+    writeJson(response, 400, { error });
+    return;
+  }
+  beginSseResponse(response);
+  await writeSseEvent(response, "response.failed", {
+    type: "response.failed", sequence_number: 0, response: { status: "failed", error },
+  });
+  response.end();
+}
+
 function writeJson(
   response: ServerResponse,
   statusCode: number,
@@ -3496,14 +3560,16 @@ function readProviderTokenUsage(
   };
 }
 
-function estimateTokenUsage(
+async function estimateTokenUsage(
   requestBody: JsonObject,
   response: JsonObject,
-): RunnerMemoryUsageCapture["token_usage"] {
-  const inputTokens = estimateSerializedTokens(requestBody);
-  const outputTokens = estimateSerializedTokens(
-    response.output ?? response.output_text ?? "",
-  );
+  lease: ModelGatewayLeaseInput,
+  estimate?: ModelTokenEstimate,
+): Promise<RunnerMemoryUsageCapture["token_usage"]> {
+  const input = estimate ?? await estimateModelTokens(serializeModelContent(requestBody), lease, { metering: true });
+  const inputTokens = input.totalTokens;
+  const output = serializeModelContent(response.output ?? response.output_text ?? "");
+  const outputTokens = (await estimateModelTokens(output, lease, { metering: true })).totalTokens;
   return {
     total_tokens: inputTokens + outputTokens,
     input_tokens: inputTokens,
@@ -3519,40 +3585,34 @@ function observesHarness(lease: ModelGatewayLeaseInput): boolean {
 
 /** Budget the final request, including history, tool schemas and previous results.
  * Do not treat the reasoning effort or the compaction threshold as an output limit. */
-function applyOutputBudget(body: JsonObject, lease: ModelGatewayLeaseInput): void {
+async function applyOutputBudget(
+  body: JsonObject, lease: ModelGatewayLeaseInput, signal: AbortSignal, context: ModelGatewayRequestContext,
+): Promise<boolean> {
   const declared = lease.maxOutputTokens;
   const requested = tokenCount(body.max_output_tokens);
   // Pi and DSH require a numeric SDK ceiling even for an unknown model. Never
   // forward their placeholder as a provider capability or an artificial cap.
   const managed = lease.harness === "pi" || lease.harness === "dsh";
-  if (managed && declared === undefined) {
-    delete body.max_output_tokens;
-    return;
-  }
+  if (managed && declared === undefined) delete body.max_output_tokens;
   const ceiling = managed ? declared : Math.min(declared ?? Infinity, requested || Infinity);
-  if (ceiling === undefined || !Number.isFinite(ceiling)) return;
   const window = lease.modelContextWindow;
-  let budget = ceiling;
+  let budget = Number.isFinite(ceiling) ? ceiling : undefined;
   if (window) {
     // A token has at least one byte. Skip tokenization for requests guaranteed
     // to fit even under that conservative upper bound.
-    const serialized = JSON.stringify(body);
-    if (Buffer.byteLength(serialized) + budget > window) {
-      const remaining = window - estimateSerializedTokens(body);
-      if (remaining <= 0) throw new GatewayHttpError(400, "model_provider_invalid_request");
-      budget = Math.min(budget, remaining);
+    const content = serializeModelContent(body);
+    if (content.images.length || Buffer.byteLength(content.text) + (budget ?? 1) > window) {
+      const estimate = await estimateModelTokens(content, lease, { signal });
+      context.tokenEstimate = estimate;
+      const remaining = window - estimate.totalTokens;
+      if (remaining + estimate.uncertainImageTokens <= 0) return false;
+      // A file reference or an unknown visual tariff alone cannot establish
+      // overflow. Ask the provider with the smallest positive output budget.
+      if (budget !== undefined) budget = Math.min(budget, Math.max(1, remaining));
     }
   }
-  body.max_output_tokens = budget;
-}
-
-function estimateSerializedTokens(value: unknown): number {
-  const serialized = JSON.stringify(value) ?? "";
-  try {
-    return countTokens(serialized);
-  } catch {
-    return Math.ceil(serialized.length / 4);
-  }
+  if (budget !== undefined) body.max_output_tokens = budget;
+  return true;
 }
 
 function tokenCount(value: unknown): number | null {

@@ -24,6 +24,7 @@ import {
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import type { SensitiveDataRelay } from "../src/model-gateway/sensitive-data.js";
 import { parseSseStream } from "../src/model-gateway/sse.js";
+import { noisePng } from "./fixtures/model-image.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -503,6 +504,38 @@ describe("ModelGateway", () => {
       expect(onHarnessUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "model-a" }), "incomplete");
     },
   );
+
+  it("budgets the AI SDK v4 file prompt after normalization and preserves image errors through the inner request", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => new Response(
+      'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+    const gateway = await startGateway({ fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "sdk-file", revision: 1, harness: "ai-sdk",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "fixture",
+      protocolMode: "chat_completions_bridge", model: "vision", modelContextWindow: 8192, maxOutputTokens: 1024,
+      onHarnessUsage: async () => {},
+    });
+    const send = (data: string) => fetch(gateway.baseUrl + "/v4/ai/language-model", {
+      method: "POST",
+      headers: { authorization: "Bearer " + lease.token, "ai-language-model-id": "vision", "content-type": "application/json" },
+      body: JSON.stringify({ prompt: [{ role: "user", content: [
+        { type: "file", mediaType: "image/png", data: { type: "data", data } },
+      ] }] }),
+    });
+    const url = await noisePng(640, 496);
+    const response = await send(url.slice(url.indexOf(",") + 1));
+    expect(response.status).toBe(200);
+    expect((await readSse(response)).map(part => part.data.type)).toContain("text-delta");
+    const wire = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body));
+    expect(wire.messages[0].content[0]?.image_url?.url === url).toBe(true);
+    expect(wire.max_tokens).toBe(1024);
+    const invalid = await send("AAAA");
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: { code: "model_request_image_invalid" } });
+    expect(upstream).toHaveBeenCalledOnce();
+  });
 
   it("streams only explicit thought text through AI SDK without raw chunks or counting it as an answer", async () => {
     const upstream = vi.fn(async () => {
@@ -2241,6 +2274,43 @@ describe("ModelGateway", () => {
     await closeWebSocket(downstream.socket);
   });
 
+  it("estimates WebSocket memory usage only on missing provider usage without counting inline bytes", async () => {
+    const url = await noisePng(640, 496);
+    const inputs: JsonObject[] = [];
+    const upstream = await startWebSocketUpstream({
+      onConnection(socket) {
+        socket.on("message", data => {
+          inputs.push(parseWebSocketJson(data.toString()));
+          socket.send(JSON.stringify({ type: "response.completed", response: {
+            id: "resp-memory", status: "completed", output: [{ type: "output_image", image_url: url }],
+          } }));
+        });
+      },
+    });
+    const captures: RunnerMemoryUsageCapture[] = [];
+    const gateway = await startGateway({ onMemoryUsage: async capture => { captures.push(capture); } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "ws-image", revision: 1, upstreamBaseUrl: upstream.baseUrl + "/v1",
+      apiKey: "fixture", protocolMode: "responses_tool_compat", model: "generic-vision",
+    });
+    const downstream = await connectGatewayWebSocket(gateway, lease.token);
+    const event = nextWebSocketJson(downstream.socket);
+    downstream.socket.send(JSON.stringify({
+      type: "response.create", model: "generic-vision",
+      input: [{ role: "user", content: [{ type: "input_image", image_url: url }] }],
+      client_metadata: { "x-codex-turn-metadata": JSON.stringify({ request_kind: "memory" }) },
+    }));
+    expect(await event).toMatchObject({ type: "response.completed" });
+    await vi.waitFor(() => expect(captures).toHaveLength(1));
+    expect(inputs).toHaveLength(1);
+    expect(JSON.stringify(inputs).includes(url)).toBe(true);
+    expect(captures[0]?.measurement_method).toBe("estimated");
+    expect(captures[0]?.token_usage.input_tokens).toBeGreaterThan(400);
+    expect(captures[0]?.token_usage.output_tokens).toBeGreaterThan(400);
+    expect(captures[0]?.token_usage.total_tokens).toBeLessThan(3000);
+    await closeWebSocket(downstream.socket);
+  });
+
   it("records client_metadata memory usage only after a WebSocket completion event", async () => {
     let completeResponse: (() => void) | undefined;
     let upstreamRequestCount = 0;
@@ -3379,6 +3449,174 @@ describe("ModelGateway", () => {
     expect(requests[0]).not.toHaveProperty("max_output_tokens");
   });
 
+  it("budgets two 950 KB view_image results without tokenizing their Base64 or changing the request", { timeout: 20_000 }, async () => {
+    const urls = await Promise.all([noisePng(640, 496), noisePng(640, 509)]);
+    for (const url of urls) {
+      const size = Buffer.from(url.slice(url.indexOf(",") + 1), "base64").length;
+      expect(size).toBeGreaterThan(950_000);
+      expect(size).toBeLessThan(985_000);
+    }
+    const { logger, logs } = createCapturingLogger();
+    const captures: RunnerHarnessUsage[] = [];
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ id: "ok", status: "completed", output_text: "ready" }));
+    const gateway = await startGateway({ logger, fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "image-budget", revision: 1, model: "deepseek-flash",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "budget-provider-secret", protocolMode: "native_responses",
+      harness: "codex", toolPolicy: "harness-builtin", modelContextWindow: 1_048_576, maxOutputTokens: 393_216,
+      supportsImageInput: true, onHarnessUsage: async capture => { captures.push(capture); },
+    });
+    const input = urls.flatMap((image_url, index) => [
+      { type: "function_call", name: "view_image", call_id: "view-" + index, arguments: JSON.stringify({ path: index + ".png" }) },
+      { type: "function_call_output", call_id: "view-" + index, output: [
+        { type: "input_text", text: "private tool text" }, { type: "input_image", detail: "original", image_url },
+      ] },
+    ]);
+    const response = await requestGateway(gateway, lease.token, { model: "deepseek-flash", input });
+    expect({ status: response.status, forwarded: upstream.mock.calls.length }).toEqual({ status: 200, forwarded: 1 });
+    await response.text();
+    expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toEqual({ model: "deepseek-flash", input, max_output_tokens: 393_216 });
+    expect(captures[0]?.measurement_method).toBe("estimated");
+    expect(captures[0]?.token_usage.input_tokens).toBeGreaterThan(500);
+    expect(captures[0]?.token_usage.input_tokens).toBeLessThan(10_000);
+    expect(logs).toContainEqual(expect.objectContaining({
+      model: "deepseek-flash", harness: "codex", contextWindow: 1_048_576,
+      textTokens: expect.any(Number), imageCount: 2, imageTokens: expect.any(Number),
+    }));
+    expect(JSON.stringify(logs)).not.toMatch(/private tool text|budget-provider-secret|data:image/u);
+    expect(JSON.stringify(logs)).not.toContain(urls[0]?.slice(40, 130));
+  });
+
+  it.each([
+    ["codex", "native_responses"], ["ai-sdk", "responses_tool_compat"],
+    ["pi", "chat_completions_bridge"], ["dsh", "native_responses"],
+  ] as const)("counts each image occurrence across consecutive %s turns over %s and prefers real usage", async (harness, protocolMode) => {
+    const { logger, logs } = createCapturingLogger();
+    const urls = [await noisePng(640, 496), await noisePng(640, 509)];
+    const captures: RunnerHarnessUsage[] = [];
+    const upstream = vi.fn<typeof fetch>(async () => Response.json(protocolMode === "chat_completions_bridge"
+      ? { id: "chat", choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 99, completion_tokens: 2, total_tokens: 101 } }
+      : { id: "resp", status: "completed", output: [], usage: { input_tokens: 99, output_tokens: 2, total_tokens: 101 } }));
+    const gateway = await startGateway({ logger, fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "continued", revision: 1, harness, model: "generic-vision",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "fixture", protocolMode,
+      modelContextWindow: 8192, maxOutputTokens: 4096, onHarnessUsage: async capture => { captures.push(capture); },
+    });
+    const image = (index: number) => ({ type: "input_image", image_url: urls[index], detail: "high" });
+    const input: JsonObject[] = [{ role: "user", content: [image(0)] }];
+    for (const index of [0, 1, 2]) {
+      if (index) input.push(
+        { type: "function_call", name: "view_image", call_id: "call-" + index, arguments: "{}" },
+        { type: "function_call_output", call_id: "call-" + index, output: [image(1)] },
+        { role: "user", content: "continue" },
+      );
+      const response = await requestGateway(gateway, lease.token, { model: "generic-vision", input });
+      expect(response.status).toBe(200);
+      await response.text();
+      const wire = String(upstream.mock.calls[index]?.[1]?.body);
+      const budgetField = protocolMode === "chat_completions_bridge" ? "max_tokens" : "max_output_tokens";
+      expect(JSON.parse(wire)[budgetField]).toBe(4096);
+      expect(wire.split(urls[0] ?? "").length - 1).toBe(1);
+      expect(wire.split(urls[1] ?? "").length - 1).toBe(index);
+      expect(captures[index]).toMatchObject({ measurement_method: "provider", token_usage: { input_tokens: 99, output_tokens: 2 } });
+      expect(logs).toContainEqual(expect.objectContaining({ harness, imageCount: index + 1 }));
+    }
+    expect(upstream).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([false, true])("signals native context overflow for oversized text without contacting the provider (stream=%s)", async stream => {
+    const { logger, logs } = createCapturingLogger();
+    const onHarnessFailure = vi.fn().mockResolvedValue(undefined);
+    const upstream = vi.fn<typeof fetch>();
+    const gateway = await startGateway({ fetch: upstream, logger });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "local-overflow", revision: 1, harness: "codex", model: "fixture-model",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "fixture-secret", protocolMode: "native_responses",
+      modelContextWindow: 512, maxOutputTokens: 256, onHarnessUsage: async () => {}, onHarnessFailure,
+    });
+    const response = await requestGateway(gateway, lease.token, {
+      model: "fixture-model", input: "continue", stream, tools: [{ type: "function", name: "test", description: "private-value ".repeat(600) }],
+    });
+    expect(response.status).toBe(stream ? 200 : 400);
+    const error = { code: "context_length_exceeded", type: "invalid_request_error", message: expect.stringContaining("not sent") };
+    if (stream) expect(await readSse(response)).toMatchObject([{ event: "response.failed", data: { response: { status: "failed", error } } }]);
+    else expect(await response.json()).toMatchObject({ error });
+    expect(onHarnessFailure).toHaveBeenCalledExactlyOnceWith("model_request_context_exceeded");
+    expect(upstream).not.toHaveBeenCalled();
+    expect(logs).toContainEqual(expect.objectContaining({
+      model: "fixture-model", harness: "codex", textTokens: expect.any(Number), imageCount: 0, imageTokens: 0,
+      contextWindow: 512, rejectionStage: "local_context_budget",
+    }));
+    expect(JSON.stringify(logs)).not.toMatch(/private-value|fixture-secret/);
+  });
+
+  it("enforces the context window even without a model output limit and counts special-token-like text literally", async () => {
+    const upstream = vi.fn<typeof fetch>();
+    const gateway = await startGateway({ fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "text-overflow", revision: 1, model: "model-a", harness: "pi",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "fixture", protocolMode: "native_responses",
+      modelContextWindow: 512, onHarnessUsage: async () => {},
+    });
+    const result = await requestGateway(gateway, lease.token, {
+      model: "model-a", max_output_tokens: 512, input: "<|endoftext|>" + "测试".repeat(650),
+    });
+    expect(result.status).toBe(400);
+    expect(await result.json()).toMatchObject({ error: { code: "context_length_exceeded" } });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("budgets a Chat image_url with low detail and preserves the original Chat image part", async () => {
+    const { logger, logs } = createCapturingLogger();
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({
+      id: "chat", choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+    }));
+    const gateway = await startGateway({ logger, fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "chat-images", revision: 1, harness: "pi", model: "gpt-4o",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "fixture", protocolMode: "chat_completions_bridge",
+      modelContextWindow: 512, maxOutputTokens: 500, onHarnessUsage: async () => {},
+    });
+    const part = { type: "image_url", image_url: { url: await noisePng(640, 496), detail: "low" } };
+    const result = await requestGateway(gateway, lease.token, { model: "gpt-4o", input: [{ role: "user", content: [part] }] });
+    expect(result.status).toBe(200);
+    await result.text();
+    const wire = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body));
+    expect(wire.messages[0].content[0]?.image_url?.url === part.image_url.url).toBe(true);
+    expect(wire.messages[0].content[0].image_url.detail).toBe("low");
+    expect(wire.max_tokens).toBeGreaterThan(250);
+    expect(wire.max_tokens).toBeLessThan(512 - 85);
+    expect(logs).toContainEqual(expect.objectContaining({ imageCount: 1, imageTokens: 85 }));
+  });
+
+  it("does not reject on unknown dimensions alone, but rejects confirmed overflow and malformed images locally", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ id: "ok", status: "completed", output: [] }));
+    const gateway = await startGateway({ fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "unknown-dimensions", revision: 1, harness: "codex", model: "gpt-4o",
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "fixture", protocolMode: "native_responses",
+      modelContextWindow: 512, maxOutputTokens: 256, onHarnessUsage: async () => {},
+    });
+    const send = (content: unknown[]) => requestGateway(gateway, lease.token, { model: "gpt-4o", input: [{ role: "user", content }] });
+    const refs = [{ type: "input_image", file_id: "file-fixture" }, { type: "input_image", image_url: "https://example.test/image.png" }];
+    const result = await send(refs);
+    expect(result.status).toBe(200);
+    await result.text();
+    const wire = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body));
+    expect(wire.input[0].content).toEqual(refs);
+    expect(wire.max_output_tokens).toBeGreaterThan(0);
+    expect(wire.max_output_tokens).toBeLessThanOrEqual(256);
+    const image = { type: "input_image", image_url: await noisePng(640, 496), detail: "high" };
+    const over = await send([image, image, ...refs]);
+    expect(over.status).toBe(400);
+    expect(await over.json()).toMatchObject({ error: { code: "context_length_exceeded" } });
+    const invalid = await send([{ ...image, image_url: "data:image/png;base64,AAAA" }]);
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: { code: "model_request_image_invalid" } });
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
   it("uses the model output limit and recalculates remaining context per request without changing reasoning", async () => {
     const requests: Record<string, unknown>[] = [];
     const gateway = await startGateway({ fetch: async (_, init) => {
@@ -3906,6 +4144,7 @@ describe("ModelGateway", () => {
     expect(handler).toHaveBeenCalledOnce();
     expect(logs.find(entry => entry.msg === "model provider request failed")).toMatchObject({
       upstreamStatus: status,
+      rejectionStage: "upstream",
       failureCode: code,
       model: "model-a",
     });
