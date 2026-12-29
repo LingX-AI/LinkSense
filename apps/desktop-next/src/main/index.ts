@@ -985,6 +985,19 @@ function createWindow(): void {
   win.webContents.on('will-redirect', (event, url) => {
     if (!isTrustedRendererUrl(url, process.env.ELECTRON_RENDERER_URL)) event.preventDefault()
   })
+  const contents = win.webContents
+  const previewSchemes = [projectFileScheme().scheme, artifactScheme().scheme]
+  const reportPreviewFailure = (url: string, mainFrame: boolean, retryable: boolean) => {
+    if (!mainFrame && !contents.isDestroyed() && previewSchemes.some(scheme => url.startsWith(`${scheme}://`))) {
+      contents.send(`file:preview-navigation-failed:${url}`, retryable)
+    }
+  }
+  contents.on('did-fail-load', (_event, code, _description, url, mainFrame) => {
+    if (code !== -3) reportPreviewFailure(url, mainFrame, true)
+  })
+  contents.on('did-frame-navigate', (_event, url, status, _statusText, mainFrame) => {
+    if (status >= 400) reportPreviewFailure(url, mainFrame, false)
+  })
   win.webContents.on('before-input-event', (event, input) => {
     if (browser.shortcut(input)) {
       event.preventDefault()

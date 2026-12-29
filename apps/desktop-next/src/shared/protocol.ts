@@ -566,6 +566,7 @@ export interface LinkSenseApi {
     reference: ProjectFileReference,
   ): Promise<ProjectFilePreview>
   inspectAttachment(taskId: string, path: string): Promise<ProjectFilePreview | null>
+  onFilePreviewNavigationFailed(url: string, callback: (retryable: boolean) => void): () => void
   openProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Enabled skills in the task workspace and local agent configuration. */

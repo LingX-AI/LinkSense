@@ -29,6 +29,7 @@ interface Props {
   onSelect: (key: string) => void
   onClose: (key: string) => void
   onOpen: (tab: WorkbenchTab) => void
+  onRetry: (tab: WorkbenchTab) => void
   onReveal: (tab: WorkbenchTab) => void
   onOpenPublished: (tab: WorkbenchTab) => void
   onRequestRevision?: (request: string) => void
@@ -48,6 +49,7 @@ export function WorkbenchPanel({
   onSelect,
   onClose,
   onOpen,
+  onRetry,
   onReveal,
   onOpenPublished,
   onRequestRevision,
@@ -174,7 +176,7 @@ export function WorkbenchPanel({
                     reviewScope={`local:${tab.taskId}`} onOpenFile={onOpenChangedFile} onAddReview={onRequestRevision} />
                 ) : tab.kind === 'artifact' ? (
                   <>
-                    <ArtifactPanel artifact={tab.preview} onOpen={() => onOpen(tab)} />
+                    <ArtifactPanel artifact={tab.preview} onOpen={() => onOpen(tab)} onRetry={() => onRetry(tab)} />
                     <PreviewRevisionActions
                       name={tab.preview.name}
                       localFile={tab}
@@ -184,7 +186,7 @@ export function WorkbenchPanel({
                   </>
                 ) : (
                   <>
-                    <ProjectFilePanel file={tab.preview} onOpen={() => onOpen(tab)} />
+                    <ProjectFilePanel file={tab.preview} onOpen={() => onOpen(tab)} onRetry={() => onRetry(tab)} />
                     <PreviewRevisionActions
                       name={tab.preview.relativePath}
                       localFile={tab}

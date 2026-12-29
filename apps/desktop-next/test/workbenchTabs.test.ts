@@ -11,6 +11,7 @@ import {
   emptyWorkbenchState,
   openWorkbenchTab,
   projectFileTab,
+  refreshOpenWorkbenchTab,
   tabsForTask,
   setWorkbenchVisibility,
 } from '../src/renderer/src/workbenchTabs.ts'
@@ -88,6 +89,26 @@ test('an older inspection cannot replace a newer preview, including its previous
   const tab = activeTabForTask(state, 'a')
   assert.equal(tab?.preview.renderedHtml, latest.renderedHtml)
   assert.deepEqual(tab?.previous, { renderedHtml: initial.renderedHtml })
+})
+
+test('a delayed retry refreshes its open tab without selecting or reopening it', () => {
+  const preview = file('report.html')
+  const report = projectFileTab('a', preview)
+  const summary = projectFileTab('a', file('summary.md'))
+  const state = openWorkbenchTab(openWorkbenchTab(emptyWorkbenchState(), report), summary)
+  const retried = projectFileTab('a', { ...preview, previewUrl: 'linksense-project-file://fresh/report.html' })
+
+  const refreshed = refreshOpenWorkbenchTab(state, report, retried)
+  assert.equal(activeTabForTask(refreshed, 'a'), summary)
+  assert.equal(refreshed.tabs[0].preview.previewUrl, retried.preview.previewUrl)
+
+  const hidden = setWorkbenchVisibility(state, 'a', false)
+  assert.equal(activeTabForTask(refreshOpenWorkbenchTab(hidden, report, retried), 'a'), null)
+
+  const closed = closeWorkbenchTab(state, report.key)
+  assert.equal(refreshOpenWorkbenchTab(closed, report, retried), closed)
+  const reopened = openWorkbenchTab(closed, projectFileTab('a', preview))
+  assert.equal(refreshOpenWorkbenchTab(reopened, report, retried), reopened)
 })
 
 test('a binary preview cannot be mistaken for a historic version of the live file', () => {

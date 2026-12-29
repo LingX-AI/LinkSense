@@ -107,11 +107,13 @@ import {
   changeWorkbenchTab,
   closeWorkbenchTab,
   openWorkbenchTab,
+  refreshOpenWorkbenchTab,
   projectFileTab,
   removeTaskWorkbenchTabs,
   selectedTabForTask,
   setWorkbenchVisibility,
   tabsForTask,
+  type WorkbenchTab,
 } from './workbenchTabs'
 import { useWorkspaceSplit } from './workspaceSplit'
 import {
@@ -1966,47 +1968,46 @@ export function App() {
   }, [taskId, draft, messages.length])
   const notice = coreExited ?? error
 
-  const previewArtifact = useCallback(async (reference: ArtifactReference) => {
-    if (!taskId) return
+  const updateFilePreview = useCallback((tab: WorkbenchTab, target: number | WorkbenchTab) => {
+    if (typeof target !== 'number') {
+      setWorkbench(current => refreshOpenWorkbenchTab(current, target, tab))
+      return
+    }
+    browser.deactivate()
+    setWorkbench(current => openWorkbenchTab(current, tab, target === previewRequestSequence.current))
+  }, [browser.deactivate, setWorkbench])
+
+  const previewArtifact = useCallback(async (reference: ArtifactReference, retryTab?: WorkbenchTab) => {
+    const openingTaskId = retryTab?.taskId ?? taskId
+    if (!openingTaskId) return
     if (!reference.path) {
       if (reference.url) await browser.open(reference.url).catch(fail)
       return
     }
-    const openingTaskId = taskId
-    const sequence = ++previewRequestSequence.current
+    const target = retryTab ?? ++previewRequestSequence.current
     try {
       const preview = await window.linksense.inspectArtifact(openingTaskId, reference)
-      browser.deactivate()
-      setWorkbench((current) => openWorkbenchTab(
-        current,
-        artifactTab(openingTaskId, preview),
-        sequence === previewRequestSequence.current,
-      ))
+      updateFilePreview(artifactTab(openingTaskId, preview), target)
     } catch (err) {
-      fail(err)
+      if (!retryTab || activeTabForTask(appWorkbenchStore.getState(), taskRef.current) === retryTab) fail(err)
     }
-  }, [browser.deactivate, browser.open, fail, taskId])
+  }, [browser.open, fail, taskId, updateFilePreview])
 
-  const previewProjectFile = useCallback(async (reference: ProjectFileReference) => {
-    if (!taskId) return
-    const openingTaskId = taskId
-    const sequence = ++previewRequestSequence.current
+  const previewProjectFile = useCallback(async (reference: ProjectFileReference, retryTab?: WorkbenchTab) => {
+    const openingTaskId = retryTab?.taskId ?? taskId
+    if (!openingTaskId) return
+    const target = retryTab ?? ++previewRequestSequence.current
     try {
       const preview = reference.attachment
         ? await window.linksense.inspectAttachment(openingTaskId, reference.path)
         : await window.linksense.inspectProjectFile(openingTaskId, reference)
-      if (!preview) return
-      browser.deactivate()
-      setWorkbench((current) => openWorkbenchTab(
-        current,
-        projectFileTab(openingTaskId, preview),
-        sequence === previewRequestSequence.current,
-      ))
+      if (preview) updateFilePreview(projectFileTab(openingTaskId, preview), target)
     } catch (err) {
+      if (retryTab && activeTabForTask(appWorkbenchStore.getState(), taskRef.current) !== retryTab) return
       if (reference.attachment) setError(t('chat.message.attachmentPreviewUnavailable'))
       else fail(err)
     }
-  }, [browser.deactivate, fail, t, taskId])
+  }, [fail, t, taskId, updateFilePreview])
 
   useEffect(() => {
     if (!taskId) return
@@ -2963,6 +2964,15 @@ export function App() {
                             ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
                             : window.linksense.openProjectFile(tab.taskId, tab.preview)
                           void operation.catch(fail)
+                        }}
+                        onRetry={(tab) => {
+                          if (tab.kind === 'artifact') {
+                            const { path, artifactId, sourceUrl, title, version } = tab.preview
+                            void previewArtifact({ path, id: artifactId, url: sourceUrl, title, version }, tab)
+                          } else {
+                            const { path, line, column, attachment } = tab.preview
+                            void previewProjectFile({ path, line, column, attachment }, tab)
+                          }
                         }}
                         onReveal={(tab) => {
                           const operation = tab.kind === 'artifact'

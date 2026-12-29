@@ -52,6 +52,7 @@ function Preview() {
         onSelect={key => setState(s => activateWorkbenchTab(s, key))}
         onClose={key => setState(s => closeWorkbenchTab(s, key))}
         onOpen={tab => setAction(`Open ${tab.label}`)}
+        onRetry={tab => setAction(`Retry ${tab.label}`)}
         onReveal={tab => setAction(`Reveal ${tab.label}`)}
         onOpenPublished={() => setAction('Published')} /> : <p>No open files</p>}
     </div>

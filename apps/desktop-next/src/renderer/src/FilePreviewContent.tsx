@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Highlight, themes } from 'prism-react-renderer'
 import Markdown from 'react-markdown'
@@ -21,6 +21,7 @@ interface Props extends PreviewData {
   column?: number
   trustedArtifact?: boolean
   onOpen: () => void
+  onRetry: () => void
 }
 
 function docxDocument(content: string): string {
@@ -86,6 +87,62 @@ function SourcePreview({
   )
 }
 
+type HtmlPreviewStatus = 'loading' | 'ready' | 'slow' | 'failed'
+
+function HtmlPreview({ name, previewUrl, trustedArtifact, onRetry }: Pick<Props, 'name' | 'previewUrl' | 'trustedArtifact' | 'onRetry'>) {
+  const { t } = useTranslation()
+  const [{ retried, status }, setNavigation] = useState<{ retried: boolean; status: HtmlPreviewStatus }>({
+    retried: false, status: 'loading',
+  })
+  const url = retried ? new URL('?retry=1', previewUrl).href : previewUrl
+
+  useLayoutEffect(() => {
+    // Chromium also fires iframe load for an error page. Use the native navigation result for failures.
+    const unsubscribe = window.linksense.onFilePreviewNavigationFailed(url, retryable => {
+      setNavigation(current => {
+        if (current.retried !== retried) return current
+        if (retryable && !retried) return { retried: true, status: 'loading' }
+        return { retried, status: 'failed' }
+      })
+    })
+    const timer = window.setTimeout(() => {
+      setNavigation(current => current.retried === retried && current.status === 'loading'
+        ? { retried, status: 'slow' } : current)
+    }, 6_000)
+    return () => {
+      unsubscribe()
+      window.clearTimeout(timer)
+    }
+  }, [retried, url])
+
+  return (
+    <div className="workbench-content file-preview-frame flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
+      {status !== 'ready' && (
+        <div className="flex flex-wrap items-center justify-center gap-2 p-2 text-xs text-muted">
+          <span role={status === 'failed' ? 'alert' : 'status'}>
+            {t(status === 'failed' ? 'filePreview.unavailableTitle' : 'filePreview.preparing')}
+          </span>
+          {(status === 'failed' || status === 'slow') && (
+            <Button type="button" variant="ghost" onClick={onRetry}>{t('cloud.list.retry')}</Button>
+          )}
+        </div>
+      )}
+      <iframe
+        key={url}
+        className="min-h-0 w-full flex-1 border-0 bg-white"
+        src={url}
+        aria-label={name}
+        hidden={status === 'failed'}
+        onLoad={() => setNavigation(current => current.retried === retried && current.status !== 'failed'
+          ? { retried, status: 'ready' } : current)}
+        sandbox={trustedArtifact
+          ? 'allow-scripts allow-forms allow-modals allow-popups allow-same-origin'
+          : 'allow-same-origin'}
+      />
+    </div>
+  )
+}
+
 export function FilePreviewContent(props: Props) {
   const { t } = useTranslation()
   const kind = filePreviewKind(props.extension, props.content !== null, Boolean(props.renderedHtml))
@@ -110,18 +167,7 @@ export function FilePreviewContent(props: Props) {
   }
 
   if (kind === 'html') {
-    return (
-      <div className="workbench-content file-preview-frame flex-1 min-h-0 overflow-auto flex overflow-hidden bg-[color-mix(in_srgb,var(--text)_2%,var(--bg))]">
-        <iframe
-          className="w-full h-full border-0 bg-white"
-          src={props.previewUrl}
-          aria-label={props.name}
-          sandbox={props.trustedArtifact
-            ? 'allow-scripts allow-forms allow-modals allow-popups allow-same-origin'
-            : 'allow-same-origin'}
-        />
-      </div>
-    )
+    return <HtmlPreview key={props.previewUrl} {...props} />
   }
 
   if (kind === 'pdf') {

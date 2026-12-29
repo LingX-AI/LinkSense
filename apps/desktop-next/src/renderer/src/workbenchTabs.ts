@@ -140,6 +140,18 @@ export function openWorkbenchTab<Tab extends WorkbenchTabBase>(
   }
 }
 
+export function refreshOpenWorkbenchTab<Tab extends WorkbenchTabBase>(
+  state: WorkbenchState<Tab>,
+  original: Tab,
+  updated: Tab,
+): WorkbenchState<Tab> {
+  const index = state.tabs.indexOf(original)
+  if (index < 0) return state
+  const tabs = state.tabs.slice()
+  tabs[index] = refreshTab(original, { ...updated, key: original.key }, true)
+  return { ...state, tabs }
+}
+
 export function activateWorkbenchTab<Tab extends WorkbenchTabBase>(state: WorkbenchState<Tab>, key: string): WorkbenchState<Tab> {
   const tab = state.tabs.find((candidate) => candidate.key === key)
   if (!tab) return state

@@ -266,7 +266,10 @@ try {
   const report = join(cwd, reportName)
   await writeFile(report, '# Rendered report\n\n| Item | Value |\n| --- | --- |\n| Test | OK |\n\n[Code](answer.ts:2)\n\n[HTML](preview.html)')
   await writeFile(join(cwd, 'answer.ts'), 'export const first = 1\nexport const second = 2\n')
-  await writeFile(join(cwd, 'preview.html'), '<!doctype html><h1>Rendered HTML</h1><script>document.body.dataset.unsafe="yes"</script>')
+  const htmlPath = join(cwd, 'preview.html')
+  const htmlSource = '<!doctype html><link rel="stylesheet" href="preview.css"><h1>Rendered HTML</h1><script>document.body.dataset.unsafe="yes"</script>'
+  await writeFile(htmlPath, htmlSource)
+  await writeFile(join(cwd, 'preview.css'), 'h1 { color: rgb(16, 96, 48); }')
   const sheet = price => workbook('<worksheet><sheetData><row><c r="A1"><v>' + price + '</v></c></row></sheetData></worksheet>')
   await writeFile(join(cwd, 'quotes.xlsx'), await sheet(428))
   await writeFile(join(cwd, 'suppliers.csv'), 'supplier,price\nA,500\nB,428')
@@ -431,10 +434,67 @@ try {
   await page.getByRole('link', { name: 'Code', exact: true }).click()
   await page.locator('.project-file-line.is-target[data-line="2"]').waitFor()
   assert.equal(await page.getByRole('tab').count(), 2)
-  await page.getByRole('tab', { name: reportName, exact: true }).click()
-  await page.getByRole('link', { name: 'HTML', exact: true }).click()
-  await page.frameLocator('iframe[aria-label="preview.html"]').getByRole('heading', { name: 'Rendered HTML' }).waitFor()
-  assert.equal(await page.frameLocator('iframe[aria-label="preview.html"]').locator('body').getAttribute('data-unsafe'), null)
+  const openHtml = async () => {
+    await page.getByRole('tab', { name: reportName, exact: true }).click()
+    await page.getByRole('link', { name: 'HTML', exact: true }).click()
+  }
+  const injectHtmlFault = (remaining, pause = false) => app.evaluate(({ session }, fault) => {
+    session.defaultSession.webRequest.onBeforeRequest(
+      { urls: ['linksense-project-file://*/*'] },
+      ({ resourceType, url }, reply) => {
+        if (resourceType !== 'subFrame' || !url.includes('/preview.html') || fault.remaining === 0) return reply({})
+        fault.remaining--
+        if (fault.pause) globalThis.resumeHtmlPreview = () => reply({})
+        else reply({ cancel: true })
+      },
+    )
+  }, { remaining, pause })
+  const htmlFrame = page.locator('iframe[aria-label="preview.html"]')
+  const htmlHeading = htmlFrame.contentFrame().getByRole('heading', { name: 'Rendered HTML' })
+  const htmlBody = htmlFrame.contentFrame().locator('body')
+  const retryHtml = page.locator('.workbench-panel').getByRole('button', { name: 'Retry', exact: true })
+  await injectHtmlFault(1)
+  await openHtml()
+  await htmlHeading.waitFor()
+  assert.match(await htmlFrame.getAttribute('src'), /\?retry=1$/)
+  assert.equal(await htmlBody.getAttribute('data-unsafe'), null)
+  assert.equal(await htmlHeading.evaluate(heading => getComputedStyle(heading).color), 'rgb(16, 96, 48)')
+
+  await injectHtmlFault(2)
+  await openHtml()
+  await page.locator('.workbench-panel').getByRole('alert').filter({ hasText: 'Preview unavailable' }).waitFor()
+  const failedToken = new URL(await htmlFrame.getAttribute('src')).hostname
+  await retryHtml.click()
+  await htmlHeading.waitFor()
+  assert.notEqual(new URL(await htmlFrame.getAttribute('src')).hostname, failedToken)
+
+  await injectHtmlFault(1, true)
+  await openHtml()
+  await retryHtml.waitFor()
+  await page.getByRole('tab', { name: 'answer.ts', exact: true }).click()
+  await retryHtml.waitFor({ state: 'hidden' })
+  await page.getByRole('tab', { name: 'preview.html', exact: true }).click()
+  await retryHtml.waitFor()
+  await app.evaluate(() => { globalThis.resumeHtmlPreview() })
+  await htmlHeading.waitFor()
+  await retryHtml.waitFor({ state: 'hidden' })
+  await app.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null))
+
+  const previousHtmlUrl = await htmlFrame.getAttribute('src')
+  await writeFile(htmlPath, '')
+  await openHtml()
+  await page.waitForFunction(previous => {
+    const current = document.querySelector('iframe[aria-label="preview.html"]')?.getAttribute('src')
+    return current && current !== previous
+  }, previousHtmlUrl)
+  const emptyFrame = await (await htmlFrame.elementHandle()).contentFrame()
+  await emptyFrame.waitForURL(await htmlFrame.getAttribute('src'))
+  assert.equal((await htmlBody.textContent()).trim(), '')
+  assert.equal(await retryHtml.count(), 0)
+  await writeFile(htmlPath, htmlSource)
+  await openHtml()
+  await htmlHeading.waitFor()
+  console.log('HTML navigation retry, slow recovery, empty file, relative CSS and sandbox verified')
   assert.equal(await page.getByRole('tab').count(), 3)
   if (process.argv.includes('--narrow')) {
     const narrowLayout = await page.locator('.workspace-shell').evaluate(workspace => {

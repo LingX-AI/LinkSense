@@ -703,10 +703,10 @@ export function CloudWorkspace({
     }
   }, [])
 
-  const openCloudFile = useCallback((file: LinkSenseCloudFile) => {
+  const openCloudFile = useCallback((file: LinkSenseCloudFile, retry = false) => {
     if (!cloudFileReference(file) || file.conversation_id !== selectedRef.current) return
     browser.deactivate()
-    setPreviewTabs(current => openCloudFileTab(current, file, failedPreviewFile))
+    setPreviewTabs(current => openCloudFileTab(current, file, retry ? file : failedPreviewFile))
   }, [browser.deactivate, failedPreviewFile])
 
   const openCloudChanges = (messageId: string | undefined, path: string | undefined, trigger: HTMLButtonElement) => {
@@ -1846,7 +1846,7 @@ export function CloudWorkspace({
               onSelectTab={key => setPreviewTabs(current => activateWorkbenchTab(current, key))}
               onCloseTab={closeCloudPreviewTab}
               onSave={saveCloudFile}
-              onRetry={openCloudFile}
+              onRetry={file => openCloudFile(file, true)}
             />
           )}
         </div>

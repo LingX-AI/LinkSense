@@ -243,6 +243,13 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('file:inspect-attachment', taskId, path)
   },
 
+  onFilePreviewNavigationFailed(url, callback) {
+    const channel = `file:preview-navigation-failed:${url}`
+    const listener = (_event: Electron.IpcRendererEvent, retryable: boolean) => callback(retryable)
+    ipcRenderer.on(channel, listener)
+    return () => { ipcRenderer.off(channel, listener) }
+  },
+
   openProjectFile(taskId, reference) {
     return ipcRenderer.invoke('file:open', taskId, reference) as Promise<void>
   },

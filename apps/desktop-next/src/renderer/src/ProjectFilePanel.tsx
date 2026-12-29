@@ -1,7 +1,7 @@
 import type { ProjectFilePreview } from '../../shared/protocol'
 import { FilePreviewContent } from './FilePreviewContent'
 
-export function ProjectFilePanel({ file, onOpen }: { file: ProjectFilePreview; onOpen: () => void }) {
+export function ProjectFilePanel({ file, onOpen, onRetry }: { file: ProjectFilePreview; onOpen: () => void; onRetry: () => void }) {
   return (
     <FilePreviewContent
       name={file.name}
@@ -14,6 +14,7 @@ export function ProjectFilePanel({ file, onOpen }: { file: ProjectFilePreview; o
       line={file.line}
       column={file.column}
       onOpen={onOpen}
+      onRetry={onRetry}
     />
   )
 }

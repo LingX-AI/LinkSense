@@ -1,7 +1,7 @@
 import type { ArtifactPreview } from '../../shared/protocol'
 import { FilePreviewContent } from './FilePreviewContent'
 
-export function ArtifactPanel({ artifact, onOpen }: { artifact: ArtifactPreview; onOpen: () => void }) {
+export function ArtifactPanel({ artifact, onOpen, onRetry }: { artifact: ArtifactPreview; onOpen: () => void; onRetry: () => void }) {
   return (
     <FilePreviewContent
       name={artifact.name}
@@ -13,6 +13,7 @@ export function ArtifactPanel({ artifact, onOpen }: { artifact: ArtifactPreview;
       truncated={artifact.truncated}
       trustedArtifact
       onOpen={onOpen}
+      onRetry={onRetry}
     />
   )
 }

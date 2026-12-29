@@ -115,6 +115,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
           truncated={preview.truncated}
           trustedArtifact={file.kind === 'artifact'}
           onOpen={() => void save()}
+          onRetry={() => onRetry(file)}
         />
       )}
       {preview && !loading && !error && (
