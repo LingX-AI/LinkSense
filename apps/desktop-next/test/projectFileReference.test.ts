@@ -8,6 +8,7 @@ import {
   inlineFileReference,
   markdownFileReference,
   messageFileMentions,
+  rehypeMessageMentions,
 } from '../src/renderer/src/fileReferencePresentation.ts'
 import {
   inspectProjectFile,
@@ -77,6 +78,20 @@ test('sent file mentions preserve exact paths, surrounding text, and ordinary at
     ] },
     { from: text.indexOf('@' + path), candidates: [{ path, to: text.indexOf('@' + path) + path.length + 1 }] },
   ])
+})
+
+test('returned Markdown shares the 20-mention budget across paragraphs and ignores links and code', () => {
+  const transform = rehypeMessageMentions()
+  const paragraph = (tagName: string, value: string) => ({
+    type: 'element' as const, tagName, properties: {}, children: [{ type: 'text' as const, value }],
+  })
+  const untouched = ['a', 'code', 'pre'].map(tag => paragraph(tag, '@doc.md'))
+  const tree = { children: [
+    ...untouched, paragraph('strong', '@doc.md '.repeat(19)), paragraph('li', '@next.md @extra.md'), paragraph('p', '@last.md'),
+  ] }
+  transform(tree)
+  assert.deepEqual(tree.children.map(node => node.children[0].type), ['text', 'text', 'text', 'element', 'element', 'text'])
+  assert.equal(messageFileMentions('@next.md @extra.md', 1).length, 1)
 })
 
 test('sent file mentions do not offer traversal, URLs, absolute paths or folder references', () => {

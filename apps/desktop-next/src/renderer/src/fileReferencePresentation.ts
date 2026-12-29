@@ -1,3 +1,4 @@
+import type { ExtraProps } from 'react-markdown'
 import type { ProjectFileReference } from '../../shared/protocol'
 import { workspacePath } from '../../shared/project-mentions.ts'
 
@@ -82,12 +83,14 @@ export interface MessageFileMention {
   candidates: { path: string; to: number }[]
 }
 
-export function messageFileMentions(text: string): MessageFileMention[] {
+const messageFileMentionLimit = 20
+
+export function messageFileMentions(text: string, limit = messageFileMentionLimit): MessageFileMention[] {
   const mentions: MessageFileMention[] = []
   for (const marker of text.matchAll(/(^|[\s(["'“‘（「《])@/gu)) {
     // Resolve a bounded set of paths from plain-text history. Try longer paths
     // first because a file selected in the picker can contain spaces.
-    if (mentions.length === 20) break
+    if (mentions.length >= limit) break
     const from = marker.index + marker[1].length
     const leadingPath = text.slice(from + 1, from + 513)
       .split(/[\p{Cc},;!?()[\]{}"<>\x60，。；！？（）「」《》“”‘’：]| +@/u, 1)[0]
@@ -105,4 +108,25 @@ export function messageFileMentions(text: string): MessageFileMention[] {
     if (candidates.length) mentions.push({ from, candidates })
   }
   return mentions
+}
+
+type MarkdownElement = NonNullable<ExtraProps['node']>
+
+/** Only prose can contain mentions. Share the lookup budget across the entire Markdown block. */
+export function rehypeMessageMentions() {
+  return (tree: Pick<MarkdownElement, 'children'>) => {
+    let remaining = messageFileMentionLimit
+    function visit({ children }: Pick<MarkdownElement, 'children'>) {
+      for (const [index, child] of children.entries()) {
+        if (!remaining) break
+        if (child.type === 'element' && !['a', 'code', 'pre'].includes(child.tagName)) visit(child)
+        if (child.type !== 'text' || !child.value.includes('@')) continue
+        const count = messageFileMentions(child.value, remaining).length
+        if (!count) continue
+        children[index] = { type: 'element', tagName: 'span', properties: { mentionCount: count }, children: [child] }
+        remaining -= count
+      }
+    }
+    visit(tree)
+  }
 }

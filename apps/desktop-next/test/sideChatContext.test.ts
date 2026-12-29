@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { sideChatPrompt } from '../src/shared/side-chat-context.ts'
-import { sideChatMessageForMain } from '../src/renderer/src/sideChatMessage.ts'
+import { sideChatMessageForMain, splitSideChatReplies } from '../src/renderer/src/sideChatMessage.ts'
 
 function historyMessage(id: string, role: 'user' | 'assistant', text: string) {
   return { id, task_id: 'task-1', role, parts: [{ type: 'text', text }] }
@@ -64,4 +64,39 @@ test('local side chat keeps source context and caps the latest snapshot', () => 
 test('messages brought or sent from side chat carry an origin description', () => {
   assert.equal(sideChatMessageForMain('From side chat', '  Report ready  '), 'From side chat\nReport ready')
   assert.equal(sideChatMessageForMain('From side chat', '   '), '')
+})
+
+test('sent side replies retain separate Markdown bodies after a plain draft and a language change', () => {
+  const draft = 'Check @doc.md and keep **literal**'
+  const first = sideChatMessageForMain('来自侧聊', '**摘要**\n\n1. 第一项\n2. 第二项')
+  const next = sideChatMessageForMain('From side chat', 'Another **answer**')
+  const { plain, replies } = splitSideChatReplies([draft, first, next].join('\n\n'))
+  assert.equal(plain, draft)
+  assert.deepEqual(replies.map(({ label, markdown }) => [label, markdown]), [
+    ['来自侧聊', '**摘要**\n\n1. 第一项\n2. 第二项'],
+    ['From side chat', 'Another **answer**'],
+  ])
+  assert.equal(splitSideChatReplies(first).plain, '')
+  assert.equal(splitSideChatReplies(next.replace('\n', '\r\n')).replies[0].markdown, 'Another **answer**')
+})
+
+test('an unfinished fence in a plain draft does not hide a reply brought in afterwards', () => {
+  const draft = 'Explain this snippet\n```ts\nconst answer = 42'
+  const reply = sideChatMessageForMain('来自侧聊', '**结果**')
+  const { plain, replies } = splitSideChatReplies(draft + '\n\n' + reply)
+  assert.equal(plain, draft)
+  assert.deepEqual(replies.map(part => part.markdown), ['**结果**'])
+})
+
+test('ordinary prompts, code examples and incomplete origin labels stay literal', () => {
+  for (const plain of [
+    '**literal**\n1. item',
+    'Mention 来自侧聊\n**example**',
+    'No blank line\nFrom side chat\n**example**',
+    '```md\n\n来自侧聊\n**example**\n```',
+    'From side chat\n',
+    '来自侧聊\n\nAn unrelated **paragraph**',
+  ]) {
+    assert.deepEqual(splitSideChatReplies(plain), { plain, replies: [] })
+  }
 })

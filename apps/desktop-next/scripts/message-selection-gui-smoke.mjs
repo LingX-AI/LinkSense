@@ -42,8 +42,10 @@ try {
   const middle = new Date(Date.parse(now) + 500).toISOString()
   const { cwd } = await page.evaluate(taskId => window.linksense.request('task.context', { task_id: taskId }), task.id)
   await writeFile(join(cwd, 'report-details.ts'), 'export const details = true')
+  const broughtReply = 'Keep **literal**\n\n来自侧聊\n这是一个**商品详情页**。\n\n1. **首屏主视觉**\n2. 关键卖点' +
+    '\n\n请看 @report-details.ts 、`@report-details.ts` 和 [@report-details.ts](https://example.org/report)'
   insert.run('scroll-filler-user', task.id, 'user', 'codex',
-    JSON.stringify([{ type: 'text', text: 'Filler prompt for the scroll regression.' }]), 'done', middle)
+    JSON.stringify([{ type: 'text', text: broughtReply }]), 'done', middle)
   insert.run('scroll-filler-assistant', task.id, 'assistant', 'codex',
     JSON.stringify([{ type: 'text', text: 'Filler response for the scroll regression.' }]), 'done', middle)
   const longProse = '请逐条解释这段引用里的限制条件、依赖关系、验证方式和可能出现的边界情况，并保留所有原始术语，不要省略任何细节。'.repeat(6)
@@ -59,6 +61,17 @@ try {
   await page.locator('.recent-task button[data-location=local]').filter({ hasText: 'Selection fixture' }).click()
   await page.locator('.msg-assistant .md').filter({ hasText: 'selectable words' }).waitFor()
   await page.locator('.msg-user .bubble').filter({ hasText: 'User bubble text' }).waitFor()
+  const returnedMessage = page.locator('.msg-user').filter({ hasText: '来自侧聊' })
+  const transferred = returnedMessage.locator('.bubble')
+  await transferred.waitFor()
+  assert.deepEqual(await transferred.locator('strong').allTextContents(), ['商品详情页', '首屏主视觉'])
+  assert.deepEqual(await transferred.locator('ol li').allTextContents(), ['首屏主视觉', '关键卖点'])
+  assert.ok((await transferred.innerText()).includes('Keep **literal**'))
+  const returnedFile = transferred.getByRole('button', { name: 'report-details.ts', exact: true })
+  await returnedFile.waitFor()
+  assert.equal(await transferred.locator('code').textContent(), '@report-details.ts')
+  assert.equal(await transferred.getByRole('link', { name: '@report-details.ts' }).count(), 1)
+  assert.equal(await transferred.locator('code button, a button').count(), 0)
 
   const dragSelect = async (selector, word) => {
     await page.locator(selector).first().evaluate(node => node.scrollIntoView({ block: 'center' }))
@@ -186,6 +199,18 @@ try {
   await waitForHighlight('linksense-draft-quotes', ['quotable'])
   await rows.filter({ hasText: 'quotable' }).getByRole('button', { name: 'Remove quote' }).click()
   await waitForHighlight('linksense-draft-quotes', [])
+
+  await dragSelect('.msg-user .bubble .md', '首屏主视觉')
+  await popup.getByRole('button', { name: 'Quote', exact: true }).click()
+  await quoteInput.press('Enter')
+  await waitForHighlight('linksense-draft-quotes', ['首屏主视觉'])
+  await rows.filter({ hasText: '首屏主视觉' }).getByRole('button', { name: 'Remove quote' }).click()
+  await transferred.hover()
+  await returnedMessage.getByRole('button', { name: 'Edit message' }).click()
+  const editor = page.getByRole('textbox', { name: 'Edit message' })
+  assert.equal(await editor.inputValue(), broughtReply)
+  await editor.press('Escape')
+  await transferred.waitFor()
 
   await dragSelect('.msg-user .bubble', 'User')
   await waitForHighlight('linksense-quote-selection', ['User'])
@@ -392,6 +417,8 @@ try {
   await link.press('Enter')
   await page.locator('.project-file-line').filter({ hasText: 'sideChatPreview' }).waitFor()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 800))
+  await returnedFile.click()
+  await page.locator('.project-file-line').filter({ hasText: 'export const details' }).waitFor()
 
   const piTask = await page.evaluate(async () =>
     window.linksense.request('task.create', { title: 'Pi quote fixture', project_id: null }))

@@ -280,7 +280,8 @@ try {
     const detail = {
       conversation, turns: [], startingTurn: null, userInputRequests: [], planReviews: [], events: [], lastEventId: null,
       messages: [
-        { ...base, id: crypto.randomUUID(), sequence_no: 1, role: 'user', content_text: 'Read @reports/result.md and @missing.md' },
+        { ...base, id: crypto.randomUUID(), sequence_no: 1, role: 'user',
+          content_text: 'Read @reports/result.md and @missing.md\n\nFrom side chat\n- **Check** @reports/result.md and @missing.md' },
         { ...base, id: crypto.randomUUID(), sequence_no: 2, role: 'assistant', content_text: 'Cloud fixture reply' },
       ],
       files: [{ ...base, id: crypto.randomUUID(), kind: 'artifact', source: 'agent_generated', status: 'registered',
@@ -322,11 +323,17 @@ try {
   const cloudInput = page.getByRole('textbox', { name: 'Message the cloud agent' })
   await page.getByText('Cloud fixture reply', { exact: true }).first().waitFor()
   const cloudBubble = page.locator('.msg-user .bubble')
-  const cloudReference = cloudBubble.getByRole('button', { name: 'result.md', exact: true })
+  const cloudReference = cloudBubble.locator(':scope > .message-mentions').getByRole('button', { name: 'result.md', exact: true })
   await cloudReference.waitFor()
   assert.equal(await cloudReference.textContent(), 'result.md')
   assert.equal(await cloudReference.locator('svg.lucide-file').count(), 1)
-  assert.equal(await cloudBubble.textContent(), 'Read result.md and @missing.md')
+  assert.equal(await cloudBubble.locator(':scope > .message-mentions').textContent(), 'Read result.md and @missing.md')
+  const returnedReference = cloudBubble.locator('li').getByRole('button', { name: 'result.md', exact: true })
+  await returnedReference.waitFor()
+  assert.equal(await cloudBubble.locator('li').textContent(), 'Check result.md and @missing.md')
+  await returnedReference.click()
+  await page.locator('.cloud-file-panel').getByText('Cloud file content', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Cloud file preview', exact: true }).click()
   await cloudReference.click()
   await page.getByRole('tab', { name: 'result.md', exact: true, selected: true }).waitFor()
   await page.locator('.cloud-file-panel').getByText('Cloud file content', { exact: true }).waitFor()

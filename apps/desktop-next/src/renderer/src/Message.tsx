@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type ComponentProps,
   type DragEvent,
   type ReactNode,
 } from 'react'
@@ -23,7 +24,7 @@ import {
   ATTACH_NAME_CLASS,
   ATTACH_REMOVE_CLASS,
 } from './attachmentClasses'
-import Markdown from 'react-markdown'
+import Markdown, { type Components } from 'react-markdown'
 import { motion, useSpring, useTransform } from 'motion/react'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
@@ -55,6 +56,7 @@ import {
 import { AssistantRichOutputContext, knowledgeCitationRemarkPlugin, markdownComponents, useKnowledgeCitations } from './MarkdownBlocks'
 import { MARKDOWN_PROSE, MESSAGE_PROSE, NARRATIVE_PROSE } from './markdownProse'
 import { RichOutputResourcePreview } from './RichOutput'
+import { rehypeMessageMentions } from './fileReferencePresentation'
 import { MessageMentions } from './MessageMentions'
 import { markdownUrlTransform } from './markdownUrlTransform'
 import { AttachmentImage } from './AttachmentImage'
@@ -116,6 +118,7 @@ import { readMessageOutput, type MessageOutput } from './messageOutput'
 import { messageVersions } from './messageVersions'
 import { MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
+import { splitSideChatReplies } from './sideChatMessage'
 import { SentQuote, type SideChatSource } from './MessageSelection'
 import { CompactionActivity } from './CompactionActivity'
 import { assistantMessageClipboard, writeProseClipboard } from './proseClipboard'
@@ -206,6 +209,35 @@ function ResultFile({ name, fileName, size, onOpen }: {
   )
 }
 
+function UserMessageBubble({ text, contentId, ...mentions }: ComponentProps<typeof MessageMentions> & { contentId: string }) {
+  const { plain, replies } = splitSideChatReplies(text)
+  const { taskId, cloudFiles, onOpenCloudFile } = mentions
+  const components = useMemo<Components>(() => ({
+    ...markdownComponents,
+    span: ({ node, children, ...props }) => typeof node?.properties.mentionCount === 'number' && typeof children === 'string'
+      ? <MessageMentions text={children} taskId={taskId} cloudFiles={cloudFiles}
+          onOpenCloudFile={onOpenCloudFile} markdownLimit={node.properties.mentionCount} />
+      : <span {...props}>{children}</span>,
+  }), [taskId, cloudFiles, onOpenCloudFile])
+  return (
+    <div
+      className="bubble max-w-full min-h-9 px-[13px] py-2 rounded-2xl bg-bubble whitespace-pre-wrap [overflow-wrap:anywhere] text-[14px] leading-[22px]"
+      data-quote-content={contentId}
+    >
+      {plain && <MessageMentions text={plain} {...mentions} />}
+      {replies.map(({ start, label, markdown }) => (
+        <div key={start} className="whitespace-normal not-first:mt-2">
+          <div>{label}</div>
+          <div className={MESSAGE_PROSE} data-quote-content={`${contentId}-side-${start}`}>
+            <Markdown urlTransform={markdownUrlTransform} remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+              rehypePlugins={[rehypeMessageMentions]} components={components}>{markdown}</Markdown>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function UserSteerMessage({ text, contentId, taskId, cloudMentionFiles, onOpenCloudFile, onOpenUrl, revealActions }: {
   text: string
   contentId: string
@@ -227,14 +259,9 @@ function UserSteerMessage({ text, contentId, taskId, cloudMentionFiles, onOpenCl
             <SentQuote key={quote + index} text={quote} />
           ))}
           {prompt.body && (
-            <div
-              className="bubble max-w-full min-h-9 px-[13px] py-2 rounded-2xl bg-bubble whitespace-pre-wrap [overflow-wrap:anywhere] text-[14px] leading-[22px]"
-              data-quote-content={contentId}
-            >
-              <MessageMentions text={prompt.body} taskId={taskId}
-                cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
-                onOpenUrl={onOpenUrl} />
-            </div>
+            <UserMessageBubble text={prompt.body} contentId={contentId} taskId={taskId}
+              cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
+              onOpenUrl={onOpenUrl} />
           )}
         </div>
         {actionsMounted && text && (
@@ -374,11 +401,11 @@ export function MessageItem({
                 {prompt.quotes.map((quote, index) => (
                   <SentQuote key={quote + index} text={quote} />
                 ))}
-                {prompt.body && <div className="bubble max-w-full min-h-9 px-[13px] py-2 rounded-2xl bg-bubble whitespace-pre-wrap [overflow-wrap:anywhere] text-[14px] leading-[22px]" data-quote-content="body">
-                  <MessageMentions text={prompt.body} taskId={message.task_id}
+                {prompt.body && (
+                  <UserMessageBubble text={prompt.body} contentId="body" taskId={message.task_id}
                     cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
                     onOpenUrl={onOpenUrl} />
-                </div>}
+                )}
               </div>
               <div className={`msg-actions flex items-center flex-wrap gap-0.5 min-h-7 opacity-0 pointer-events-none msg-user-actions justify-end${!actionsMounted && userHasActions ? ' is-lazy' : ''}`}>
                 {actionsMounted && text && (

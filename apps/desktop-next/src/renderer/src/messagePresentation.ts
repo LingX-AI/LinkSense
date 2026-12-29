@@ -535,22 +535,36 @@ export function cancelStreamingFrame(
   frame.current = null
 }
 
-/** Keep completed Markdown blocks stable; the unfinished tail is the only hot render region. */
-export function splitStableStreamingText(text: string): { stable: string; tail: string } {
+/** A closed example protects its contents. An unfinished fence only owns the tail of a live stream. */
+export function* markdownParagraphStarts(text: string, source: 'stream' | 'draft'): Generator<number> {
+  yield 0
+  const pending: number[] | undefined = source === 'draft' ? [] : undefined
   let fence: string | null = null
   let offset = 0
-  let stableEnd = 0
   for (const line of text.split(/(?<=\n)/)) {
     const trimmed = line.trimStart()
     const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
     if (fenceMatch) {
       const marker = fenceMatch[1]
       if (fence == null) fence = marker
-      else if (marker.startsWith(fence) && !trimmed.slice(marker.length).trim()) fence = null
+      else if (marker.startsWith(fence) && !trimmed.slice(marker.length).trim()) {
+        fence = null
+        if (pending) pending.length = 0
+      }
     }
     offset += line.length
-    if (fence == null && /^\s*$/.test(line) && line.includes('\n')) stableEnd = offset
+    if (/^\s*$/.test(line) && line.includes('\n')) {
+      if (fence == null) yield offset
+      else pending?.push(offset)
+    }
   }
+  if (pending) yield* pending
+}
+
+/** Keep completed Markdown blocks stable; the unfinished tail is the only hot render region. */
+export function splitStableStreamingText(text: string): { stable: string; tail: string } {
+  let stableEnd = 0
+  for (const start of markdownParagraphStarts(text, 'stream')) stableEnd = start
   return { stable: text.slice(0, stableEnd), tail: text.slice(stableEnd) }
 }
 

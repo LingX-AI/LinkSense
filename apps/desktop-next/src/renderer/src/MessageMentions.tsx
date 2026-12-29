@@ -12,18 +12,19 @@ import { Button } from '@/components/ui/button'
 const MESSAGE_MENTION_TOKEN_CLASS = `message-mention-token ${MENTION_TOKEN_BASE_CLASS}`
 const MESSAGE_INLINE_LINK_CLASS = `message-inline-link ${INLINE_LINK_BASE_CLASS} hover:decoration-current hover:bg-[color-mix(in_srgb,var(--brand)_10%,transparent)] focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-1`
 
-export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onOpenUrl }: {
+export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onOpenUrl, markdownLimit }: {
   text: string
   taskId: string
   cloudFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   onOpenUrl?: (url: string) => Promise<void> | void
+  markdownLimit?: number
 }) {
   const local = useProjectFileReference(taskId)
   const localTaskId = local?.taskId
   const hasCloudFiles = cloudFiles !== undefined
-  const mentions = useMemo(() => messageFileMentions(text), [text])
-  const markdownLinks = useMemo(() => parseInlineMarkdownLinks(text), [text])
+  const mentions = useMemo(() => messageFileMentions(text, markdownLimit), [text, markdownLimit])
+  const markdownLinks = useMemo(() => markdownLimit ? [] : parseInlineMarkdownLinks(text), [text, markdownLimit])
   const [viewRef, visible] = useOnceInView<HTMLSpanElement>('400px')
   const [resolved, setResolved] = useState<{ taskId: string; text: string; paths: Set<string> }>()
   const paths = resolved && resolved.taskId === localTaskId && resolved.text === text ? resolved.paths : undefined
