@@ -4,6 +4,7 @@ import {
   AI_HARNESS_TURN_FAILED,
   harnessFinishReasonSchema,
   harnessLimitReasonSchema,
+  isResumableHarnessFailureCode,
   type HarnessFinishReason,
 } from "@linksense/shared";
 
@@ -65,6 +66,5 @@ export function failedHarnessLimit(
 }
 
 export function reusableTurn(result: HarnessTurnResult | undefined): boolean {
-  if (result?.resumeUnavailable) return false;
-  return result?.failure === AI_HARNESS_OUTPUT_LIMIT || result?.failure === AI_HARNESS_NO_OUTPUT;
+  return !result?.resumeUnavailable && isResumableHarnessFailureCode(result?.failure);
 }

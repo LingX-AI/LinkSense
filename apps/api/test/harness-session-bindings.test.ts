@@ -38,6 +38,7 @@ type TurnRow = {
   conversationId: string;
   submittedBy: string;
   status: string;
+  errorCode: string | null;
   codexThreadId: string | null;
   codexTurnId: string | null;
   interruptRequestedAt: Date | null;
@@ -263,6 +264,7 @@ class FakePrisma {
       conversationId: CONVERSATION_ID,
       submittedBy: OWNER_ID,
       status: "running",
+      errorCode: null,
       codexThreadId: null,
       codexTurnId: null,
       interruptRequestedAt: null,
@@ -534,6 +536,48 @@ describe("HarnessSessionBindingService.reserve", () => {
         ),
       "CONFLICT",
     );
+  });
+
+  it.each(["AI_HARNESS_OUTPUT_LIMIT", "AI_HARNESS_NO_OUTPUT"])(
+    "allows a new Codex turn on the same idle World session after %s",
+    async (errorCode) => {
+      const { db, service } = fixture();
+      const controller = { harness: "codex", ownerInstanceId: "controller" } as const;
+      db.addConversation({ aiHarness: controller.harness });
+      db.addTurn();
+      const { binding: first } = await service.reserve(reserveInput(controller));
+      await service.advance(advanceInput({
+        harness: controller.harness, runId: "wrun_one", submissionId: "sub_one", phase: "active",
+      }));
+      await service.advance(advanceInput({ harness: controller.harness, expectedRevision: 2, phase: "idle" }));
+      db.addTurn({ status: "failed", errorCode });
+      db.addIntent({ aiHarness: controller.harness, projectionTurnId: TURN_TWO });
+
+      const next = reserveInput({ ...controller, projectionTurnId: TURN_TWO, operationFingerprint: "fingerprint-two" });
+      await expectAppError(() => service.reserve({ ...next, deploymentId: "other" }), "CONFLICT");
+      const { binding } = await service.reserve(next);
+      expect(binding).toMatchObject({
+        sessionId: first.sessionId, sandboxId: first.sandboxId, runId: "wrun_one",
+        phase: "reserved", projectionTurnId: TURN_TWO, submissionId: null, ownerLeaseEpoch: 2,
+      });
+      await expect(service.attach(attachInput(controller))).resolves.toMatchObject({
+        disposition: "executable", binding,
+      });
+      expect(db.turns.get(TURN_ONE)).toMatchObject({ status: "failed", errorCode });
+    },
+  );
+
+  it.each([
+    { status: "failed", errorCode: null },
+    { status: "failed", errorCode: "AI_HARNESS_TURN_FAILED" },
+    { status: "interrupted", errorCode: "AI_HARNESS_OUTPUT_LIMIT" },
+  ])("rejects reuse of an idle binding after $status with $errorCode", async (turn) => {
+    const { db, service } = fixture();
+    db.addTurn(turn);
+    await service.reserve(reserveInput());
+    await service.advance(advanceInput({ runId: "wrun_one", phase: "active" }));
+    await service.advance(advanceInput({ expectedRevision: 2, phase: "idle" }));
+    await expectAppError(() => service.reserve(reserveInput({ projectionTurnId: TURN_TWO })), "CONFLICT");
   });
 
   it.each(["failed", "interrupted"] as const)(

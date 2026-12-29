@@ -6,6 +6,7 @@ import {
   aiHarnessCapabilities,
   conversationEventSchema,
   conversationEventTypeSchema,
+  isResumableHarnessFailureCode,
   referencedRunnerCodexSubAgentKeys,
   runnerCodexAgentKeysSchema,
   runnerCodexErrorInfoSchema,
@@ -191,6 +192,14 @@ describe("harness turn events", () => {
       { ...event, payload: { ...payload, goal_outcome: "complete" } },
       { ...event, payload: { ...payload, compaction_outcome: "private summary" } },
     ]) expect(runnerHarnessTurnEventSchema.safeParse(invalid).success).toBe(false);
+  });
+
+  it("only allows incomplete replies and clean empty stops to reuse a saved session", () => {
+    expect(isResumableHarnessFailureCode("AI_HARNESS_OUTPUT_LIMIT")).toBe(true);
+    expect(isResumableHarnessFailureCode("AI_HARNESS_NO_OUTPUT")).toBe(true);
+    for (const code of [AI_HARNESS_TURN_FAILED, "model_provider_unavailable", null, undefined]) {
+      expect(isResumableHarnessFailureCode(code)).toBe(false);
+    }
   });
 
   it("admits only terminal outcomes and stable failure codes", () => {
