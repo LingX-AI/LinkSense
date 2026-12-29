@@ -5,6 +5,22 @@ import {
 import type { ConversationEvent } from "@/api/contracts"
 import type { PendingConversationTurnSubmission } from "./conversation-pending-turn-submission"
 
+export function continuationIdempotencyKey(
+  turnId: string,
+  events: readonly ConversationEvent[] = []
+): string {
+  let idempotencyKey = turnId
+  const errors = events
+    .filter((event) => event.type === "conversation.error")
+    .sort((a, b) => a.sequence_no - b.sequence_no)
+  for (const event of errors) {
+    const failure = matchingConversationStartFailure(event, { idempotencyKey })
+    // An unstarted projection has a stable ID across tabs and duplicate receipts.
+    if (failure) idempotencyKey = failure.start_failure.turn_id
+  }
+  return idempotencyKey
+}
+
 /** Generic errors, including native reconnects, do not terminate execution. */
 export function matchingConversationStartFailure(
   event: ConversationEvent,

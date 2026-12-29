@@ -207,7 +207,10 @@ import {
   getConversationExecutionTransition,
   isTerminalConversationExecutionStatus,
 } from "@/features/conversations/conversation-execution-lifecycle"
-import { matchingConversationStartFailure } from "@/features/conversations/conversation-start-failure"
+import {
+  continuationIdempotencyKey,
+  matchingConversationStartFailure,
+} from "@/features/conversations/conversation-start-failure"
 import { reconcileStartingConversationTurn } from "@/features/conversations/conversation-starting-turn"
 import {
   bindPendingConversationTurn,
@@ -429,7 +432,7 @@ type ComposerSubmission = Readonly<{
   collaborationMode: ConversationCollaborationMode
   optimisticId?: string
   referenceId?: string
-  continueTurnId?: string
+  continuationKey?: string
   taskReferences?: { id: string; title: string }[]
 }>
 
@@ -2678,7 +2681,10 @@ export function ConversationPage({
           }
           return
         }
-        if (event.type === "conversation.status.changed") {
+        if (
+          event.type === "conversation.status.changed" ||
+          event.type === "conversation.error"
+        ) {
           setLiveEvents((current) =>
             appendConversationLiveEvent(current, event)
           )
@@ -3803,7 +3809,7 @@ export function ConversationPage({
       // Repeated clicks and reconnects for the same exhausted turn must
       // resolve to the same follow-up, including across tabs.
       const idempotencyKey =
-        submission.continueTurnId ??
+        submission.continuationKey ??
         (await stableOperationId(turnSubmitOperationRef, operation))
       assertConversationCreationSessionCurrent(creationOrigin)
       const selectedCapabilities = new Map(
@@ -5735,7 +5741,7 @@ export function ConversationPage({
     })
   }
 
-  const submitComposer = (input: string, continueTurnId?: string) => {
+  const submitComposer = (input: string, continuationKey?: string) => {
     if (
       defaultAgentSelectionRequired ||
       applicationSubmissionSending ||
@@ -5757,7 +5763,7 @@ export function ConversationPage({
     // Keep the draft and the selected target on every block; never switch to
     const submission: ComposerSubmission = {
       input,
-      ...(continueTurnId ? { continueTurnId } : {}),
+      ...(continuationKey ? { continuationKey } : {}),
       ...(nativeAppServer &&
       !goalMode &&
       !isApplicationConversation &&
@@ -7255,13 +7261,16 @@ export function ConversationPage({
                   routeConversationIdRef.current !== conversationId
                 )
                   return
-                if (composerValue.getSnapshot()) {
+                const key = continuationIdempotencyKey(turnId, visibleEvents)
+                const draft = composerValue.getSnapshot()
+                // Older clients restored the generated prompt on start failure.
+                if (draft && (draft !== prompt || key === turnId)) {
                   setValue((value) =>
                     value.includes(prompt) ? value : value + "\n\n" + prompt
                   )
                   return
                 }
-                submitComposer(prompt, turnId)
+                submitComposer(prompt, key)
               }
             : undefined
         }

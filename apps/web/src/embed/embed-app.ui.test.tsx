@@ -54,6 +54,7 @@ type MockComposerProps = Readonly<{
 
 type MockThreadProps = Readonly<{
   activityPresentation?: "technical" | "end_user"
+  onContinueGeneration?: (turnId: string, prompt: string) => void
   scrollContainerRef?: Ref<HTMLDivElement>
   emptyStateContent?: ReactNode
 }>
@@ -80,6 +81,7 @@ const clientState = vi.hoisted(() => ({
   attachmentDeletes: [] as Array<{ file_ids: string[] }>,
   attachmentDeleteGate: null as Promise<void> | null,
   uploadError: null as Error | null,
+  turnError: null as Error | null,
   turnStarts: 0,
 }))
 
@@ -208,6 +210,7 @@ vi.mock("./session-client", () => {
       }
       if (path === "/api/v1/embed/session/turns" && init?.method === "POST") {
         clientState.turnStarts += 1
+        if (clientState.turnError) throw clientState.turnError
         return {
           turn_id: "50000000-0000-4000-8000-000000000002",
           accepted: true,
@@ -296,6 +299,7 @@ afterEach(() => {
   clientState.attachmentDeletes.length = 0
   clientState.attachmentDeleteGate = null
   clientState.uploadError = null
+  clientState.turnError = null
   clientState.turnStarts = 0
   clientState.startPublicSession.mockClear()
   clientState.acceptTicket.mockClear()
@@ -410,6 +414,27 @@ describe("embedded system maintenance", () => {
 })
 
 describe("embedded application chat", () => {
+  it("keeps the continuation action available on failure but restores a failed manual draft", async () => {
+    clientState.turnError = new Error("start failed")
+    const view = render(<EmbedApp config={frameConfig()} />)
+    await waitFor(() =>
+      expect(threadState.props?.onContinueGeneration).toBeDefined()
+    )
+    await act(async () => {
+      threadState.props?.onContinueGeneration?.("previous-turn", "续写提示")
+    })
+    expect(await view.findByRole("alert")).toHaveTextContent("start failed")
+    expect(composerState.props?.value).toBe("")
+    expect(threadState.props?.onContinueGeneration).toBeDefined()
+    expect(clientState.turnStarts).toBe(1)
+    await act(async () => {
+      composerState.props?.onSubmit?.("用户草稿")
+    })
+    expect(composerState.props?.value).toBe("用户草稿")
+    expect(threadState.props?.onContinueGeneration).toBeUndefined()
+    expect(clientState.turnStarts).toBe(2)
+  })
+
   it("presents conversations as a task list with permanent deletion", async () => {
     const interaction = userEvent.setup()
     const view = render(<EmbedApp config={frameConfig()} />)

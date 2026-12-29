@@ -64,6 +64,7 @@ import {
   appendConversationLiveEvent,
   isStreamOnlyNativeEvent,
 } from "@/features/conversations/conversation-live-events"
+import { continuationIdempotencyKey } from "@/features/conversations/conversation-start-failure"
 import {
   getConversationEventQueryRefreshScope,
   getConversationQueryRefreshScope,
@@ -502,7 +503,10 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
       }
 
       const payload = event.payload as Record<string, unknown>
-      if (event.type === "conversation.status.changed") {
+      if (
+        event.type === "conversation.status.changed" ||
+        event.type === "conversation.error"
+      ) {
         setLiveEvents((current) => appendConversationLiveEvent(current, event))
       }
       if (event.type === "conversation.harness.activity") {
@@ -1034,7 +1038,12 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
       return
     }
     submissionInFlightRef.current = true
-    const idempotencyKey = continueTurnId ?? createRandomUuid()
+    const idempotencyKey = continueTurnId
+      ? continuationIdempotencyKey(
+          continueTurnId,
+          projectedConversation?.events
+        )
+      : createRandomUuid()
     const submittedAttachments = attachments
     const optimistic: EmbedOptimisticSubmission = {
       id: idempotencyKey,
@@ -1070,7 +1079,9 @@ export function EmbedApp({ config }: { config: EmbedFrameConfig }) {
       setOptimisticSubmission((current) =>
         current?.id === idempotencyKey ? null : current
       )
-      setInput((current) => (current ? current : submittedInput))
+      // Restoring a generated prompt would hide the explicit continuation action.
+      if (!continueTurnId)
+        setInput((current) => (current ? current : submittedInput))
       setError(errorMessage(nextError, t("embed.errors.submitFailed")))
     } finally {
       submissionInFlightRef.current = false

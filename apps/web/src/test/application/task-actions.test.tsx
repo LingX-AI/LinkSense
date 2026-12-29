@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
+import i18n from "@/i18n"
 import {
   setupApplicationTests,
   conversation,
@@ -15,6 +16,7 @@ import {
   installApiMock,
   json,
   renderApp,
+  seedLocalDraft,
 } from "./fixture"
 import { conversationInterruptTimeoutMs } from "@/features/conversations/conversation-interrupt"
 import { writeTaskOverviewOpenPreference } from "@/features/conversations/conversation-task-overview-preference"
@@ -286,8 +288,13 @@ describe("LinkSense application", () => {
     })}\n\n`
   }
 
-  it("retains a limit over SSE and reload and sends one explicit continuation without replaying the task", async () => {
-    const payload = {
+  const limitEvent = {
+    id: "61000000-0000-4000-8000-000000000043",
+    turn_id: localTurnId,
+    type: "conversation.status.changed",
+    sequence_no: 43,
+    created_at: "2026-08-29T08:00:43.000Z",
+    payload: {
       schema_version: 1,
       turn_id: localTurnId,
       turn_status: "failed",
@@ -295,7 +302,11 @@ describe("LinkSense application", () => {
       finish_reason: "max-tokens",
       error_code: "AI_HARNESS_OUTPUT_LIMIT",
       can_continue: true,
-    }
+    },
+  }
+
+  it("retains a limit over SSE and reload and sends one explicit continuation without replaying the task", async () => {
+    const { payload } = limitEvent
     const { requests } = installApiMock({
       eventStreamBody: event(43, "conversation.status.changed", payload),
       conversationGetResponse: async (call) =>
@@ -319,16 +330,7 @@ describe("LinkSense application", () => {
               ? {}
               : {
                   last_event_id: "c1:43",
-                  events: [
-                    {
-                      id: "61000000-0000-4000-8000-000000000043",
-                      turn_id: localTurnId,
-                      type: "conversation.status.changed",
-                      payload,
-                      sequence_no: 43,
-                      created_at: "2026-08-29T08:00:43.000Z",
-                    },
-                  ],
+                  events: [limitEvent],
                 }),
           },
         }),
@@ -353,6 +355,92 @@ describe("LinkSense application", () => {
       input_text: expect.stringContaining("从上次中断的位置继续生成"),
     })
   })
+
+  it.each([
+    { source: "reload", draft: "empty", send: true },
+    { source: "SSE", draft: "empty", send: true },
+    { source: "reload", draft: "restored", send: true },
+    { source: "reload", draft: "edited", send: false },
+    { source: "unconfirmed", draft: "restored", send: false },
+  ])(
+    "gates explicit continuation after a failed start ($source, $draft draft, send: $send)",
+    async ({ source, draft, send }) => {
+      const excerpt = conversation.messages[1].content
+      const prompt = i18n.t("conversation.continueGenerationWithExcerpt", {
+        prompt: i18n.t("conversation.continueGenerationPrompt"),
+        excerpt,
+      })
+      const input = draft === "edited" ? `${prompt}\n额外要求` : prompt
+      if (draft !== "empty") seedLocalDraft("c1", { input })
+      const failedId = "30000000-0000-5000-8000-000000000044"
+      const failure = {
+        id: "61000000-0000-4000-8000-000000000044",
+        conversation_id: "20000000-0000-4000-8000-000000000001",
+        turn_id: null,
+        sequence_no: 44,
+        event_type: "conversation.error",
+        visibility: "user_visible",
+        sse_event_id: "c1:44",
+        created_at: "2026-08-29T08:00:44.000Z",
+        payload: {
+          schema_version: 1,
+          error_code: "RUNNER_UNAVAILABLE",
+          message_key: "errors.runnerUnavailable",
+          retryable: true,
+          start_failure: { turn_id: failedId, idempotency_key: localTurnId },
+        },
+      }
+      const { requests } = installApiMock({
+        eventStreamBody:
+          source === "SSE"
+            ? `id: c1:44\nevent: conversation.error\ndata: ${JSON.stringify(failure)}\n\n`
+            : "",
+        conversationOverride: {
+          ai_harness: "codex",
+          messages: conversation.messages.map((message) => ({
+            ...message,
+            turn_id: localTurnId,
+          })),
+          execution_status: "failed",
+          running_turn: null,
+          turns: [
+            {
+              id: localTurnId,
+              status: "failed",
+              error_code: limitEvent.payload.error_code,
+            },
+          ],
+          last_event_id: source === "reload" ? "c1:44" : "c1:43",
+          events: source === "reload" ? [limitEvent, failure] : [limitEvent],
+        },
+      })
+      const starts = () =>
+        requests.filter(
+          (request) =>
+            request.method === "POST" && request.path.endsWith("/turns")
+        )
+      renderApp()
+      if (source === "SSE") await screen.findByText(/执行服务暂不可用/)
+      const button = await screen.findByRole("button", { name: "继续生成" })
+      const composer = screen.getByRole("textbox", { name: "任务输入框" })
+      if (draft !== "empty") expect(composer).toHaveValue(input)
+      expect(starts()).toHaveLength(0)
+      await act(async () => {
+        fireEvent.click(button)
+        fireEvent.click(button)
+      })
+      if (!send) {
+        expect(starts()).toHaveLength(0)
+        expect(composer).toHaveValue(input)
+        return
+      }
+      await waitFor(() => expect(starts()).toHaveLength(1))
+      expect(starts()[0]?.body).toMatchObject({
+        idempotency_key: failedId,
+        input_text: prompt,
+      })
+    }
+  )
 
   it("moves a replayed harness draft into the timeline once and keeps its next answer separate", async () => {
     const running = { id: localTurnId, status: "running" }

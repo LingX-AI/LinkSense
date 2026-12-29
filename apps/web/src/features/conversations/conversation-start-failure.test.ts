@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 import type { ConversationEvent } from "@/api/contracts"
-import { matchingConversationStartFailure } from "./conversation-start-failure"
+import { appendConversationLiveEvent } from "./conversation-live-events"
+import {
+  continuationIdempotencyKey,
+  matchingConversationStartFailure,
+} from "./conversation-start-failure"
 
 const turnId = "40000000-0000-4000-8000-000000000001"
 const payload = {
@@ -18,6 +22,63 @@ const event: ConversationEvent = {
   sequence_no: 1,
   payload,
 }
+
+describe("continuation idempotency", () => {
+  const exhaustedId = "40000000-0000-4000-8000-000000000002"
+  const first = {
+    ...event,
+    payload: {
+      ...payload,
+      start_failure: { turn_id: turnId, idempotency_key: exhaustedId },
+    },
+  }
+
+  it("keeps the original key without a matching confirmed failure", () => {
+    expect(continuationIdempotencyKey(exhaustedId)).toBe(exhaustedId)
+    expect(
+      continuationIdempotencyKey(exhaustedId, [
+        event,
+        { ...first, type: "conversation.reconnect" },
+        { ...first, payload: { ...first.payload, retryable: false } },
+        { ...first, payload: { ...payload, start_failure: undefined } },
+      ])
+    ).toBe(exhaustedId)
+  })
+
+  it("retains each verified live start failure once and ignores generic errors", () => {
+    const retained = appendConversationLiveEvent([], first)
+    expect(retained).toEqual([first])
+    expect(appendConversationLiveEvent(retained, first)).toBe(retained)
+    expect(
+      appendConversationLiveEvent(retained, {
+        ...event,
+        id: "c1:2",
+        payload: { ...payload, start_failure: undefined },
+      })
+    ).toBe(retained)
+  })
+
+  it("follows only consecutive failed starts despite duplicate or out-of-order events", () => {
+    const nextId = "40000000-0000-5000-8000-000000000003"
+    const second = {
+      ...event,
+      id: "c1:2",
+      sequence_no: 2,
+      payload: {
+        ...payload,
+        start_failure: { turn_id: nextId, idempotency_key: turnId },
+      },
+    }
+    expect(continuationIdempotencyKey(exhaustedId, [second])).toBe(exhaustedId)
+    expect(continuationIdempotencyKey(exhaustedId, [first, first])).toBe(turnId)
+    expect(continuationIdempotencyKey(exhaustedId, [second, first])).toBe(
+      nextId
+    )
+    expect(
+      continuationIdempotencyKey(exhaustedId, [first, second, first])
+    ).toBe(nextId)
+  })
+})
 
 describe("failed start correlation", () => {
   it("ignores a failure already present before an explicit retry of an existing request", () => {
