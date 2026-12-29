@@ -69,15 +69,16 @@ test('messages brought or sent from side chat carry an origin description', () =
 test('sent side replies retain separate Markdown bodies after a plain draft and a language change', () => {
   const draft = 'Check @doc.md and keep **literal**'
   const first = sideChatMessageForMain('来自侧聊', '**摘要**\n\n1. 第一项\n2. 第二项')
-  const next = sideChatMessageForMain('From side chat', 'Another **answer**')
+  const next = sideChatMessageForMain('From side chat', 'Another **answer**\n\n1. Item')
   const { plain, replies } = splitSideChatReplies([draft, first, next].join('\n\n'))
   assert.equal(plain, draft)
   assert.deepEqual(replies.map(({ label, markdown }) => [label, markdown]), [
     ['来自侧聊', '**摘要**\n\n1. 第一项\n2. 第二项'],
-    ['From side chat', 'Another **answer**'],
+    ['From side chat', 'Another **answer**\n\n1. Item'],
   ])
   assert.equal(splitSideChatReplies(first).plain, '')
-  assert.equal(splitSideChatReplies(next.replace('\n', '\r\n')).replies[0].markdown, 'Another **answer**')
+  const windowsReply = next.replaceAll('\n', '\r\n')
+  assert.equal(splitSideChatReplies(windowsReply).replies[0].markdown, 'Another **answer**\r\n\r\n1. Item')
 })
 
 test('an unfinished fence in a plain draft does not hide a reply brought in afterwards', () => {
