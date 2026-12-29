@@ -5,6 +5,8 @@ import {
   compressModelImage,
   IMAGE_OPERATION_TIMEOUT_MS,
   ModelRequestImageTimeoutError,
+  readModelImageSize,
+  type ModelImageSize,
   validateModelImage,
 } from "./image-compression.js";
 
@@ -106,18 +108,7 @@ async function prepareDistinctImages(
   }
   if (!urls.size) return { replacements, timedOutImages };
   const deadline = performance.now() + PREPARATION_TIMEOUT_MS;
-  const stop = new AbortController();
-  const work = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-  // A final, bounded window lets the decoder check originals left at the
-  // compression deadline. Native Sharp timeouts do not include queue time.
-  const timer = setTimeout(
-    () => stop.abort(new ModelRequestImageTimeoutError()),
-    PREPARATION_TIMEOUT_MS + IMAGE_OPERATION_TIMEOUT_MS,
-  );
-  const cancellation = new Promise<never>((_, reject) => {
-    work.addEventListener("abort", () => reject(work.reason), { once: true });
-  });
-  async function prepare(): Promise<void> {
+  await withImageDeadline(signal, async work => {
     await runImageJobs(urls, work, async url => {
       const result = await compressModelImage(url, budget, ownerId, deadline, work);
       work.throwIfAborted();
@@ -133,10 +124,42 @@ async function prepareDistinctImages(
       }
       await runImageJobs(untouched, work, validateModelImage);
     }
+  });
+  return { replacements, timedOutImages };
+}
+
+export async function readModelImageSizes(
+  urls: Set<string>,
+  ownerId: string,
+  signal?: AbortSignal,
+): Promise<Map<string, ModelImageSize>> {
+  const sizes = new Map<string, ModelImageSize>();
+  if (urls.size) {
+    await withImageDeadline(signal, work => runImageJobs(urls, work, async url => {
+      sizes.set(url, await readModelImageSize(url, ownerId));
+    }));
   }
+  return sizes;
+}
+
+async function withImageDeadline(
+  signal: AbortSignal | undefined,
+  process: (work: AbortSignal) => Promise<void>,
+): Promise<void> {
+  signal?.throwIfAborted();
+  const stop = new AbortController();
+  const work = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  // A final, bounded window lets the decoder check originals left at the
+  // compression deadline. Native Sharp timeouts do not include queue time.
+  const timer = setTimeout(
+    () => stop.abort(new ModelRequestImageTimeoutError()),
+    PREPARATION_TIMEOUT_MS + IMAGE_OPERATION_TIMEOUT_MS,
+  );
+  const cancellation = new Promise<never>((_, reject) => {
+    work.addEventListener("abort", () => reject(work.reason), { once: true });
+  });
   try {
-    await Promise.race([prepare(), cancellation]);
-    return { replacements, timedOutImages };
+    await Promise.race([process(work), cancellation]);
   } finally {
     clearTimeout(timer);
     stop.abort();

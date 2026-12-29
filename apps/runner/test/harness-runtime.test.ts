@@ -767,6 +767,25 @@ it("preserves a gateway length error without promising a missing child checkpoin
   expect(children).toHaveLength(1);
 });
 
+it.each([false, true])("keeps the last gateway diagnosis if the SDK loses it, clearing on success (recovered %s)", async recovered => {
+  const { input, runtime, outbox, children, modelGateway } = await fixture({ harness: "codex" });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+  const lease = modelGateway.issueLease.mock.calls[0]?.[0];
+  await lease.onHarnessFailure("model_request_context_exceeded");
+  if (recovered) await lease.onHarnessFinish("stop");
+  child.emit({ type: "failed", errorCode: "context_length_exceeded" });
+  child.close();
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect(children).toHaveLength(1);
+  expect((await outbox.list(input.conversationId)).at(-1)?.event).toMatchObject({
+    eventType: "conversation.status.changed",
+    payload: { turn_status: "failed", error_code: recovered ? "context_length_exceeded" : "model_request_context_exceeded" },
+  });
+});
+
 it("forwards only a recognized model error from the child and never replays the failed prompt", async () => {
   const { input, runtime, outbox, children } = await fixture();
   await runtime.beginStartOperation(input);

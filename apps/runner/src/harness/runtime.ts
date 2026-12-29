@@ -1231,7 +1231,14 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         ...(harness === "claude" ? { reasoningEffort: input.reasoningEffort } : {}),
         modelContextWindow: input.modelProvider.modelContextWindow,
         maxOutputTokens: input.modelProvider.maxOutputTokens,
-        onHarnessFinish: provider.record,
+        onHarnessFinish: async reason => {
+          modelFailure = undefined;
+          await provider.record(reason);
+        },
+        onHarnessFailure: async code => {
+          modelFailure = code;
+          await provider.record("error");
+        },
         // Alternative harnesses advertise their builtin tools and execute them inside
         // the Worker container, under the harness permission mode.
         toolPolicy: compact ? "none" : planning ? "harness-plan" : "harness-builtin",
@@ -1319,7 +1326,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         childSignal.throwIfAborted();
         const frame = harnessChildOutputSchema.parse(raw);
         if (frame.type === "failed") {
-          modelFailure = frame.errorCode;
+          modelFailure ??= frame.errorCode;
           throw new Error("Harness execution failed");
         }
         if (checkpoint || compactionNotNeeded) throw new Error("Unexpected frame after harness completion");

@@ -1,6 +1,10 @@
 import { z } from "zod";
 
+export const CONTEXT_LENGTH_EXCEEDED = "context_length_exceeded";
+
 export const modelGatewayErrorMessages = {
+  [CONTEXT_LENGTH_EXCEEDED]: "The request exceeded the model context window.",
+  model_request_context_exceeded: "The request exceeds the available context budget and was not sent to the model.",
   model_provider_error: "The model provider request failed.",
   model_provider_authentication_failed: "The model provider denied access.",
   model_provider_rate_limited: "The model provider rate or usage limit was reached.",
@@ -32,7 +36,18 @@ export function modelGatewayFailureCode(status: number): ModelGatewayFailureCode
   return "model_provider_error";
 }
 
-export const CONTEXT_LENGTH_EXCEEDED = "context_length_exceeded";
+/** Keep the native context error on the wire for compaction. Recover the local
+ * diagnosis only from the gateway's fixed message, never copy provider text. */
+export function readModelGatewayFailure(payload: unknown): ModelGatewayFailureCode | undefined {
+  for (const error of providerErrors(payload)) {
+    const code = modelGatewayFailureCodeSchema.safeParse(error.code).data;
+    if (code === CONTEXT_LENGTH_EXCEEDED && error.message === modelGatewayErrorMessages.model_request_context_exceeded) {
+      return "model_request_context_exceeded";
+    }
+    if (code) return code;
+  }
+  return undefined;
+}
 
 function isProviderErrorObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

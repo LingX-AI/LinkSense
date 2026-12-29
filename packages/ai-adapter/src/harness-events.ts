@@ -6,6 +6,7 @@ import {
   modelGatewayErrorMessages,
   modelGatewayFailureCode,
   modelGatewayFailureCodeSchema,
+  readModelGatewayFailure,
   type ArtifactFailureReason,
   type HarnessToolActivity,
   type HarnessToolOutcome,
@@ -147,12 +148,7 @@ export function harnessToolResult(
   return { outcome: "completed" };
 }
 
-const gatewayErrorSchema = z.object({ error: z.object({ code: modelGatewayFailureCodeSchema }) });
-const failureSchema = z.object({ code: z.unknown().optional(), message: z.unknown().optional(), cause: z.unknown().optional() });
-
-function gatewayCode(value: unknown): ModelGatewayFailureCode | undefined {
-  return gatewayErrorSchema.safeParse(value).data?.error.code;
-}
+const failureSchema = z.object({ codexErrorInfo: z.unknown().optional(), message: z.unknown().optional(), cause: z.unknown().optional() });
 
 /** The SDK can serialize a terminal error down to its message. Never forward that message. */
 function fromGatewayMessage(message: string): ModelGatewayFailureCode | undefined {
@@ -160,7 +156,7 @@ function fromGatewayMessage(message: string): ModelGatewayFailureCode | undefine
   const start = message.indexOf("{");
   if (start >= 0) {
     try {
-      const code = gatewayCode(JSON.parse(message.slice(start)));
+      const code = readModelGatewayFailure(JSON.parse(message.slice(start)));
       if (code) return code;
     } catch {
       // A truncated gateway body may still have the native HTTP status prefix.
@@ -181,10 +177,10 @@ export function harnessModelFailure(error: unknown): ModelGatewayFailureCode | u
     if (typeof current === "string") return fromGatewayMessage(current);
     const failure = failureSchema.safeParse(current).data;
     if (!failure) return;
-    const code = gatewayCode(current) ?? modelGatewayFailureCodeSchema.safeParse(failure.code).data;
+    const code = readModelGatewayFailure(current);
     if (code) return code;
     if (APICallError.isInstance(current)) {
-      const parsed = gatewayCode(current.data) ?? (current.responseBody && fromGatewayMessage(current.responseBody));
+      const parsed = readModelGatewayFailure(current.data) ?? (current.responseBody && fromGatewayMessage(current.responseBody));
       if (parsed) return parsed;
       if (current.statusCode && current.statusCode >= 400 && current.statusCode < 600) {
         return modelGatewayFailureCode(current.statusCode);
@@ -194,6 +190,7 @@ export function harnessModelFailure(error: unknown): ModelGatewayFailureCode | u
       const known = fromGatewayMessage(failure.message);
       if (known) return known;
     }
+    if (failure.codexErrorInfo === "contextWindowExceeded") return "context_length_exceeded";
     current = failure.cause;
   }
   return undefined;

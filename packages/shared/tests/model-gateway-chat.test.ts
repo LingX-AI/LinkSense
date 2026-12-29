@@ -5,13 +5,13 @@ import {
   chatCompletionToResponse,
 } from "../src/model-gateway/index.js";
 
-async function collect(frames: unknown[], seen: string[] = []) {
+async function collect(frames: unknown[], seen: string[] = [], desktopProxy = false) {
   async function* stream() {
     for (const frame of frames) yield { data: JSON.stringify(frame) };
     yield { data: "[DONE]" };
   }
   let terminal: unknown;
-  for await (const { event, data } of chatCompletionStreamToResponses(stream(), "model")) {
+  for await (const { event, data } of chatCompletionStreamToResponses(stream(), "model", desktopProxy)) {
     seen.push(event);
     terminal = data.response;
   }
@@ -55,6 +55,27 @@ describe("Chat Completions response validation", () => {
     await expect(collect([choice(message)], events)).rejects.toThrow();
     expect(events).not.toContain("response.output_item.done");
     expect(events).not.toContain("response.completed");
+  });
+
+  it("preserves a streamed context limit without forwarding private provider details", async () => {
+    const error = { code: "context_length_exceeded", message: "private provider details" };
+    const events: string[] = [];
+    const response = await collect([{ error }], events);
+    expect(events.at(-1)).toBe("response.failed");
+    expect(response).toMatchObject({
+      status: "failed",
+      error: { code: error.code, message: "The request exceeded the model context window." },
+    });
+    expect(JSON.stringify(response)).not.toContain(error.message);
+  });
+
+  it("accepts nested native failures only for the desktop proxy and strips provider details", async () => {
+    const error = { code: "insufficient_quota", message: "private account details" };
+    const frame = { type: "response.failed", response: { error } };
+    await expect(collect([frame])).rejects.toThrow();
+    const response = await collect([frame], [], true);
+    expect(response).toMatchObject({ status: "failed", error: { code: error.code } });
+    expect(JSON.stringify(response)).not.toContain(error.message);
   });
 
   it("does not count [DONE] alone or a usage-only stream as content", async () => {

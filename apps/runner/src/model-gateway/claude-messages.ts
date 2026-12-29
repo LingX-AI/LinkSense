@@ -112,19 +112,28 @@ function messageInput({ role, content }: z.infer<typeof message>): JsonObject[] 
   return items;
 }
 
+function invalidImagePart(part: unknown): boolean {
+  return isRecord(part) && part.type === "image" && !image.safeParse(part).success;
+}
+
 export function claudeRequestDiagnostics(raw: unknown): {
   hasMaxTokens: boolean;
-  issues: Array<{ path: string; code: string; message: string }>;
+  invalidImage: boolean;
+  issues: Array<{ path: string; code: string }>;
 } {
   const result = requestSchema.safeParse(raw);
+  const invalidImage = !result.success && isRecord(raw) && Array.isArray(raw.messages) &&
+    raw.messages.some((item: unknown) => isRecord(item) && Array.isArray(item.content) &&
+      item.content.some((part: unknown) => invalidImagePart(part) || (isRecord(part) && part.type === "tool_result" &&
+        Array.isArray(part.content) && part.content.some(invalidImagePart))));
   return {
     hasMaxTokens: isRecord(raw) && raw.max_tokens !== undefined,
+    invalidImage,
     issues: result.success
       ? []
       : result.error.issues.slice(0, 6).map((issue) => ({
           path: issue.path.join("."),
           code: issue.code,
-          message: issue.message,
         })),
   };
 }

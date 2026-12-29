@@ -4608,9 +4608,21 @@ describe("conversation turn responses", () => {
     }
   )
 
-  it.each(supportedLanguages)(
-    "uses the localized model failure on a saved harness turn in %s",
-    async (language) => {
+  it.each(
+    supportedLanguages.flatMap((language) =>
+      [
+        "model_provider_timeout",
+        "model_request_context_exceeded",
+        "context_length_exceeded",
+        "model_request_image_invalid",
+        "model_request_image_timeout",
+        "request_body_too_large",
+        "model_provider_invalid_request",
+      ].map((errorCode) => ({ language, errorCode }))
+    )
+  )(
+    "uses the localized $errorCode on a saved harness turn in $language",
+    async ({ language, errorCode }) => {
       await i18n.changeLanguage(language)
       render(
         <ConversationThread
@@ -4620,7 +4632,7 @@ describe("conversation turn responses", () => {
               {
                 ...completedConversation.turns![0]!,
                 status: "failed",
-                error_code: "model_provider_timeout",
+                error_code: errorCode,
                 error_message: "private provider response",
               },
             ],
@@ -4632,9 +4644,7 @@ describe("conversation turn responses", () => {
       const expand = within(summary).queryByRole("button", { expanded: false })
       if (expand) await userEvent.click(expand)
       expect(
-        within(summary).getByText(
-          i18n.t("errors.modelGateway.model_provider_timeout")
-        )
+        within(summary).getByText(i18n.t(`errors.modelGateway.${errorCode}`))
       ).toBeVisible()
       expect(screen.queryByText("private provider response")).toBeNull()
     }

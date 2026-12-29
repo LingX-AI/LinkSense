@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { maxHarnessReasoningCharacters } from "../events.js";
 import {
+  CONTEXT_LENGTH_EXCEEDED,
+  isContextLengthExceededError,
+  modelGatewayErrorMessages,
   nativeProviderFailureCode,
   nativeProviderSpendLimitCode,
 } from "../model-gateway-errors.js";
@@ -207,28 +210,38 @@ export async function* chatCompletionStreamToResponses(
     } catch {
       throw new Error("model provider returned malformed SSE JSON");
     }
-    if (
-      isRecord(payload) &&
-      (isRecord(payload.error) ||
-        (desktopProxy && payload.type === "response.failed"))
-    ) {
+    if (!isRecord(payload)) {
+      throw new Error("model provider returned an invalid stream event");
+    }
+    if (isRecord(payload.error) || (desktopProxy && payload.type === "response.failed")) {
       const code = desktopProxy
         ? nativeProviderFailureCode(payload) ?? "model_provider_error"
-        : nativeProviderSpendLimitCode(payload);
-      if (!code) {
-        throw new Error("model provider returned an invalid stream event");
-      }
+        : isContextLengthExceededError(payload)
+          ? CONTEXT_LENGTH_EXCEEDED
+          : nativeProviderSpendLimitCode(payload);
+      if (!code) throw new Error("model provider returned an invalid stream event");
       yield {
         event: "response.failed",
         data: {
           type: "response.failed",
           sequence_number: sequence,
-          response: { id, status: "failed", error: { code } },
+          response: desktopProxy
+            ? { id, status: "failed", error: { code } }
+            : {
+                ...inProgressResponse(id, createdAt, model),
+                status: "failed",
+                error: {
+                  code,
+                  message: code === CONTEXT_LENGTH_EXCEEDED
+                    ? modelGatewayErrorMessages[code]
+                    : modelGatewayErrorMessages.model_provider_rate_limited,
+                },
+              },
         },
       };
       return;
     }
-    if (!isRecord(payload) || !Array.isArray(payload.choices)) {
+    if (!Array.isArray(payload.choices)) {
       throw new Error("model provider returned an invalid stream event");
     }
     if (payload.usage !== undefined) usage = payload.usage;
@@ -673,6 +686,10 @@ function userContentForChat(value: unknown): string | JsonObject[] {
       part.type === "text"
     ) {
       parts.push({ type: "text", text: stringValue(part.text) });
+      continue;
+    }
+    if (part.type === "image_url" && isRecord(part.image_url) && stringValue(part.image_url.url)) {
+      parts.push(part);
       continue;
     }
     if (part.type === "input_image") {
