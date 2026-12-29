@@ -105,6 +105,7 @@ const launchResumeSchema = z.strictObject({
   reasoningEffort: reasoningEffortSchema,
   collaborationMode: z.enum(["default", "plan"]).optional(),
   requireFinalResponse: z.boolean().optional(),
+  organizationMemoryEnabled: z.boolean().optional(),
   goal: z
     .strictObject({
       objective: z.string().min(1),
@@ -157,6 +158,7 @@ function launchResumeOf(
     modelProviderRevision: body.modelProvider.revision,
     reasoningEffort: body.reasoningEffort,
     ...(body.context.requireFinalResponse ? { requireFinalResponse: true } : {}),
+    ...(body.context.organizationMemoryEnabled ? { organizationMemoryEnabled: true } : {}),
     ...(body.collaborationMode === undefined
       ? {}
       : { collaborationMode: body.collaborationMode }),
@@ -967,6 +969,7 @@ export class DurableTurnController {
         gatewayToken: preparedTurn.gatewayToken,
         workspace: preparedTurn.workspaceDirectory,
         workspaceHeader: preparedTurn.workspacePath,
+        organizationMemoryEnabled: body.context.organizationMemoryEnabled === true,
         collaborationMode: body.collaborationMode,
         ...(body.goal === undefined
           ? {}
@@ -2250,6 +2253,7 @@ export class DurableTurnController {
           projectionTurnId: record.projectionTurnId,
           expectedRuntimeGeneration: record.runtimeGeneration,
           collaborationMode: resume.collaborationMode ?? "default",
+          organizationMemoryEnabled: resume.organizationMemoryEnabled === true,
           operationFingerprint: binding.operationFingerprint,
           readableAttachmentPaths: preparedTurn.readableAttachmentPaths,
         },
@@ -2276,6 +2280,7 @@ export class DurableTurnController {
         gatewayToken: prepared.gatewayToken,
         workspace: prepared.workspaceDirectory,
         workspaceHeader: prepared.workspacePath,
+        organizationMemoryEnabled: resume.organizationMemoryEnabled === true,
         ...(resume.collaborationMode === undefined ? {} : { collaborationMode: resume.collaborationMode }),
         ...(resume.goal === undefined ? {} : { goal: resume.goal }),
         readableAttachmentPaths: preparedTurn.readableAttachmentPaths,

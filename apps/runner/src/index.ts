@@ -508,8 +508,8 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       modelGateway,
       eventSink,
       logger,
-      coreToolEnvironmentFor: (conversationId, tokens, mode) =>
-        pool.coreToolEnvironmentFor(conversationId, mode, tokens),
+      coreToolEnvironmentFor: (conversationId, tokens, mode, organizationMemoryEnabled) =>
+        pool.coreToolEnvironmentFor(conversationId, mode, tokens, organizationMemoryEnabled),
       coreMcpServer: { command: process.execPath, args: [...process.execArgv, mcpScript] },
       ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
     })

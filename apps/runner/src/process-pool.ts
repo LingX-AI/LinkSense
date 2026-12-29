@@ -775,6 +775,7 @@ type ManagedProcess = {
   activeTurnId: string | null;
   activeProjectionTurnId: string | null;
   activeCollaborationMode: "default" | "plan" | null;
+  organizationMemoryEnabled: boolean;
   activeGoal: ThreadGoal | null;
   uncertainStartOperationId: string | null;
   starting: boolean;
@@ -973,6 +974,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
           nativeTurnId: managed.activeTurnId,
           runtimeGeneration: managed.runtimeGeneration,
           collaborationMode: managed.activeCollaborationMode ?? "default",
+          organizationMemoryEnabled: managed.organizationMemoryEnabled,
         }
       : null;
   }
@@ -1812,7 +1814,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
             ...input,
             environment: {
               ...input.environment,
-              ...this.coreToolEnvironmentFor(input.conversationId, input.collaborationMode, coreToolTokens),
+              ...this.coreToolEnvironmentFor(input.conversationId, input.collaborationMode, coreToolTokens, input.context.organizationMemoryEnabled),
               ...managedBrowserTurnEnvironment(
                 input.collaborationMode,
                 this.options.managedBrowserMcpArgs,
@@ -4846,7 +4848,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
   ): Promise<OrganizationMemoryToolResult> {
     const managed = this.processes.get(conversationId);
     const turn = this.authorizeCoreToolRequest(conversationId, "currentUser", token);
-    if (!turn ||
+    if (!turn?.organizationMemoryEnabled ||
       (request.operation === "propose" && turn.collaborationMode !== "default")) {
       throw new OrganizationMemoryToolError("FORBIDDEN", 403);
     }
@@ -4996,10 +4998,12 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     conversationId: string,
     collaborationMode: "default" | "plan",
     tokens: CoreToolTokens,
+    organizationMemoryEnabled = false,
   ): Record<string, string> {
     return coreToolEnvironment({
       conversationId,
       collaborationMode,
+      organizationMemoryEnabled,
       edition: this.options.edition ?? "full",
       tokens,
       knowledgeSearchTimeoutMs: this.knowledgeSearchTimeoutMs,
@@ -5919,6 +5923,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
         (await this.options.runtimeEnvironmentForOwner?.(input.ownerId));
       const modelGatewayLease = this.options.modelGateway.issueLease({
         conversationId: input.conversationId,
+        organizationMemoryEnabled: input.context.organizationMemoryEnabled === true,
         ownerId: input.ownerId,
         revision: input.modelProvider.revision,
         upstreamBaseUrl: input.modelProvider.baseUrl,
@@ -6085,6 +6090,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
         activeCollaborationMode: creationContext?.starting
           ? input.collaborationMode
           : null,
+        organizationMemoryEnabled: input.context.organizationMemoryEnabled === true,
         activeGoal: null,
         uncertainStartOperationId: null,
         starting: creationContext?.starting ?? false,
@@ -7752,6 +7758,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
       codexThreadId,
       runtimePurpose: input.runtimePurpose ?? "execution",
       collaborationMode: input.collaborationMode,
+      organizationMemoryEnabled: input.context.organizationMemoryEnabled === true,
       expectedRuntimeGeneration: input.expectedRuntimeGeneration,
       capabilityGeneration: input.capabilityGeneration,
       mcpGeneration: mcpGenerationFor(input),
