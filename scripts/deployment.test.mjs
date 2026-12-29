@@ -1465,6 +1465,8 @@ test("development applications are independently managed and promptly report fai
     "-f", composePath, "-f", developmentComposePath, "config", "--format", "json",
   ], { maxBuffer: 4 * 1024 * 1024 });
   const { services } = JSON.parse(stdout);
+  assert.equal(services.api.environment.LINKSENSE_TELEMETRY_DISABLED, "true");
+  assert.ok(services.api.extra_hosts.includes("stats.linksense.org=127.0.0.1"));
   for (const service of ["api", "runner", "web", "docs"]) {
     assert.deepEqual(services[service].depends_on ?? {}, {}, service);
   }

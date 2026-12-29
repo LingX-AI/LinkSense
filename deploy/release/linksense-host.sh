@@ -13,7 +13,7 @@ DOCKER_CLI=$SYSTEM_DOCKER_CLI
 COMPOSE_CLI=
 HOST_TRANSFER_ACTIVE_FILE=
 HOST_LOCK_HELD=false
-HOST_UPGRADE_CHECKPOINT_FIELDS='FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI BACKUP_SHA256 WORLD_BACKUP_SHA256 MIGRATION_STARTED STARTED_AT'
+HOST_UPGRADE_CHECKPOINT_FIELDS='FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI BACKUP_SHA256 WORLD_BACKUP_SHA256 MIGRATION_STARTED STARTED_AT TELEMETRY_DISABLED'
 
 activate_release_services() {
   # Pulling images or draining work may take minutes. Check again before removing orphans.
@@ -735,6 +735,7 @@ host_completed_checkpoint() {
       version=state["STATE_RELEASE_VERSION"]
       digest=state["STATE_MANIFEST_SHA256"]
       source=pending["UPGRADE_FROM_VERSION"]
+      if ("UPGRADE_TELEMETRY_DISABLED" in pending && pending["UPGRADE_TELEMETRY_DISABLED"] != "true") exit 1
       backup=pending["UPGRADE_BACKUP_URI"]
       if ("UPGRADE_BACKUP_SHA256" in pending && (length(pending["UPGRADE_BACKUP_SHA256"]) != 64 ||
           pending["UPGRADE_BACKUP_SHA256"] !~ /^[0-9a-f]+$/)) exit 1
@@ -1741,10 +1742,18 @@ host_installation_id() {
   printf '%s\n' "$host_identity"
 }
 
+host_telemetry_os() {
+  case "${HOST_OS:-}" in
+    Linux) printf 'linux' ;;
+    Darwin) printf 'macos' ;;
+    *) printf 'unknown' ;;
+  esac
+}
+
 host_check_data_volume() {
   host_volume_role=${1#linksense-}
   case "$1" in
-    linksense-postgres|linksense-redis|linksense-minio|linksense-user-data|linksense-backups|linksense-elasticsearch|linksense-tokenizer) ;;
+    linksense-postgres|linksense-redis|linksense-minio|linksense-user-data|linksense-backups|linksense-elasticsearch|linksense-tokenizer|linksense-telemetry) ;;
     *)
       # Only these two roles were previously supported with custom names and role labels.
       case "${4:-}" in user-data|backups) host_volume_role=$4 ;; *) return 1 ;; esac
@@ -1754,6 +1763,14 @@ host_check_data_volume() {
   host_volume_record=$(docker volume inspect --format '{{.Name}}:{{.Driver}}:{{json .Options}}:{{if .Labels}}{{index .Labels "com.linksense.managed-by"}}:{{index .Labels "com.linksense.persistence"}}:{{index .Labels "com.linksense.role"}}:{{or (index .Labels "com.linksense.installation") ""}}:{{or (index .Labels "com.docker.compose.project") ""}}:{{or (index .Labels "com.docker.compose.volume") ""}}{{end}}' "$1") || return 1
   case "$host_volume_record" in "$1:local:null:"*|"$1:local:{}:"*) ;; *) return 1 ;; esac
   host_volume_labels=${host_volume_record#*:*:*:}
+  if [ "$host_volume_role" = telemetry ]; then
+    # An upgrade run by the old installed CLI cannot supply an installation label.
+    if [ "$3" = true ]; then host_volume_owner=legacy
+    else host_volume_owner=$(host_installation_id "$2") || return 1
+    fi
+    [ "$host_volume_labels" = "linksense-production:critical:telemetry:$host_volume_owner:linksense:telemetry-data" ]
+    return
+  fi
   # Legacy data volumes lack labels. Permit them only with trusted prior state.
   if [ "$3" = true ]; then
     case "$host_volume_role" in

@@ -1248,7 +1248,51 @@ test("Full enforces its configured Elasticsearch budget and keeps pre-change unl
   }
 })
 
-test("release compose treats every persistent volume as externally managed", async () => {
+test("telemetry is private to the API, shared across replicas and scoped by Compose project", async () => {
+  for (const file of ["docker-compose.yml", "deploy/release/compose.common.yml"]) {
+    const { services, volumes } = parseYaml(await readFile(path.join(root, file), "utf8"))
+    assert.equal(services.api.environment.LINKSENSE_TELEMETRY_DISABLED, "${LINKSENSE_TELEMETRY_DISABLED-false}")
+    assert.equal(services.api.environment.LINKSENSE_TELEMETRY_STATE_DIR, "/srv/linksense/telemetry")
+    assert.ok(services.api.volumes.includes("telemetry-data:/srv/linksense/telemetry"))
+    for (const [service, config] of Object.entries(services)) {
+      if (service !== "api") assert.doesNotMatch(JSON.stringify(config), /TELEMETRY_|telemetry-data/u)
+    }
+    if (file === "docker-compose.yml") {
+      assert.equal(volumes["telemetry-data"], null, "Compose must generate a project-scoped volume name")
+      assert.equal(services.api.environment.LINKSENSE_TELEMETRY_HOST_OS, "unknown")
+    } else {
+      assert.match(volumes["telemetry-data"].name, /^\$\{COMPOSE_PROJECT_NAME:\?[^}]+\}-telemetry$/u)
+      assert.equal(services.api.environment.LINKSENSE_TELEMETRY_HOST_OS, "${LINKSENSE_TELEMETRY_HOST_OS:-unknown}")
+    }
+  }
+  const production = await readFile(path.join(root, "deploy/compose/docker-compose.production.yml"), "utf8")
+  assert.match(production, /^  api:\n(?:    [^\n]*\n)*?      - type: volume\n        source: telemetry-data\n        target: \/srv\/linksense\/telemetry$/mu)
+  const runtime = await readFile(path.join(root, "deploy/docker/Dockerfile.api"), "utf8")
+  assert.match(runtime, /install -d -m 0700 -o node -g node \/srv\/linksense\/telemetry[\s\S]+USER node/u)
+})
+
+test("rendered telemetry volumes isolate projects and keep both editions and the production stack consistent", () => {
+  const example = path.join(root, ".env.example")
+  for (const edition of ["core", "full", "production"]) {
+    const names = new Set()
+    for (const project of ["one", "two"]) {
+      const env = edition === "production" ? { ...process.env, LINKSENSE_COMPOSE_ENV_FILE: example } : composeEnvironment(edition)
+      const base = edition === "production" ? ["compose", "--env-file", example, "-f", path.join(root, "deploy/compose/docker-compose.production-stack.yml")] : composeArguments(edition)
+      const config = JSON.parse(execFileSync("docker", [...base, "config", "--format", "json"], {
+        encoding: "utf8",
+        env: { ...env, COMPOSE_PROJECT_NAME: project, LINKSENSE_TELEMETRY_DISABLED: "true", LINKSENSE_TELEMETRY_HOST_OS: "macos" },
+      }))
+      const api = config.services.api
+      assert.equal(api.environment.LINKSENSE_TELEMETRY_DISABLED, "true")
+      assert.equal(api.environment.LINKSENSE_TELEMETRY_HOST_OS, edition === "production" ? "unknown" : "macos")
+      assert.equal(api.volumes.find(volume => volume.target === "/srv/linksense/telemetry").source, "telemetry-data")
+      names.add(config.volumes["telemetry-data"].name)
+    }
+    assert.equal(names.size, 2, edition)
+  }
+})
+
+test("release compose treats existing business volumes as externally managed", async () => {
   const docker = spawnSync("docker", ["compose", "version"], {
     encoding: "utf8",
   })
