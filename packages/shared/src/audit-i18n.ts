@@ -206,6 +206,7 @@ const actionMessages = {
   self_registration_unavailable: ["自助注册不可用", "Self-registration unavailable"],
   system_initialization_rejected: ["已拒绝系统初始化", "System initialization rejected"],
   system_initialized: ["系统已初始化", "System initialized"],
+  community_statistics_updated: ["已更新社区统计设置", "Community statistics settings updated"],
   usage_exported: ["已导出用量统计", "Usage analytics exported"],
   voice_transcription_settings_updated: [
     "已更新语音转文字设置",

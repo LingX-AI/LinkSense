@@ -201,6 +201,7 @@ export class SystemService {
     this.defaultLocaleCache = settings.default_locale
     return {
       initialized,
+      telemetry_available: this.config.telemetry?.disabled === false,
       initial_setup_required: initialized && raw.initial_setup_required === true,
       initialization_credential_required:
         !initialized && this.config.initializationToken !== undefined,

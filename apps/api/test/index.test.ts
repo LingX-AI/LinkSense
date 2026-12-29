@@ -410,6 +410,7 @@ function apiLifecycleFixture() {
           start: startBillingStatementScheduler,
           close: closeBillingStatementScheduler,
         },
+        telemetryScheduler: { start: async () => {}, close: async () => {} },
         clawHubScheduler: {
           start: startClawHubScheduler,
           close: closeClawHubScheduler,
