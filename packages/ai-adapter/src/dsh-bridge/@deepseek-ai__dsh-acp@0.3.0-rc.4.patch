@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index 631ac4b8c322ca54932a767beafaa09bf4e38f27..c16deb1fd0608a29895d8d3d08b04fb6342f5557 100644
+index 631ac4b8c322ca54932a767beafaa09bf4e38f27..b169f0b83b36630c93d3f332626f463567aed420 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -516,7 +516,20 @@ function turnEndToStopReason(reason) {
@@ -31,10 +31,10 @@ index 631ac4b8c322ca54932a767beafaa09bf4e38f27..c16deb1fd0608a29895d8d3d08b04fb6
 +		name: event.data.name,
  		title: event.data.name,
  		kind: "other",
-@@ -814,4 +828,65 @@ var AcpSession = class AcpSession {
+@@ -814,4 +828,84 @@ var AcpSession = class AcpSession {
  		if (inflight === void 0) this.agent.cancel({ kind: "user" });
  	}
-+	/** Publish only text deltas and completed thoughts owned by this ACP prompt, through the native ordered output queue. */
++	/** Publish text and thought deltas owned by this prompt through the native ordered output queue. */
 +	onAssistantStream(frame) {
 +		const inflight = this.inflight;
 +		if (inflight?.turn === void 0 || inflight.admissionController.signal.aborted || inflight.outputError !== void 0) return;
@@ -55,12 +55,31 @@ index 631ac4b8c322ca54932a767beafaa09bf4e38f27..c16deb1fd0608a29895d8d3d08b04fb6
 +			inflight.liveText = void 0;
 +			return;
 +		}
-+		// Providers may add separators to transient thought deltas. Project only
-+		// the sealed public block, before the next text delta, without metadata.
-+		const thought = frame.chunk.type === "block-end" && frame.chunk.block.type === "reasoning";
-+		if (!thought && frame.chunk.type !== "text-delta") return;
-+		const kind = thought ? "reasoning" : "text";
-+		const text = thought ? frame.chunk.block.text : frame.chunk.text;
++		const chunk = frame.chunk;
++		const sealed = chunk.type === "block-end" && chunk.block.type === "reasoning";
++		if (!sealed && chunk.type !== "reasoning-delta" && chunk.type !== "text-delta") return;
++		const kind = chunk.type === "text-delta" ? "text" : "reasoning";
++		let text = chunk.text;
++		if (kind === "reasoning") {
++			// pi-ai emits a synthetic double newline at each summary part's end.
++			// Hold it until the next part, or let the sealed block supply the tail.
++			const thought = live.thought ??= { start: live.reasoning.length, separator: "" };
++			if (sealed) {
++				const sent = live.reasoning.slice(thought.start);
++				live.thought = void 0;
++				if (!chunk.block.text.startsWith(sent)) {
++					// Some providers stream both text and summary, then keep just
++					// one. Count the committed block without replaying its prefix.
++					live.reasoning = live.reasoning.slice(0, thought.start) + chunk.block.text;
++					return;
++				}
++				text = chunk.block.text.slice(sent.length);
++			} else {
++				const separator = text === "\n\n";
++				text = thought.separator + (separator ? "" : text);
++				thought.separator = separator ? "\n\n" : "";
++			}
++		}
 +		if (!text) return;
 +		// Join only adjacent text still waiting on the ACP writer. A tool or
 +		// another session update takes the tail and seals the previous batch.
@@ -97,7 +116,7 @@ index 631ac4b8c322ca54932a767beafaa09bf4e38f27..c16deb1fd0608a29895d8d3d08b04fb6
 +	}
  	/**
  	* Process one durable event and enqueue its standard ACP projections.
-@@ -827,9 +902,12 @@ var AcpSession = class AcpSession {
+@@ -827,9 +921,12 @@ var AcpSession = class AcpSession {
  			if (event.type === "assistant/message") {
  				const inflight = this.inflight?.turn === event.data.turn ? this.inflight : void 0;
 +				const live = inflight?.liveText?.step === event.data.step ? inflight.liveText : void 0;
@@ -114,13 +133,13 @@ index 631ac4b8c322ca54932a767beafaa09bf4e38f27..c16deb1fd0608a29895d8d3d08b04fb6
 +					}
  				});
  				this.outputTail = delivery.catch((error) => {
-@@ -1040,4 +1118,5 @@ const Config = Schema.object({
+@@ -1040,4 +1137,5 @@ const Config = Schema.object({
  	provider: Schema.string(),
  	model: Schema.string(),
 +	streamAssistantText: Schema.boolean().default(false),
  	sessionListPageSize: Schema.natural().min(1).default(DEFAULT_SESSION_LIST_PAGE_SIZE)
  });
-@@ -1081,4 +1160,7 @@ function apply(ctx, config) {
+@@ -1081,4 +1179,7 @@ function apply(ctx, config) {
  		if (record?.ownsSession(session) === true) record.onSessionEvent(session, event);
  	});
 +	if (config.streamAssistantText) ctx.on("agent/assistant-stream", ({ agent, frame }) => {

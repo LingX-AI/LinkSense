@@ -1,0 +1,14 @@
+diff --git a/lib/index.js b/lib/index.js
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -686,7 +686,9 @@
+ 					arguments: args
+ 				}, {
+ 					signal: AbortSignal.any([execution.signal, opts.signal]),
+-					timeout: opts.toolCallTimeoutMs,
++					// A human may need longer than the default 60s. Keep the normal
++					// cancellation signal and timeout for every other tool.
++					timeout: publicName === "mcp__linksense_core__request_user_form" ? MAX_TIMER_DELAY_MS : opts.toolCallTimeoutMs,
+ 					toolDefinition: callDefinition
+ 				});
+ 			} catch (error) {

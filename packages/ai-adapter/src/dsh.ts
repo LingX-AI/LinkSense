@@ -25,8 +25,10 @@ const pnpmWorkspaceYaml = readFileSync(
   new URL("./dsh-bridge/pnpm-workspace.yaml", import.meta.url),
   "utf8",
 );
-const acpPatchName = `@deepseek-ai__dsh-acp@${AI_HARNESS_VERSIONS.runtimes.dsh}.patch`;
-const acpPatch = readFileSync(new URL(`./dsh-bridge/${acpPatchName}`, import.meta.url), "utf8");
+const runtimePatches = ["dsh-acp", "dsh-mcp-client"].map(component => {
+  const name = `@deepseek-ai__${component}@${AI_HARNESS_VERSIONS.runtimes.dsh}.patch`;
+  return { name, content: readFileSync(new URL(`./dsh-bridge/${name}`, import.meta.url), "utf8") };
+});
 const bridgeName = "bridge.mjs";
 export const dshCloseReceiptName = "dsh-closed-session";
 export const dshCompletedSessionEnvironment = "LINKSENSE_DSH_COMPLETED_SESSION_ID";
@@ -187,7 +189,7 @@ ${sourceStartHook}`);
     ...recipe,
     files: [
       ...recipe.files.map((file) => file === bridge ? { ...file, content } : file),
-      { path: `${recipe.bootstrapDir}/${acpPatchName}`, content: acpPatch },
+      ...runtimePatches.map(patch => ({ path: `${recipe.bootstrapDir}/${patch.name}`, content: patch.content })),
     ],
   };
 }
