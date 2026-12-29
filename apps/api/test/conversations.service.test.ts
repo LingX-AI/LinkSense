@@ -3521,6 +3521,24 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(result.conversation.execution_status).toBe("running");
   });
 
+  it("returns the first position and latest snapshot per reasoning item without intermediate copies", async () => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({ lastTurnStatus: "completed" }));
+    fixture.prisma.conversationTurn.findMany.mockResolvedValueOnce([turnRow({ id: TURN_ID, status: "completed" })]);
+    const snapshot = (index: number, item: string, streaming = true) => eventRow({
+      id: "50000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+      sequenceNo: BigInt(index), turnId: TURN_ID, sseEventId: CONVERSATION_ID + ":" + index,
+      eventType: "conversation.harness.activity",
+      payloadJson: { schema_version: 1, index, kind: "reasoning", item_id: item, streaming, text: "step " + index },
+    });
+    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([
+      snapshot(6, "b"), snapshot(5, "b"), snapshot(4, "b"),
+      snapshot(3, "a", false), snapshot(2, "a"), snapshot(1, "a"),
+    ]);
+    const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
+    expect(result.events.map(event => event.sequence_no)).toEqual([1, 3, 4, 6]);
+  });
+
   it("restores harness tool starts outside the recent event window without expanding the SSE snapshot", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({ lastTurnStatus: "completed" }));

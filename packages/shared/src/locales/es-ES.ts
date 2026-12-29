@@ -236,6 +236,7 @@ export const errorMessages = {
   "AI_HARNESS_UNSUPPORTED": "El entorno de ejecución de IA configurado no admite esta acción.",
   "AI_HARNESS_SELECTION_REQUIRED": "Elige un agente predeterminado antes de crear una tarea.",
   AI_HARNESS_OUTPUT_LIMIT: "Se alcanzó el límite de generación. El resultado puede estar incompleto. Puedes seguir generando contenido.",
+  ARTIFACT_DELIVERY_FAILED: "No se pudieron entregar algunos archivos. Puedes pedir los archivos que faltan en esta conversación.",
   AI_HARNESS_NO_OUTPUT: "Esta tarea no generó una respuesta útil ni un archivo descargable.",
   "AI_HARNESS_TURN_FAILED": "La ejecución de IA no terminó. Revisa el contenido guardado antes de continuar.",
   "DEPLOYMENT_STOPPED": "Esta tarea se detuvo por una actualización del sistema. Se conservó el contenido existente. Revisa su progreso antes de continuar manualmente.",

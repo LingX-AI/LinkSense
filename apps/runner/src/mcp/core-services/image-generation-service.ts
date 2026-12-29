@@ -32,10 +32,6 @@ import {
   type CoreMcpToolModule,
 } from "../core-service-module.js"
 
-const generateImageArgumentsSchema = imageGenerationToolRequestSchema.safeExtend({
-  conversation_id: z.uuid().optional(),
-})
-
 const artifactResultSchema = z.object({
   success: z.literal(true),
   artifact_id: z.uuid(),
@@ -70,27 +66,16 @@ export const imageGenerationCoreMcpModule = {
       .string()
       .min(32)
       .parse(environment.LINKSENSE_FILE_SERVICE_TOKEN)
-    const conversationId = z
-      .uuid()
-      .parse(environment.LINKSENSE_CONVERSATION_ID)
+    z.uuid().parse(environment.LINKSENSE_CONVERSATION_ID)
 
     return {
       key: "image_generation",
       tools: [generateImageTool],
       async callTool(input) {
         try {
-          const arguments_ = generateImageArgumentsSchema.parse(
+          const arguments_ = imageGenerationToolRequestSchema.parse(
             input.argumentsValue,
           )
-          if (
-            arguments_.conversation_id &&
-            arguments_.conversation_id !== conversationId
-          ) {
-            throw new ImageGenerationMcpError({
-              code: "IMAGE_GENERATION_FORBIDDEN",
-              retryable: false,
-            })
-          }
           const requestBody: z.infer<typeof imageGenerationRequestSchema> = {
             prompt: arguments_.prompt,
             image_name: arguments_.image_name,
@@ -361,7 +346,6 @@ const generateImageTool = {
   inputSchema: {
     type: "object",
     properties: {
-      conversation_id: { type: "string", format: "uuid" },
       prompt: { type: "string" },
       input_images: {
         type: "array", minItems: 1, maxItems: imageEditingLimits.maxImages,

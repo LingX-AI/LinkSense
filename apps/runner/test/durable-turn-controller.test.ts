@@ -342,6 +342,12 @@ it("keeps final tool outcomes, ignoring preliminary results and duplicate calls"
         yield { type: "tool-call", ...call };
         yield { type: "tool-output-denied", toolCallId: "call-2", toolName: "shell" };
         yield { type: "tool-result", toolCallId: "call-3", toolName: "shell", output: { exitCode: 7, output: "private" } };
+        const artifact = { toolCallId: "call-4", toolName: "mcp__linksense_core__register_artifact" };
+        yield { type: "tool-call", ...artifact, input: {
+          workspace_relative_path: "private/report.html", display_name: "report.html", web_root_relative_path: "private",
+        } };
+        yield { type: "tool-result", ...artifact, output: { isError: true,
+          content: [{ type: "text", text: JSON.stringify({ code: "WEB_SITE_RESOURCES_MISSING", message: "private" }) }] } };
         yield { type: "finish", finishReason: "stop" };
       },
     },
@@ -360,6 +366,10 @@ it("keeps final tool outcomes, ignoring preliminary results and duplicate calls"
       { eventType: "conversation.tool.completed", payload: { activity: "search", outcome: "failed" } },
       { eventType: "conversation.tool.completed", payload: { activity: "command", outcome: "denied" } },
       { eventType: "conversation.tool.completed", payload: { activity: "command", outcome: "failed" } },
+      { eventType: "conversation.tool.started", payload: { activity: "artifact", artifact_ref: {
+        key: expect.stringMatching(/^[0-9a-f]{64}$/u), web_bundle: true, display_name: "report.html",
+      } } },
+      { eventType: "conversation.tool.completed", payload: { activity: "artifact", outcome: "failed", artifact_failure: "resources" } },
     ]);
     expect(JSON.stringify(deliveredEvents)).not.toContain("private");
     expect(deliveredEvents.at(-1)).toMatchObject({ payload: { turn_status: "completed" } });
@@ -722,7 +732,8 @@ it("delivers the first text immediately, coalesces a burst while writing, and fl
       { eventType: "conversation.harness.activity", payload: { kind: "commentary", text: "首" + burst } },
       { eventType: "conversation.tool.started" },
       { eventType: "conversation.tool.completed" },
-      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Checking the output" } },
+      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Checking", streaming: true } },
+      { eventType: "conversation.harness.activity", payload: { kind: "reasoning", text: "Checking the output", streaming: false } },
       { eventType: "conversation.message.delta", payload: { delta: "末" } },
       { eventType: "conversation.message.completed", payload: { text: "末" } },
       { eventType: statusEvent, payload: { turn_status: "completed" } },

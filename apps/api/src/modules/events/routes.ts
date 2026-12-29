@@ -18,6 +18,8 @@ import {
   runnerStartSettledSchema,
   runtimeServiceSessionHeader,
   type ConversationEvent,
+  harnessFormExchangeSchema,
+  harnessImageRequestSchema,
   imagePreviewRegistrationSchema,
   sensitiveDataRelayInputSchema,
 } from "@linksense/shared"
@@ -291,6 +293,18 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       }
       await services.privacyMaskingActivity.record(body)
       return reply.send(ok({ recorded: true }, request.id))
+    })
+
+    app.post("/runner/interactive-form", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = harnessFormExchangeSchema.parse(request.body)
+      return reply.send(await services.conversations.exchangeHarnessForm(ownerId, body))
+    })
+
+    app.post("/file-service/view-image", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = harnessImageRequestSchema.parse(request.body)
+      return reply.send(await services.files.viewHarnessImage({ ...body, ownerId }))
     })
 
     app.post("/image-previews", async (request, reply) => {

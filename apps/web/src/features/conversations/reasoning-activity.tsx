@@ -40,6 +40,7 @@ export function ReasoningActivity({
   const scrollAreaRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const disclosureRef = useRef<HTMLButtonElement>(null)
+  const previewRef = useRef<HTMLSpanElement>(null)
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const { scrollContainerRef, contentRef, scrollToBottom, pauseAutoFollow } =
     useConversationScroll(reasoningId, {
@@ -62,6 +63,17 @@ export function ReasoningActivity({
         : extractReasoningActivityText(content, turnRunning ? "last" : "first"),
     [content, turnRunning, expanded]
   )
+
+  // A long single paragraph otherwise keeps showing the same clipped prefix
+  // even as new deltas arrive. The expanded reader keeps its own scroll state.
+  const followPreview = turnRunning && streaming
+  useLayoutEffect(() => {
+    const line = previewRef.current
+    if (!line) return
+    line.scrollLeft = followPreview
+      ? Math.max(0, line.scrollWidth - line.clientWidth)
+      : 0
+  }, [followPreview, preview])
 
   useLayoutEffect(() => {
     if (!viewport) return
@@ -112,6 +124,7 @@ export function ReasoningActivity({
                 }}
               >
                 <span
+                  ref={previewRef}
                   className={cn(
                     "reasoning-activity-preview m-0 min-w-0 truncate",
                     shimmer && "shimmer"

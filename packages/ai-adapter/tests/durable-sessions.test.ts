@@ -233,7 +233,7 @@ describe("durable harness agent definitions", () => {
       model: "ignored",
     });
     expect(attached).toMatchObject({
-      activeTools: ["shell", "apply_patch", "askUserQuestions", "readFile"],
+      activeTools: ["shell", "apply_patch", "readFile"],
       toolsContext: {
         readFile: {
           readableAttachmentPaths: ["/tmp/attachment-b.txt"],

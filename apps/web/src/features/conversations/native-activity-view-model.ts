@@ -2,6 +2,7 @@ import {
   browserUseToolName,
   coreMcpServerKey,
   legacyLocalBrowserToolName,
+  type ArtifactFailureReason,
   type HarnessToolActivity,
 } from "@linksense/shared"
 import type { TFunction } from "i18next"
@@ -17,7 +18,9 @@ export type ActivityDisplayItem = NativeCodexItem | { type: "toolCall"; id: stri
 
 type ToolResultNotice = {
   category: HarnessToolActivity | "workspace"
-  state: "stopped" | "failed" | "denied" | "ended"
+  state: "stopped" | "failed" | "denied" | "ended" | "registered" | "recovered"
+  failure?: ArtifactFailureReason
+  displayName?: string
 }
 
 export type NativeActivityDetailRow =
@@ -88,6 +91,14 @@ export function translateNativeActivitySummary(
 }
 
 export function translateToolResult(result: ToolResultNotice, t: TFunction, target?: string): string {
+  const delivery = result.failure ??
+    (result.state === "registered" || result.state === "recovered"
+      ? result.state
+      : result.category === "artifact" && result.state === "failed" ? "registration" : undefined)
+  if (delivery) {
+    const status = t(`conversation.harnessTools.delivery.${delivery}`)
+    return result.displayName ? t("conversation.harnessTools.single", { tool: result.displayName, status }) : status
+  }
   return t("conversation.harnessTools.single", {
     tool: target ?? t(`conversation.harnessTools.${result.category}`),
     status: t(`conversation.harnessTools.${result.state}`),

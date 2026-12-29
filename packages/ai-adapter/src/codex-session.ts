@@ -11,7 +11,8 @@ import {
   type CodexHarnessSettings,
 } from "@ai-sdk/harness-codex";
 import { harnessSessionDataDirectoryPathV2, readWorkDirSkillsV2 } from "@ai-sdk/harness/utils";
-import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
+import { conversationFormToolTimeoutSeconds, coreMcpServerKey, modelAutoCompactTokenLimitFor } from "@linksense/shared";
+import type { CoreMcpServer } from "./core-mcp-tools.js";
 import { z } from "zod";
 
 import {
@@ -33,6 +34,24 @@ import {
   nativeWindowsPath,
   readBoundedSandboxFile,
 } from "./workspace-sandbox.js";
+
+// Dynamic tools are fixed at thread/start. At thread/resume the adapter
+// enables native MCP only for tools absent from the saved thread.
+function codexInteractiveTools(server: CoreMcpServer & { cwd: string } | {
+  url: string;
+  http_headers: Readonly<Record<string, string>>;
+}) {
+  return {
+    mcp_servers: {
+      [coreMcpServerKey]: {
+        ...server,
+        enabled_tools: ["request_user_form", "view_image"],
+        required: true,
+        tool_timeout_sec: conversationFormToolTimeoutSeconds,
+      },
+    },
+  };
+}
 
 export type CodexSessionInput = SessionInput & {
   instructions?: string;
@@ -183,7 +202,11 @@ export function createDurableCodexAgent(options: {
           (context.contextWindow === undefined
             ? undefined
             : modelAutoCompactTokenLimitFor(context.contextWindow));
+        const core = context.mcpServers?.[coreMcpServerKey];
         return {
+          ...(core && context.collaborationMode !== "plan" && !context.disableBuiltinTools
+            ? codexInteractiveTools({ url: core.url, http_headers: core.headers ?? {} })
+            : {}),
           ...(context.contextWindow === undefined
             ? {}
             : { model_context_window: context.contextWindow }),
@@ -237,7 +260,7 @@ export function createDurableCodexAgent(options: {
         ? []
         : planning
           ? ["readFile"]
-          : ["shell", "apply_patch", "askUserQuestions", "readFile"];
+          : ["shell", "apply_patch", "readFile"];
       return {
         ...rest,
         model: context.model,
@@ -328,10 +351,13 @@ export async function openCodexSession(
   const { contextWindow, modelAutoCompactTokenLimit } = configuration;
   const limit = modelAutoCompactTokenLimit ??
     (contextWindow === undefined ? undefined : modelAutoCompactTokenLimitFor(contextWindow));
+  const core = input.resumeFrom !== undefined && configuration.collaborationMode !== "plan" &&
+    !configuration.disableBuiltinTools && configuration.mcpServers?.[coreMcpServerKey];
   const codexSettings: CodexHarnessSettings = {
     webSearch: false,
-    ...(contextWindow === undefined && limit === undefined ? {} : {
+    ...(contextWindow === undefined && limit === undefined && !core ? {} : {
       codexConfig: {
+        ...(core ? codexInteractiveTools({ ...core, cwd: workspace }) : {}),
         ...(contextWindow === undefined ? {} : { model_context_window: contextWindow }),
         ...(limit === undefined ? {} : {
           model_auto_compact_token_limit: limit,

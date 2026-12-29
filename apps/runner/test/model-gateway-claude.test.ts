@@ -158,6 +158,41 @@ describe("Claude Code Messages gateway", () => {
     },
   );
 
+  it.each(["response.reasoning_text.delta", "response.reasoning_summary_text.delta"])(
+    "keeps %s separate from answers, tool blocks, and subsequent provider input",
+    async (type) => {
+      const { send, upstream, meter } = await start();
+      upstream.mockResolvedValueOnce(sse(
+        { type: "response.output_item.added", item: { type: "reasoning", encrypted_content: "hidden field" } },
+        { type, delta: "Checking ", encrypted_content: "hidden field" },
+        { type, delta: "files" },
+        { type: "response.output_text.delta", delta: "Hi" },
+        { type: "response.completed", response: toolResponse },
+      ));
+      const events = await readEvents(await send({ ...request, stream: true, tools: [tool("Read")] }));
+      expect(events.slice(1, 9)).toMatchObject([
+        { type: "content_block_start", index: 0, content_block: { type: "thinking" } },
+        { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Checking " } },
+        { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "files" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "content_block_start", index: 1, content_block: { type: "text" } },
+        { type: "content_block_delta", index: 1, delta: { text: "Hi" } },
+        { type: "content_block_stop", index: 1 },
+        { type: "content_block_start", index: 2, content_block: { type: "tool_use" } },
+      ]);
+      expect(JSON.stringify(events)).not.toContain("hidden field");
+      expect(meter).toHaveBeenCalledTimes(1);
+      upstream.mockResolvedValueOnce(Response.json(completed));
+      const next = await send({ ...request, messages: [
+        ...request.messages,
+        { role: "assistant", content: [{ type: "thinking", thinking: "Checking files" }, { type: "text", text: "Hi" }] },
+        { role: "user", content: "Next" },
+      ] });
+      expect(next.status).toBe(200);
+      expect(upstream.mock.calls[1]?.[1]?.body).not.toContain("Checking files");
+    },
+  );
+
   it("streams text before the provider finishes, emits tool input only after metering, and closes the message", async () => {
     const { send, upstream, meter } = await start();
     const stream = new TransformStream<Uint8Array, Uint8Array>();
@@ -306,9 +341,15 @@ describe("Claude Code Messages gateway", () => {
     expect(meter).toHaveBeenCalledTimes(1);
   });
 
+  it("accepts authorized core forms and image tools in default mode", async () => {
+    const { send, upstream } = await start({});
+    upstream.mockResolvedValueOnce(Response.json(completed));
+    expect((await send({ ...request, tools: [tool("mcp__linksense_core__request_user_form"), tool("mcp__linksense_core__view_image")] })).status).toBe(200);
+  });
+
   it("rejects shell tools, unknown MCP tools, unsupported blocks and oversized requests before provider access", async () => {
     const { send, upstream, meter } = await start({}, { incomingRequestBodyLimit: 1024 });
-    for (const name of ["Bash", "mcp__other__read", "mcp__linksense_core__unknown", "mcp__linksense_core__request_user_form"]) {
+    for (const name of ["Bash", "mcp__other__read", "mcp__linksense_core__unknown", "mcp__untrusted__request_user_form"]) {
       expect((await send({ ...request, tools: [tool(name)] })).status).toBe(400);
     }
     for (const block of [

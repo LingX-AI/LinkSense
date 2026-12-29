@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { link, mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -130,7 +130,9 @@ describe("document conversion Core MCP module", () => {
       join(workspaceRoot, "attachments", "linked.csv"),
     )
 
+    await link(outsidePath, join(workspaceRoot, "attachments", "linked-copy.csv"))
     for (const workspaceRelativePath of [
+      "attachments/linked-copy.csv",
       "../outside.csv",
       "attachments/linked.csv",
     ]) {

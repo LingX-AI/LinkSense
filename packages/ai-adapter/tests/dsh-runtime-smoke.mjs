@@ -32,6 +32,8 @@ const turnAbort = new AbortController();
 // one Runner text event. Exercise the real ACP transport and cold resume.
 const burst = Array.from({ length: 4_500 }, (_, index) => `片${index}🚀`);
 const finishFirstResponse = Promise.withResolvers();
+const firstThought = Promise.withResolvers();
+const finishFirstThought = Promise.withResolvers();
 const firstText = Promise.withResolvers();
 const heldText = Promise.withResolvers();
 const requestHeld = Promise.withResolvers();
@@ -230,6 +232,7 @@ try {
       prompt: text, model: active.model, tools: [], skills: [],
       abortSignal: signal, emit: (part) => {
         parts.push(part);
+        if (part.type === "reasoning-delta") firstThought.resolve(part.delta);
         if (part.type === "text-delta") onText?.(part.delta);
       },
     });
@@ -246,6 +249,8 @@ try {
   active = await openDshSession(firstOptions);
   await assert.rejects(active.session.doCompact({}), /compaction/i);
   const first = await prompt("first prompt", undefined, firstText.resolve);
+  assert.equal(await bounded(firstThought.promise, "DSH held its first thought until block completion"), "Checking");
+  finishFirstThought.resolve();
   assert.equal(await bounded(firstText.promise, "DSH did not emit text before model completion"), "reply");
   finishFirstResponse.resolve();
   await bounded(first.result.done);
@@ -254,7 +259,8 @@ try {
   assert.ifError(providerError);
   assert.equal(streamedText(first.parts), "reply 0");
   const thoughts = first.parts.filter(({ type }) => type === "reasoning-delta");
-  assert.equal(thoughts.map(({ delta }) => delta).join("").trim(), "Checking inputs.");
+  assert(thoughts.length >= 2, "DSH must stream reasoning deltas");
+  assert.equal(thoughts.map(({ delta }) => delta).join(""), "Checking inputs.");
   assert(first.parts.findIndex(part => part.type === "reasoning-delta") <
     first.parts.findIndex(part => part.type === "text-delta"), "DSH reasoning must precede its visible text");
   await assertWorkspaceContext(0, workspace);
@@ -515,6 +521,7 @@ try {
   process.stdout.write(`DSH runtime smoke passed: truncated reply and reasoning-only resume, native Plan and Goal, cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write, bash, glob, grep and apply_patch tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {
   turnAbort.abort();
+  finishFirstThought.resolve();
   finishFirstResponse.resolve();
   server.closeAllConnections();
   await Promise.all([active?.session.doDestroy(), new Promise((resolve) => server.close(resolve))]);
@@ -632,7 +639,12 @@ async function writeResponse(response, model, index, text, hold) {
     const summary = { type: "summary_text", text: "Checking inputs." };
     send("response.output_item.added", { output_index: 0, item: { id, type: "reasoning", summary: [] } });
     send("response.reasoning_summary_part.added", { ...fields, part: { type: "summary_text", text: "" } });
-    send("response.reasoning_summary_text.delta", { ...fields, delta: summary.text });
+    if (index === 0) {
+      send("response.reasoning_summary_text.delta", { ...fields, delta: "Checking" });
+      await finishFirstThought.promise;
+      if (response.destroyed) return;
+      send("response.reasoning_summary_text.delta", { ...fields, delta: " inputs." });
+    } else send("response.reasoning_summary_text.delta", { ...fields, delta: summary.text });
     send("response.reasoning_summary_text.done", { ...fields, text: summary.text });
     send("response.reasoning_summary_part.done", { ...fields, part: summary });
     reasoning = { id, type: "reasoning", summary: [summary] };

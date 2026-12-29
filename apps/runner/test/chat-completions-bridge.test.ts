@@ -329,6 +329,38 @@ describe("bridged completion termination", () => {
     )).toEqual([]);
   };
 
+  it("streams explicit provider reasoning separately and closes it before the reply", async () => {
+    const frames = [
+      choice({ reasoning_content: "先检查", encrypted_content: "sensitive" }),
+      choice({ reasoning_content: "文件。" }),
+      choice({ content: "已完成" }), choice({}, "stop"), done,
+    ];
+    const events = await consume(frames);
+    expect(events.filter(e => e.event === "response.reasoning_text.delta")
+      .map(e => e.data.delta)).toEqual(["先检查", "文件。"]);
+    const end = events.findIndex(e => e.event === "response.output_item.done");
+    expect(events[end]?.data.item).toMatchObject({
+      type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: "先检查文件。" }],
+    });
+    expect(end).toBeLessThan(events.findIndex(e => e.event === "response.output_text.delta"));
+    expect(events.at(-1)?.data.response).toMatchObject({
+      output_text: "已完成", output: [{ type: "reasoning" }, { type: "message" }],
+    });
+    expect(events.map(e => e.data.sequence_number)).toEqual(events.map((_, index) => index));
+    expect(JSON.stringify(events)).not.toContain("sensitive");
+  });
+
+  it("keeps reasoning-only truncation incomplete without manufacturing a response message", async () => {
+    const message = { reasoning_content: "In progress", content: null };
+    const events = await consume([choice(message), choice({}, "length"), done]);
+    const result = { output_text: "", status: "incomplete", output: [
+      { type: "reasoning", content: [{ type: "reasoning_text", text: "In progress" }] },
+    ] };
+    expect(events.at(-1)?.data.response).toMatchObject(result);
+    assertNoCompletion(events);
+    expect(chatCompletionToResponse({ choices: [{ message, finish_reason: "length" }] }, "fixture")).toMatchObject(result);
+  });
+
   it.each([
     { content: "An unfinished answer" },
     { tool_calls: [toolCall(0, "{}")] },

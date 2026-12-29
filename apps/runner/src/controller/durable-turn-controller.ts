@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { harnessModelFailure, harnessToolOutcome } from "@linksense/ai-adapter/harness-events";
+import { harnessModelFailure, harnessToolResult, isCodexReasoningSummary } from "@linksense/ai-adapter/harness-events";
 import pLimit from "p-limit";
 import { z } from "zod";
 import type { Logger } from "pino";
@@ -63,7 +63,7 @@ import { WorkspaceBoundaryError, WorkspaceManager, WorkspaceOwnerMismatchError, 
 import { RuntimeCleanupError, waitForRuntimeStop } from "../runtime-cleanup.js";
 import { HarnessBindingClientError, HarnessBindingHttpClient } from "../harness/binding-client.js";
 import { HarnessTimeline, harnessPlan } from "../harness/timeline.js";
-import { harnessToolPreview } from "../harness/tool-preview.js";
+import { harnessArtifactReference, harnessToolPreview } from "../harness/tool-preview.js";
 import { writeSharedRegularFileAtomically } from "../workspace/filesystem.js";
 import { HarnessSupervisorUnavailableError } from "./harness-supervisor.js";
 import type { HarnessSupervisor, HarnessSessionRevokedEvent } from "./harness-supervisor.js";
@@ -296,6 +296,7 @@ function attachmentPathsFingerprint(paths: readonly string[]): string | undefine
 function modelLimits(provider: DurableHarnessTurnBody["modelProvider"]) {
   return {
     ...(provider.modelContextWindow === undefined ? {} : { contextWindow: provider.modelContextWindow }),
+    ...(provider.supportsImageInput === undefined ? {} : { supportsImageInput: provider.supportsImageInput }),
     ...(provider.maxOutputTokens === undefined ? {} : { maxOutputTokens: provider.maxOutputTokens }),
     ...(provider.modelAutoCompactTokenLimit === undefined
       ? {} : { modelAutoCompactTokenLimit: provider.modelAutoCompactTokenLimit }),
@@ -1514,7 +1515,10 @@ export class DurableTurnController {
               await text.flush();
               await publishActivity(timeline.boundary());
             }
-            const preview = timeline.append(kind, part.id, part.type === "reasoning-start" ? "" : part.text);
+            const preview = timeline.append(
+              kind, part.id, part.type === "reasoning-start" ? "" : part.text,
+              turn.harness === "codex" && part.type === "reasoning-delta" && isCodexReasoningSummary(part.providerMetadata),
+            );
             if (preview) await publishActivity(preview);
             if (part.type === "text-delta") {
               const backpressure = text.append(part.text);
@@ -1532,14 +1536,17 @@ export class DurableTurnController {
           } else if (part.type === "tool-call") {
             await publishActivity(timeline.toolStarted(part.toolCallId, structured ? undefined : harnessPlan(part, context)));
             const preview = harnessToolPreview(part, context);
-            await this.writeTurnProjection(turn, () => projector.toolStarted(part.toolCallId, part.toolName, preview, timeline.step));
+            const artifactRef = harnessArtifactReference(turn.conversationId, part, context);
+            await this.writeTurnProjection(turn, () => projector.toolStarted(part.toolCallId, part.toolName, preview, timeline.step, artifactRef));
           } else if (
             part.type === "tool-result" || part.type === "tool-error" || part.type === "tool-output-denied"
           ) {
-            const outcome = harnessToolOutcome(part);
-            if (outcome) {
-              await this.writeTurnProjection(turn, () => projector.toolCompleted(part.toolCallId, part.toolName, outcome));
-              await publishActivity(timeline.toolCompleted(part.toolCallId, outcome));
+            const result = harnessToolResult(part);
+            if (result) {
+              await this.writeTurnProjection(turn, () => projector.toolCompleted(
+                part.toolCallId, part.toolName, result.outcome, result.artifactFailure, result.imageFileId,
+              ));
+              await publishActivity(timeline.toolCompleted(part.toolCallId, result.outcome));
             }
           } else if (part.type === "error") {
             modelFailure ??= harnessModelFailure(part.error);

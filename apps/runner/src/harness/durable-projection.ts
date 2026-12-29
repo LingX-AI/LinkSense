@@ -14,6 +14,8 @@ import {
   harnessToolItemPrefix,
   runnerHarnessUsageSchema,
   type AiHarnessKind,
+  type ArtifactFailureReason,
+  type ArtifactReference,
   type HarnessActivity,
   type HarnessGoalOutcome,
   type HarnessToolOutcome,
@@ -266,7 +268,7 @@ export class DurableTurnProjector {
     await this.persist();
   }
 
-  async toolStarted(rawId: string, toolName: string, preview?: HarnessToolPreview, step?: number): Promise<void> {
+  async toolStarted(rawId: string, toolName: string, preview?: HarnessToolPreview, step?: number, artifactRef?: ArtifactReference): Promise<void> {
     const toolCallId = toolCallKey(rawId);
     this.assertOpen();
     const existing = this.state.tools[toolCallId];
@@ -280,14 +282,15 @@ export class DurableTurnProjector {
       ...this.bindingEpochField(),
       eventType: "conversation.tool.started",
       visibility: "user_visible",
-      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity, ...(step ? { step } : {}), ...(preview ? { preview } : {}) },
+      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity,
+        ...(step ? { step } : {}), ...(preview ? { preview } : {}), ...(artifactRef ? { artifact_ref: artifactRef } : {}) },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
     this.state.tools[toolCallId] = { activity, started: true, completed: false };
     await this.persist();
   }
 
-  async toolCompleted(rawId: string, toolName: string, outcome: HarnessToolOutcome = "completed"): Promise<void> {
+  async toolCompleted(rawId: string, toolName: string, outcome: HarnessToolOutcome = "completed", failure?: ArtifactFailureReason, imageFileId?: string): Promise<void> {
     const toolCallId = toolCallKey(rawId);
     this.assertOpen();
     const existing = this.state.tools[toolCallId];
@@ -301,7 +304,9 @@ export class DurableTurnProjector {
       ...this.bindingEpochField(),
       eventType: "conversation.tool.completed",
       visibility: "user_visible",
-      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity, outcome },
+      payload: { schema_version: 1, item_id: harnessToolItemPrefix + toolCallId, activity, outcome,
+        ...(imageFileId ? { image_file_id: imageFileId } : {}),
+        ...(failure ? { artifact_failure: failure } : {}) },
     };
     await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
     this.state.tools[toolCallId] = { activity, started: existing?.started ?? true, completed: true };

@@ -3076,6 +3076,17 @@ export const ptBR = {
       error: "A execução encontrou um problema recuperável",
     },
     harnessTools: {
+      delivery: {
+        registered: "Arquivo registrado",
+        recovered: "Arquivo registrado após nova tentativa",
+        missing: "O arquivo a ser entregue não foi encontrado",
+        resources: "Alguns recursos do site estão ausentes ou não podem ser usados",
+        invalid: "Não é possível entregar este arquivo ou pasta",
+        permission: "Você não tem permissão para entregar este arquivo",
+        size: "O arquivo é grande demais para ser entregue",
+        unavailable: "O registro de arquivos está temporariamente indisponível",
+        registration: "Falha ao registrar o arquivo",
+      },
       command: "Executar comando",
       read: "Ler arquivos",
       write: "Atualizar arquivos",

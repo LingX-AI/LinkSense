@@ -272,6 +272,27 @@ export const conversationUserInputResponseSchema = z.discriminatedUnion(
   ],
 );
 
+export const interactiveFormRequestSchema = z.strictObject({
+  message: z.string().trim().min(1).max(4_000),
+  requestedSchema: conversationFormRequestedSchema,
+  uiHints: conversationFormUiHintsSchema,
+  responseSemantics: conversationFormResponseSemanticsSchema,
+  waitingPolicy: conversationFormWaitingPolicySchema.default({ kind: "required" }),
+});
+
+export const harnessFormExchangeSchema = z.strictObject({
+  conversationId: z.uuid(),
+  runtimeGeneration: z.uuid(),
+  turnId: z.uuid(),
+  requestId: z.uuid(),
+  form: interactiveFormRequestSchema.optional(),
+});
+export type HarnessFormExchange = z.infer<typeof harnessFormExchangeSchema>;
+export const harnessFormResultSchema = z.strictObject({
+  response: conversationUserInputResponseSchema.nullable(),
+});
+export type HarnessFormResult = z.infer<typeof harnessFormResultSchema>;
+
 export const nativeUserInputResponseSchema = conversationUserInputResponseSchema;
 export type NativeUserInputResponse = z.infer<typeof nativeUserInputResponseSchema>;
 

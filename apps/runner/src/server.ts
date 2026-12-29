@@ -12,7 +12,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { ApplicationBuilderRequestError } from "./application-builder-error.js";
 import { WebSiteRequestError } from "./web-site-error.js";
 import { constants } from "node:fs";
-import { access, mkdir } from "node:fs/promises";
+import { access, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import rateLimit from "@fastify/rate-limit";
@@ -32,10 +32,8 @@ import {
   webSiteLegacyToolRequestSchema,
   builtInCapabilityDefinitionForId,
   capabilitySelectionIdSchema,
-  conversationFormRequestedSchema,
-  conversationFormResponseSemanticsSchema,
-  conversationFormUiHintsSchema,
-  conversationFormWaitingPolicySchema,
+  interactiveFormRequestSchema,
+  harnessImageRequestSchema,
   emitInteractiveApplicationCustomEventInputSchema,
   getKnowledgeDocumentDownloadUrlInputSchema,
   getKnowledgeDocumentMarkdownInputSchema,
@@ -121,6 +119,7 @@ import {
   TURN_START_CONTRACT_VERSION,
 } from "./turn-start-contract.js";
 import {
+  assertTaskDirectoryParents,
   WorkspaceOwnerMismatchError,
   type WorkspaceManager,
 } from "./workspace/workspace-manager.js";
@@ -147,13 +146,6 @@ const mcpArtifactBodySchema = z.strictObject({
   mimeType: z.string().max(160).optional(),
   artifactKind: z.string().max(80).optional(),
   webRootRelativePath: z.string().min(1).max(2_000).optional(),
-});
-const mcpInteractiveFormBodySchema = z.strictObject({
-  message: z.string().trim().min(1).max(4_000),
-  requestedSchema: conversationFormRequestedSchema,
-  uiHints: conversationFormUiHintsSchema,
-  responseSemantics: conversationFormResponseSemanticsSchema,
-  waitingPolicy: conversationFormWaitingPolicySchema.default({ kind: "required" }),
 });
 const mcpInteractiveApplicationEventBodySchema =
   emitInteractiveApplicationCustomEventInputSchema;
@@ -1061,6 +1053,22 @@ export function buildRunnerServer(
   });
 
   app.post<{ Params: { conversationId: string } }>(
+    "/mcp-file-service/:conversationId/view-image",
+    async (request, reply) => {
+      const conversationId = uuid.parse(request.params.conversationId);
+      const token = request.headers.authorization?.replace(/^Bearer\s+/iu, "");
+      if (!token) return reply.code(401).send({ code: "FILE_SERVICE_FORBIDDEN" });
+      const body = harnessImageRequestSchema.pick({ workspaceRelativePath: true }).parse(request.body);
+      try {
+        return await pool.viewHarnessImage(conversationId, token, body.workspaceRelativePath);
+      } catch (error) {
+        if (error instanceof FileServiceRequestError) return reply.code(error.statusCode).send({ code: error.code });
+        return reply.code(404).send({ code: "NOT_FOUND" });
+      }
+    },
+  );
+
+  app.post<{ Params: { conversationId: string } }>(
     "/mcp-file-service/:conversationId/register-artifact",
     async (request, reply) => {
       const conversationId = uuid.parse(request.params.conversationId);
@@ -1113,7 +1121,7 @@ export function buildRunnerServer(
           retryable: false,
         });
       }
-      const body = mcpInteractiveFormBodySchema.parse(request.body);
+      const body = interactiveFormRequestSchema.parse(request.body);
       const controller = new AbortController();
       const abortRequest = () => controller.abort();
       const abortDisconnectedReply = () => {
@@ -2143,6 +2151,7 @@ export function buildRunnerServer(
   );
 
   type DurableTurnScope = Omit<HarnessSandboxTurnScope, "lease"> & {
+    workspaceDirectory: string;
     fingerprint: string;
     authorizationFingerprint: string;
     leaseId: string;
@@ -2309,6 +2318,7 @@ export function buildRunnerServer(
             output_price_per_million: "0",
           },
           supportsImageInput: body.modelProvider.supportsImageInput,
+          automationExecution: "automationExecution" in body && body.automationExecution === true,
           harness: body.harness,
           ...(body.harness === "claude" ? { reasoningEffort: body.reasoningEffort } : {}),
           modelContextWindow: body.modelProvider.modelContextWindow,
@@ -2365,6 +2375,7 @@ export function buildRunnerServer(
         harness: body.harness,
         runtimeGeneration: body.expectedRuntimeGeneration,
         workspacePath: prepared.workspacePath,
+        workspaceDirectory: prepared.workspaceDirectory,
         serviceSessionId: config.LINKSENSE_SERVICE_SESSION_ID,
         readableAttachmentPaths,
         fingerprint,
@@ -2471,7 +2482,20 @@ export function buildRunnerServer(
       if (!environment) {
         return reply.code(403).send({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
       }
+      // The task can change its own filesystem after the lease was issued.
+      // Recheck the owner mount and the originally authorized directory.
+      try {
+        const paths = workspaceManager.pathsFor(conversationId.data);
+        await assertTaskDirectoryParents(paths.home, path.join(paths.workspace, ".boundary"));
+        if (path.relative(paths.home, paths.workspace) !== scope.workspacePath ||
+            await realpath(paths.workspace) !== scope.workspaceDirectory) {
+          return reply.code(403).send({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+        }
+      } catch {
+        return reply.code(403).send({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+      }
       const server = createCoreServiceServer(environment, {
+        workspaceRoot: scope.workspaceDirectory,
         includeDefaultCatalog:
           harness === "codex" && environment.LINKSENSE_COLLABORATION_MODE === "plan",
       });

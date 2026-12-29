@@ -8,6 +8,10 @@ const viewedImageReferenceSchema = z.object({
   params: z.object({ item: z.object({ type: z.literal("imageView"), fileId: z.uuid() }) }),
 });
 
+const harnessImageReferenceSchema = z.object({
+  tool_activity: z.literal("read"), tool_outcome: z.literal("completed"), image_file_id: z.uuid(),
+});
+
 type ImageReferenceInput = {
   events: readonly { payloadJson: unknown; turnId?: string | null }[];
   messages: readonly { contentText: string; turnId?: string | null }[];
@@ -16,6 +20,11 @@ type ImageReferenceInput = {
 export function referencedImageTurnIds(input: ImageReferenceInput): Map<string, string | null> {
   const references = new Map<string, string | null>();
   for (const event of input.events) {
+    const viewed = harnessImageReferenceSchema.safeParse(event.payloadJson);
+    if (viewed.success) {
+      references.set(viewed.data.image_file_id, event.turnId ?? null);
+      continue;
+    }
     const parsed = viewedImageReferenceSchema.safeParse(event.payloadJson);
     if (parsed.success) references.set(parsed.data.params.item.fileId, event.turnId ?? null);
   }

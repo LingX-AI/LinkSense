@@ -84,11 +84,7 @@ export function createCoreMcpRegistry(
     mode?: CoreMcpCollaborationMode
     /** Explicit fixture-only modules; production registration stays negotiated. */
     extraModules?: readonly CoreMcpModuleDefinition[]
-    /**
-     * Tools this runtime cannot serve, removed from discovery and calls. Pi
-     * and DSH hide the blocking user form: their runtimes have no native
-     * form channel, so a call could never complete.
-     */
+    /** Tools this execution cannot serve, removed from discovery and calls. */
     unavailableToolNames?: readonly string[]
   } = {},
 ): CoreMcpRegistry {

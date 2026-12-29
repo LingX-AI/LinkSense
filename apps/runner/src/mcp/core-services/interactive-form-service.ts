@@ -522,7 +522,7 @@ const requestUserFormTool = {
     requestUserFormSafetyInstructions,
   ].join(" "),
   inputSchema: mcpToolInputSchemaSchema.parse(
-    z.toJSONSchema(interactiveFormArgumentsSchema),
+    z.toJSONSchema(interactiveFormArgumentsSchema, { io: "input" }),
   ),
   annotations: {
     title: "Request user form input",

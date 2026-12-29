@@ -14,11 +14,12 @@ const readOnlyTools = ["Read", "Grep", "Glob"];
 const planTools = new Set([...readOnlyTools, ...harnessPlanToolNames]);
 const availableTools = new Set([
   ...readOnlyTools, "Write", "Edit",
-  ...coreMcpToolNamesFor("default").filter(name => name !== "request_user_form")
+  ...coreMcpToolNamesFor("default")
     .map(name => `mcp__${coreMcpServerKey}__${name}`),
 ]);
 
 const text = z.object({ type: z.literal("text"), text: z.string() });
+const thinking = z.object({ type: z.literal("thinking"), thinking: z.string() });
 const image = z.object({
   type: z.literal("image"),
   source: z.object({
@@ -45,7 +46,7 @@ const message = z.discriminatedUnion("role", [
   }),
   z.object({
     role: z.literal("assistant"),
-    content: z.union([z.string(), z.array(z.discriminatedUnion("type", [text, toolUse])).min(1)]),
+    content: z.union([z.string(), z.array(z.discriminatedUnion("type", [text, toolUse, thinking])).min(1)]),
   }),
   z.object({ role: z.literal("system"), content: z.union([z.string(), z.array(text).min(1)]) }),
 ]);
@@ -85,6 +86,9 @@ function messageInput({ role, content }: z.infer<typeof message>): JsonObject[] 
     parts = [];
   };
   for (const block of content) {
+    // Claude returns its previous thinking blocks with tool follow-ups. They
+    // are display-only and must not be sent back as model input.
+    if (block.type === "thinking") continue;
     if (block.type === "text" || block.type === "image") {
       parts.push(inputPart(block));
       continue;
@@ -210,6 +214,8 @@ export class ClaudeMessage {
   // Hash the restored UTF-16 code units so even a split surrogate pair matches without retaining the stream.
   private readonly streamedHash = createHash("sha256");
   private streamedLength = 0;
+  private thinkingOpen = false;
+  private textIndex = 0;
 
   constructor(
     private readonly response: ServerResponse,
@@ -231,7 +237,7 @@ export class ClaudeMessage {
   async start(): Promise<void> {
     beginSseResponse(this.response);
     await this.event("message_start", { message: this.message });
-    // Upstream reasoning and tool fragments are private. Keep the SDK alive between visible blocks.
+    // Keep the SDK alive between visible blocks and while waiting for complete tools.
     const heartbeat = setInterval(() => {
       if (!this.response.writableNeedDrain && !this.response.writableEnded && !this.response.destroyed) {
         void this.event("ping", {}).catch(() => this.response.destroy());
@@ -241,14 +247,31 @@ export class ClaudeMessage {
     this.response.once("close", () => clearInterval(heartbeat));
   }
 
+  async thinkingDelta(value: string): Promise<void> {
+    if (!value || this.streamedLength) return;
+    if (!this.thinkingOpen) {
+      await this.event("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } });
+      this.thinkingOpen = true;
+    }
+    await this.event("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: value } });
+  }
+
+  private async closeThinking(): Promise<void> {
+    if (!this.thinkingOpen) return;
+    await this.event("content_block_stop", { index: 0 });
+    this.thinkingOpen = false;
+    this.textIndex = 1;
+  }
+
   async textDelta(value: string): Promise<void> {
     if (!value) return;
     if (!this.streamedLength) {
-      await this.event("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
+      await this.closeThinking();
+      await this.event("content_block_start", { index: this.textIndex, content_block: { type: "text", text: "" } });
     }
     this.streamedHash.update(value, "utf16le");
     this.streamedLength += value.length;
-    await this.event("content_block_delta", { index: 0, delta: { type: "text_delta", text: value } });
+    await this.event("content_block_delta", { index: this.textIndex, delta: { type: "text_delta", text: value } });
   }
 
   async finish(payload: JsonObject, usage: Usage, incomplete: boolean): Promise<JsonObject | null> {
@@ -309,7 +332,8 @@ export class ClaudeMessage {
     const stop = refused ? "refusal" : truncated ? "max_tokens" : ids.size ? "tool_use" : "end_turn";
     const counts = messageUsage(usage);
     if (!this.response.headersSent) return { ...this.message, content, usage: counts, stop_reason: stop };
-    let index = 0;
+    await this.closeThinking();
+    let index = this.textIndex;
     if (continuation) await this.event("content_block_delta", { index, delta: { type: "text_delta", text: continuation } });
     if (this.streamedLength) await this.event("content_block_stop", { index: index++ });
     for (const block of content) {

@@ -4734,6 +4734,71 @@ describe("conversation turn responses", () => {
     }
   )
 
+  it("keeps the answer visible with a separate artifact delivery warning after refresh", () => {
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          turns: [
+            {
+              ...completedConversation.turns![0]!,
+              status: "failed",
+              error_code: "ARTIFACT_DELIVERY_FAILED",
+              error_message: "private storage path",
+            },
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    expect(screen.getByText("处理完成")).toBeVisible()
+    expect(screen.getByText(/有文件未能交付/)).toBeVisible()
+    expect(screen.queryByText("private storage path")).toBeNull()
+  })
+
+  it("distinguishes failed and recovered artifact registration in the live timeline", () => {
+    const turn = { ...completedConversation.turns![0]!, status: "running" as const }
+    const activities = ["failed", "completed"].flatMap((outcome, index) =>
+      ["started", "completed"].map((stage, offset) =>
+        mapLegacyConversationActivity(
+          {
+            type: "conversation.tool." + stage,
+            turn_id: turn.id,
+            id: String(index * 2 + offset),
+            sequence_no: index * 2 + offset + 1,
+            created_at: "2026-07-11T08:00:01.000Z",
+            payload: {
+              item_id: "harness-tool:" + index,
+              tool_activity: "artifact",
+              action: "registering_artifact",
+              ...(offset
+                ? {
+                    tool_outcome: outcome,
+                    ...(index ? {} : { artifact_failure: "resources" }),
+                  }
+                : { artifact_ref: { key: "a".repeat(64), display_name: "report.html", web_bundle: true } }),
+            },
+          },
+          "fallback"
+        )
+      )
+    )
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          messages: [completedConversation.messages![0]!],
+          turns: [turn],
+          running_turn: turn,
+          activities,
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    expect(screen.getByText(/report\.html.*网页缺少所需资源/)).toBeVisible()
+    expect(screen.getByText(/重新登记成功/)).toBeVisible()
+  })
+
   it("hides untrusted details when a failed harness has only a generic failure code", async () => {
     render(
       <ConversationThread
@@ -4798,6 +4863,52 @@ describe("conversation turn responses", () => {
     expect(within(summary).queryByText(/次操作|毫秒|08:00:01/)).toBeNull()
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute("aria-expanded","false")
+  })
+
+  it("updates the same open thinking row and keeps the public summary separate when display is disabled", async () => {
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const snapshot = (index: number, text: string, streaming: boolean) => ({
+      id: "activity-" + index,
+      turn_id: turn.id,
+      type: "conversation.harness.activity",
+      sequence_no: index,
+      created_at: "2026-07-11T08:00:03.000Z",
+      payload: {
+        schema_version: 1, kind: "reasoning", index, item_id: "thought",
+        text, streaming, summary: streaming ? "Checking files" : "Files checked",
+      },
+    })
+    const first = snapshot(1, "First line", true)
+    const next = snapshot(2, "First line\nSecond line", true)
+    const last = snapshot(3, "First line\nSecond line\nDone", false)
+    const thread = (events: ReturnType<typeof snapshot>[], showReasoning = true) => (
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          messages: completedConversation.messages!.slice(0, 1),
+          turns: [turn],
+          running_turn: turn,
+          events,
+        }}
+        showReasoning={showReasoning}
+        onDownload={vi.fn()}
+      />
+    )
+    const { container, rerender } = render(thread([first]))
+    await userEvent.click(screen.getByText("First line"))
+    rerender(thread([first, next]))
+    expect(container.querySelectorAll(".reasoning-activity-row")).toHaveLength(1)
+    expect(screen.getByRole("region", { name: "思考内容" })).toHaveTextContent(
+      /First line.*Second line/
+    )
+    rerender(thread([first, last], false))
+    expect(container.querySelector(".reasoning-activity-row")).toBeNull()
+    expect(screen.queryByText(/First line/)).toBeNull()
+    expect(screen.getByText("Files checked")).toBeVisible()
   })
 
   it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
@@ -5107,6 +5218,15 @@ describe("conversation turn responses", () => {
         "browser",
         "other",
         "workspace",
+        "delivery.registered",
+        "delivery.recovered",
+        "delivery.missing",
+        "delivery.resources",
+        "delivery.invalid",
+        "delivery.permission",
+        "delivery.size",
+        "delivery.unavailable",
+        "delivery.registration",
         "ended",
         "failed",
         "denied",

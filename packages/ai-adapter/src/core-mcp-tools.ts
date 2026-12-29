@@ -2,7 +2,7 @@ import type { JSONSchema7 } from "@ai-sdk/provider";
 import { jsonSchema, type Tool, type ToolSet } from "@ai-sdk/provider-utils";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { coreMcpServerKey } from "@linksense/shared";
+import { coreMcpServerKey, harnessImageResultSchema } from "@linksense/shared";
 import { z } from "zod";
 
 export type CoreMcpServer = {
@@ -15,6 +15,7 @@ export type CoreMcpServer = {
 // cancellation signal ends them. Keep MCP's numeric timeout within 32 bits.
 const coreToolTimeoutMs = 24 * 24 * 60 * 60 * 1000;
 
+const imageContent = harnessImageResultSchema.omit({ file_id: true }).extend({ type: z.literal("image") });
 const toolResultSchema = z.looseObject({
   content: z.array(z.unknown()),
   isError: z.boolean().optional(),
@@ -72,6 +73,14 @@ export async function connectCoreMcpTools(options: {
         inputSchema: jsonSchema<Record<string, unknown>>(
           definition.inputSchema as JSONSchema7,
         ),
+        ...(definition.name === "view_image" ? {
+          toModelOutput: ({ output }) => {
+            const image = imageContent.parse(output.content.find(part => imageContent.safeParse(part).success));
+            return { type: "content", value: [
+              { type: "file", mediaType: image.mimeType, data: { type: "data", data: image.data } },
+            ] };
+          },
+        } : {}),
         execute: async (input, { abortSignal }) => {
           if (input === null || Array.isArray(input)) {
             throw new Error("LinkSense core tool input must be an object");

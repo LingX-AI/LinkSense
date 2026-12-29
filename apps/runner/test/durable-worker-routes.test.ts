@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { coreToolEndpoints, coreToolEnvironment, issueCoreToolTokens } from "../src/core-tool-authorization.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -73,7 +74,18 @@ function recoveryBody(original: ReturnType<typeof startBody>) {
 }
 
 async function createWorker(expectedConversationIds = [conversationId]) {
-  const root = await mkdtemp(path.join(tmpdir(), "linksense-durable-worker-routes-"));
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const generateImage = vi.fn(async () => ({
+    success: true, provider: "openai", model: "gpt-image-2", image_count: 1,
+    unit_price: "0.25", total_cost: "0.25", currency: "USD",
+    transparency: { requested: false, strategy: "none", chroma_key: null },
+    images: [{ data_base64: image.toString("base64"), mime_type: "image/png", display_name: "Edited.png", has_transparency: false }],
+  }));
+  const registerArtifact = vi.fn(async (_conversation: string, _token: string, file: { displayName: string }) => ({
+    success: true, file_id: randomUUID(), artifact_id: randomUUID(),
+    display_name: file.displayName, download_card_event_id: randomUUID(),
+  }));
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "linksense-durable-worker-routes-")));
   roots.push(root);
   const config = parseRunnerConfig({
     LINKSENSE_RUNNER_MODE: "worker",
@@ -137,17 +149,18 @@ async function createWorker(expectedConversationIds = [conversationId]) {
   } as unknown as HarnessRuntime;
   const server = buildRunnerServer(
     config,
-    { closeConversation: vi.fn(async () => undefined) } as unknown as AppServerProcessPool,
+    { generateImage, registerArtifact, closeConversation: vi.fn(async () => undefined) } as unknown as AppServerProcessPool,
     workspaceManager,
     undefined,
     undefined,
     undefined,
     { publishBatch },
-    { "ai-sdk": runtime },
+    { "ai-sdk": runtime, codex: runtime, pi: runtime, claude: runtime },
     modelGateway,
   );
   return {
     server,
+    registerArtifact, generateImage, image,
     paths,
     issueLease,
     releaseLease,
@@ -370,6 +383,95 @@ describe("worker durable harness HTTP routes", () => {
       await worker.server.close();
     }
   });
+
+  it.each(["ai-sdk", "codex", "pi", "claude"] as const)(
+    "registers a website from the authorized %s workspace, independent of the worker cwd",
+    async harness => {
+      const worker = await createWorker();
+      const headers = {
+        authorization: `Bearer ${workerSecret}`, "x-linksense-owner-id": ownerId,
+        "x-linksense-ai-harness": harness, "x-linksense-workspace": "workspace",
+      };
+      try {
+        await worker.server.listen({ host: "127.0.0.1", port: 0 });
+        const address = worker.server.server.address();
+        if (!address || typeof address === "string") throw new Error("missing server port");
+        const runnerOrigin = `http://127.0.0.1:${address.port}`;
+        const tokens = issueCoreToolTokens();
+        worker.durableCoreToolEnvironment.mockReturnValue({
+          ...coreToolEnvironment({ conversationId, tokens, collaborationMode: "default", knowledgeSearchTimeoutMs: 1000,
+            endpoints: coreToolEndpoints({ conversationId, runnerOrigin }) }),
+          LINKSENSE_CORE_TOOL_PROFILE: "harness", LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+        });
+        const prepared = await worker.server.inject({
+          method: "POST", url: `/conversations/${conversationId}/turns/durable/prepare`,
+          headers, payload: { ...startBody(), harness },
+        });
+        expect(prepared.statusCode).toBe(200);
+        const root = path.join(worker.paths.workspace, "site");
+        await mkdir(root);
+        await writeFile(path.join(root, "index.html"), '<img src="cover.png">');
+        await writeFile(path.join(root, "cover.png"), worker.image);
+        const rpc = async (method: string, params: Record<string, unknown> = {}) => {
+          const response = await fetch(`${runnerOrigin}/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`, {
+            method: "POST", headers: { ...headers, accept: "application/json, text/event-stream", "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+          });
+          expect(response.status).toBe(200);
+          return response.json();
+        };
+        const args = { workspace_relative_path: "site/index.html", display_name: "index.html", web_root_relative_path: "site" };
+        expect(await rpc("tools/call", { name: "register_artifact", arguments: args })).toMatchObject({ result: { isError: false } });
+        expect(worker.registerArtifact).toHaveBeenCalledWith(conversationId, tokens.fileService, {
+          workspaceRelativePath: "site/index.html", displayName: "index.html", webRootRelativePath: "site",
+        });
+        const catalog = await rpc("tools/list");
+        for (const name of ["register_artifact", "generate_image"]) {
+          const tool = catalog.result.tools.find((item: { name: string }) => item.name === name);
+          expect(tool.inputSchema.properties).not.toHaveProperty("conversation_id");
+        }
+        expect(await rpc("tools/call", { name: "register_artifact", arguments: { ...args, conversation_id: randomUUID() } }))
+          .toMatchObject({ result: { isError: true } });
+        expect(worker.registerArtifact).toHaveBeenCalledOnce();
+        expect(await rpc("tools/call", {
+          name: "generate_image", arguments: { prompt: "Edit", image_name: "Edited", conversation_id: randomUUID() },
+        })).toMatchObject({ result: { isError: true } });
+        expect(worker.generateImage).not.toHaveBeenCalled();
+
+        await writeFile(path.join(worker.paths.workspace, "report.csv"), "name,city\nLin,Paris\n");
+        expect(await rpc("tools/call", {
+          name: "convert_document_to_markdown", arguments: { workspace_relative_path: "report.csv" },
+        })).toMatchObject({ result: { isError: false, content: [{ text: expect.stringContaining("Paris") }] } });
+
+        expect(await rpc("tools/call", {
+          name: "generate_image", arguments: { prompt: "Edit this image", image_name: "Edited", input_images: ["site/cover.png"] },
+        })).toMatchObject({ result: { isError: false } });
+        expect(worker.generateImage).toHaveBeenCalledWith(conversationId, expect.any(String),
+          expect.objectContaining({ input_images: [{ data_base64: worker.image.toString("base64"), mime_type: "image/png" }] }),
+          expect.any(AbortSignal));
+        const artifacts = path.join(worker.paths.workspace, "artifacts");
+        const files = await readdir(artifacts);
+        expect(files).toHaveLength(1);
+        const [filename] = files;
+        if (!filename) throw new Error("missing edited image");
+        expect(await readFile(path.join(artifacts, filename))).toEqual(worker.image);
+        expect(worker.registerArtifact).toHaveBeenLastCalledWith(conversationId, tokens.fileService,
+          expect.objectContaining({ workspaceRelativePath: "artifacts/" + filename }));
+
+        const moved = worker.paths.workspace + "-moved";
+        await rename(worker.paths.workspace, moved);
+        await symlink(moved, worker.paths.workspace, "dir");
+        const denied = await fetch(`${runnerOrigin}/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`, {
+          method: "POST", headers: { ...headers, accept: "application/json, text/event-stream", "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "register_artifact", arguments: args } }),
+        });
+        expect(denied.status).toBe(403);
+        expect(worker.registerArtifact).toHaveBeenCalledTimes(2);
+      } finally {
+        await worker.server.close();
+      }
+    },
+  );
 
   it.each(["core", "full"] as const)("serves the %s tool catalog only for active durable turns", async (edition) => {
     const worker = await createWorker();

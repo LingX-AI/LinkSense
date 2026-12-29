@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
+  harnessFormExchangeSchema,
+  harnessImageRequestSchema,
   imagePreviewRegistrationSchema,
   runnerPrivacyMaskingCaptureSchema,
   type RunnerPrivacyMaskingCapture,
@@ -69,7 +71,7 @@ describe("controller and dynamic worker HTTP contracts", () => {
   });
 
   it.each([undefined, "01900000-0000-7000-8000-000000000006"])(
-    "relays native image previews from the worker sink through the controller with service session %s",
+    "relays native previews, Harness images and form creation and polling with service session %s",
     async (serviceSessionId) => {
       const fileId = "01900000-0000-7000-8000-000000000007";
       const input = {
@@ -84,11 +86,34 @@ describe("controller and dynamic worker HTTP contracts", () => {
         expect(imagePreviewRegistrationSchema.parse(body)).toEqual(input);
         return { file_id: fileId };
       });
-      api.post("/internal/image-previews", async (request) => {
+      api.addHook("onRequest", async request => {
         expect(request.headers.authorization).toBe(`Bearer ${globalSecret}`);
         expect(request.headers["x-linksense-owner-id"]).toBe(ownerId);
         expect(request.headers["x-linksense-service-session"]).toBe(serviceSessionId);
+      });
+      api.post("/internal/image-previews", async (request) => {
         return registerPreview(request.body);
+      });
+      const identity = { conversationId, turnId: projectionTurnId, requestId: capabilityId, runtimeGeneration: "01900000-0000-7000-8000-000000000008" };
+      const form = harnessFormExchangeSchema.parse({
+        ...identity,
+        form: {
+          message: "Choose", requestedSchema: { type: "object", properties: { choice: { type: "string" } } },
+          uiHints: {}, responseSemantics: { kind: "input" }, waitingPolicy: { kind: "required" },
+        },
+      });
+      const response = { action: "accept", content: { choice: "A" } };
+      const imageRequest = { conversationId, turnId: projectionTurnId, workspaceRelativePath: "attachments/chart.png" };
+      const image = { file_id: fileId, mimeType: "image/png", data: "AQID" };
+      const exchanges = vi.fn();
+      api.post("/internal/runner/interactive-form", async request => {
+        const body = harnessFormExchangeSchema.parse(request.body);
+        exchanges(body);
+        return { response: body.form ? null : response };
+      });
+      api.post("/internal/file-service/view-image", async request => {
+        expect(harnessImageRequestSchema.parse(request.body)).toEqual(imageRequest);
+        return image;
       });
       const apiUrl = await api.listen({ host: "127.0.0.1", port: 0 });
       const workers = { request: vi.fn<WorkerManager["request"]>() } as unknown as WorkerManager;
@@ -112,6 +137,10 @@ describe("controller and dynamic worker HTTP contracts", () => {
 
         await expect(sink.registerImagePreview(input)).resolves.toEqual({ file_id: fileId });
         expect(registerPreview).toHaveBeenCalledExactlyOnceWith(input);
+        await expect(sink.viewHarnessImage(imageRequest)).resolves.toEqual(image);
+        await expect(sink.exchangeHarnessForm(form)).resolves.toEqual({ response: null });
+        await expect(sink.exchangeHarnessForm(identity)).resolves.toEqual({ response });
+        expect(exchanges.mock.calls).toEqual([[form], [identity]]);
         expect(workers.request).not.toHaveBeenCalled();
       } finally {
         await sink?.close();

@@ -1,4 +1,10 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from "react"
+import {
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react"
 import dayjs from "dayjs"
 import type { TFunction } from "i18next"
 import { useTranslation } from "react-i18next"
@@ -78,42 +84,38 @@ export function ConversationStructuredUserInputForm({
   const [values, setValues] = useState<Record<string, FormValue>>(() =>
     initialValues(request)
   )
-  const [showErrors, setShowErrors] = useState(false)
-  const [touched, setTouched] = useState<Set<string>>(() => new Set())
+  const [validatedFields, setValidatedFields] = useState<Set<string>>(
+    () => new Set()
+  )
   const required = useMemo(
     () => new Set(request.requested_schema.required ?? []),
     [request.requested_schema.required]
   )
-  const errors = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(request.requested_schema.properties).flatMap(
-          ([fieldId, field]) => {
-            const error = validateField(
-              field,
-              values[fieldId],
-              required.has(fieldId),
-              t
-            )
-            return error ? [[fieldId, error]] : []
-          }
-        )
-      ),
-    [request.requested_schema.properties, required, t, values]
-  )
+  const fields = Object.entries(request.requested_schema.properties)
+  const fieldError = (id: string, field: ConversationFormPrimitive) =>
+    validateField(field, values[id], required.has(id), t)
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setShowErrors(true)
+    if (formDisabled) return
+    setValidatedFields(new Set(fields.map(([id]) => id)))
+    if (fields.some(([id, field]) => fieldError(id, field))) return
     const content = buildResponseContent(request, values)
     if (
-      formDisabled ||
-      Object.keys(errors).length > 0 ||
       !conversationFormResponseMatchesSchema(request.requested_schema, content)
     ) {
       return
     }
     onSubmit({ action: "accept", content })
+  }
+
+  const clearValidation = (fieldId: string) => {
+    setValidatedFields((current) => {
+      if (!current.has(fieldId)) return current
+      const next = new Set(current)
+      next.delete(fieldId)
+      return next
+    })
   }
 
   return (
@@ -130,36 +132,30 @@ export function ConversationStructuredUserInputForm({
     >
       <CardContent className="pb-(--card-spacing)">
         <FieldGroup>
-          {Object.entries(request.requested_schema.properties).map(
-            ([fieldId, field], index) => {
-              const inputId = `${formId}-field-${index}`
-              const error = errors[fieldId]
-              const invalid = Boolean(
-                error && (showErrors || touched.has(fieldId))
-              )
-              return (
-                <StructuredField
-                  key={fieldId}
-                  fieldId={fieldId}
-                  inputId={inputId}
-                  field={field}
-                  value={values[fieldId]}
-                  required={required.has(fieldId)}
-                  disabled={formDisabled || savedAnswer}
-                  recommendation={recommendation?.[fieldId]}
-                  invalid={invalid}
-                  error={invalid ? error : undefined}
-                  uiHint={request.ui_hints[fieldId]}
-                  onBlur={() =>
-                    setTouched((current) => new Set(current).add(fieldId))
-                  }
-                  onChange={(value) =>
-                    setValues((current) => ({ ...current, [fieldId]: value }))
-                  }
-                />
-              )
-            }
-          )}
+          {fields.map(([fieldId, field], index) => (
+            <StructuredField
+              key={fieldId}
+              fieldId={fieldId}
+              inputId={`${formId}-field-${index}`}
+              field={field}
+              value={values[fieldId]}
+              required={required.has(fieldId)}
+              disabled={formDisabled || savedAnswer}
+              recommendation={recommendation?.[fieldId]}
+              error={
+                validatedFields.has(fieldId) ? fieldError(fieldId, field) : null
+              }
+              uiHint={request.ui_hints[fieldId]}
+              onBlur={() =>
+                setValidatedFields((current) => new Set(current).add(fieldId))
+              }
+              onEditStart={() => clearValidation(fieldId)}
+              onChange={(value) => {
+                clearValidation(fieldId)
+                setValues((current) => ({ ...current, [fieldId]: value }))
+              }}
+            />
+          ))}
         </FieldGroup>
       </CardContent>
       {!terminal && (
@@ -205,6 +201,21 @@ export function ConversationStructuredUserInputForm({
   )
 }
 
+function isWithinField(
+  field: HTMLElement,
+  target: EventTarget | null
+): boolean {
+  if (!(target instanceof Node)) return false
+  if (field.contains(target)) return true
+  // Date and time pickers render their dialogs outside the field.
+  for (const trigger of field.querySelectorAll("[aria-controls]")) {
+    const id = trigger.getAttribute("aria-controls")
+    if (id && field.ownerDocument.getElementById(id)?.contains(target))
+      return true
+  }
+  return false
+}
+
 function StructuredField({
   fieldId,
   inputId,
@@ -212,11 +223,11 @@ function StructuredField({
   value,
   required,
   disabled,
-  invalid,
   error,
   uiHint,
   recommendation,
   onBlur,
+  onEditStart,
   onChange,
 }: {
   fieldId: string
@@ -225,14 +236,15 @@ function StructuredField({
   value: FormValue | undefined
   required: boolean
   disabled: boolean
-  invalid: boolean
-  error?: string
+  error: string | null
   uiHint?: ConversationFormUiHint
   recommendation?: ConversationFormResponseValue
   onBlur: () => void
+  onEditStart: () => void
   onChange: (value: FormValue) => void
 }) {
   const { t } = useTranslation()
+  const invalid = Boolean(error)
   const errorId = `${inputId}-error`
   const descriptionId = `${inputId}-description`
   const describedBy = [
@@ -244,6 +256,7 @@ function StructuredField({
   const label = field.title ?? fieldId
   const singleSelect = "enum" in field || "oneOf" in field
   const radio = singleSelect && uiHint?.control === "radio"
+  const dropdown = singleSelect && !radio
   const labelId = radio ? `${inputId}-label` : undefined
 
   return (
@@ -251,6 +264,10 @@ function StructuredField({
       className="min-w-0 gap-1.5"
       data-invalid={invalid || undefined}
       data-disabled={disabled || undefined}
+      onBlur={(event) => {
+        if (disabled || dropdown) return
+        if (!isWithinField(event.currentTarget, event.relatedTarget)) onBlur()
+      }}
     >
       <FieldLabel
         id={labelId}
@@ -272,34 +289,36 @@ function StructuredField({
           })}
         </FieldDescription>
       )}
-      {renderControl({
-        field,
-        inputId,
-        label,
-        labelId,
-        required,
-        radio,
-        value,
-        disabled,
-        invalid,
-        describedBy: describedBy || undefined,
-        placeholder: uiHint?.placeholder,
-        multiline:
+      <StructuredControl
+        field={field}
+        inputId={inputId}
+        label={label}
+        labelId={labelId}
+        required={required}
+        radio={radio}
+        value={value}
+        disabled={disabled}
+        invalid={invalid}
+        describedBy={describedBy || undefined}
+        placeholder={uiHint?.placeholder}
+        multiline={
           uiHint?.control === "textarea" ||
           (field.type === "string" &&
             !("enum" in field) &&
             !("oneOf" in field) &&
-            (field.maxLength ?? 0) > 500),
-        onBlur,
-        onChange,
-        t,
-      })}
+            (field.maxLength ?? 0) > 500)
+        }
+        onBlur={onBlur}
+        onEditStart={onEditStart}
+        onChange={onChange}
+        t={t}
+      />
       {error && <FieldError id={errorId}>{error}</FieldError>}
     </Field>
   )
 }
 
-function renderControl(input: {
+function StructuredControl(input: {
   field: ConversationFormPrimitive
   inputId: string
   label: string
@@ -313,10 +332,12 @@ function renderControl(input: {
   placeholder?: string
   multiline: boolean
   onBlur: () => void
+  onEditStart: () => void
   onChange: (value: FormValue) => void
   t: TFunction
 }) {
   const { field } = input
+  const selectOpen = useRef(false)
   if (field.type === "boolean") {
     return (
       <Checkbox
@@ -343,7 +364,6 @@ function renderControl(input: {
           </Label>
         )}
         onCheckedChange={(checked) => input.onChange(checked === true)}
-        onBlur={input.onBlur}
       />
     )
   }
@@ -360,7 +380,6 @@ function renderControl(input: {
         disabled={input.disabled}
         aria-invalid={input.invalid || undefined}
         aria-describedby={input.describedBy}
-        onBlur={input.onBlur}
         onChange={(event) => input.onChange(event.target.value)}
       />
     )
@@ -374,7 +393,6 @@ function renderControl(input: {
         aria-invalid={input.invalid || undefined}
         aria-describedby={input.describedBy}
         className="grid gap-1.5 sm:grid-cols-2"
-        onBlur={input.onBlur}
       >
         {enumOptions(field).map((option, index) => {
           const optionId = `${input.inputId}-option-${index}`
@@ -428,7 +446,6 @@ function renderControl(input: {
           aria-describedby={input.describedBy}
           value={selected || null}
           disabled={input.disabled}
-          onBlur={input.onBlur}
           onValueChange={(value) => {
             if (typeof value === "string") input.onChange(value)
           }}
@@ -461,6 +478,17 @@ function renderControl(input: {
         modal={false}
         value={selected || null}
         disabled={input.disabled}
+        onOpenChange={(open, { reason }) => {
+          // Focus can land on the popup itself before any listbox option.
+          // While open, let Base UI distinguish leaving from returning to the trigger.
+          selectOpen.current = open
+          if (input.disabled) return
+          if (open) {
+            input.onEditStart()
+          } else if (reason === "focus-out" || reason === "outside-press") {
+            input.onBlur()
+          }
+        }}
         onValueChange={(value) => input.onChange(value ?? "")}
       >
         <SelectTrigger
@@ -468,7 +496,9 @@ function renderControl(input: {
           className="w-full"
           aria-invalid={input.invalid || undefined}
           aria-describedby={input.describedBy}
-          onBlur={input.onBlur}
+          onBlur={() => {
+            if (!input.disabled && !selectOpen.current) input.onBlur()
+          }}
         >
           <SelectValue>
             {options.find((option) => option.value === selected)?.label ??
@@ -533,7 +563,6 @@ function renderControl(input: {
       input.placeholder ?? input.t("conversation.userInput.answerPlaceholder"),
     "aria-invalid": input.invalid || undefined,
     "aria-describedby": input.describedBy,
-    onBlur: input.onBlur,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       input.onChange(event.target.value),
   }
