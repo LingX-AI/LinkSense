@@ -113,6 +113,21 @@ afterEach(() => {
 })
 
 describe("reasoning activity preview", () => {
+  it("follows the end of a streaming single line and resets to the beginning when it finishes", () => {
+    const first = "检查已下载的所有文件"
+    const { rerender } = render(
+      <ReasoningActivity content={first} turnRunning running streaming />
+    )
+    const line = screen.getByText(first)
+    Object.defineProperty(line, "scrollWidth", { value: 960 })
+    const updated = first + "并核对每个文件中的数据"
+    rerender(<ReasoningActivity content={updated} turnRunning running streaming />)
+    expect(screen.getByText(updated)).toBe(line)
+    expect(line.scrollLeft).toBe(360)
+    rerender(<ReasoningActivity content={updated} turnRunning={false} />)
+    expect(line.scrollLeft).toBe(0)
+  })
+
   it("shimmers compact and expanded reasoning independently of its completed item state", () => {
     const content = "Current reasoning content"
     const { rerender, container } = render(

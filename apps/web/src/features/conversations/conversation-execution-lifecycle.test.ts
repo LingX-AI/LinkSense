@@ -11,8 +11,12 @@ import {
 const activeTurnId = "30000000-0000-4000-8000-000000000001"
 
 describe("conversation execution lifecycle", () => {
-  it("keeps a known model failure on the matching turn without exposing raw provider errors", () => {
-    for (const code of ["model_provider_rate_limited", "private detail"]) {
+  it("keeps a known model or delivery failure on the matching turn without exposing raw provider errors", () => {
+    for (const code of [
+      "model_provider_rate_limited",
+      "ARTIFACT_DELIVERY_FAILED",
+      "private detail",
+    ]) {
       const transition = getConversationExecutionTransition({
         ...nativeTurnCompletedEvent(activeTurnId, "failed"),
         type: "conversation.status.changed",

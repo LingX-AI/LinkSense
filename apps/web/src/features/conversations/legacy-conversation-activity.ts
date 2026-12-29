@@ -85,6 +85,14 @@ function mergeToolLifecycle(
         : next
     return {
       ...settled,
+      artifact_ref:
+        settled.artifact_ref ?? previous.artifact_ref ?? next.artifact_ref,
+      artifact_failure:
+        settled.artifact_failure ??
+        previous.artifact_failure ??
+        next.artifact_failure,
+      image_file_id:
+        settled.image_file_id ?? previous.image_file_id ?? next.image_file_id,
       tool_step: settled.tool_step ?? previous.tool_step ?? next.tool_step,
       tool_preview:
         settled.tool_preview ?? previous.tool_preview ?? next.tool_preview,
@@ -96,6 +104,7 @@ function mergeToolLifecycle(
   const end = previousEnded ? previous : next
   return {
     ...end,
+    artifact_ref: start.artifact_ref ?? end.artifact_ref,
     action: end.action ?? start.action,
     tool_activity: end.tool_activity ?? start.tool_activity,
     tool_step: start.tool_step ?? end.tool_step,

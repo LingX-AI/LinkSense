@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest"
 
+import { harnessToolActivity, recoveredArtifactCalls } from "@/features/conversations/harness-tool-activity"
 import type { ConversationEvent } from "@/api/contracts"
 import {
   appendLiveActivity,
@@ -10,6 +11,74 @@ import {
 } from "@/features/conversations/legacy-conversation-activity"
 
 describe("legacy conversation activity mapping", () => {
+  it("recovers a failed website only for the same turn, entry and complete website across replay", () => {
+    const calls = [
+      ["a", true, "failed", "turn"],
+      ["b", true, "completed", "turn"],
+      ["a", false, "completed", "turn"],
+      ["a", true, "completed", "another"],
+      ["a", true, "completed", "turn"],
+    ] as const
+    const events = calls.flatMap(([key, site, outcome, turn], index) =>
+      ["started", "completed"].map((stage, offset) => ({
+        ...legacyCapabilityUsedEvent({
+          item_id: "harness-tool:" + index,
+          tool_activity: "artifact",
+          ...(offset
+            ? { tool_outcome: outcome }
+            : {
+                artifact_ref: {
+                  key: key.repeat(64),
+                  ...(site ? { web_bundle: true } : {}),
+                },
+              }),
+        }),
+        id: index + "-" + stage,
+        turn_id: turn,
+        type: "conversation.tool." + stage,
+        sequence_no: index * 2 + offset + 1,
+      }))
+    )
+    const live = events.reduce(
+      appendLiveActivity,
+      [] as ReturnType<typeof mapLegacyConversationActivity>[]
+    )
+    const history = collapseActivityLifecycle(
+      events
+        .map((event) => mapLegacyConversationActivity(event, event.id))
+        .reverse()
+    )
+    for (const list of [live, history]) {
+      expect([...recoveredArtifactCalls(list)]).toEqual(["4-completed"])
+    }
+  })
+
+  it("opens the viewed image after live completion and history replay", () => {
+    const fileId = "40000000-0000-4000-8000-000000000001"
+    const events = ["started", "completed"].map((stage, index) => ({
+      ...legacyCapabilityUsedEvent({
+        item_id: "harness-tool:picture",
+        tool_activity: "read",
+        ...(index
+          ? { tool_outcome: "completed", image_file_id: fileId }
+          : { tool_preview: { type: "imageView", path: "chart.png" } }),
+      }),
+      id: stage,
+      type: "conversation.tool." + stage,
+      sequence_no: index + 1,
+    }))
+    for (const ordered of [events, [...events].reverse()]) {
+      const items = ordered.reduce(
+        appendLiveActivity,
+        [] as ReturnType<typeof mapLegacyConversationActivity>[]
+      )
+      expect(items).toHaveLength(1)
+      expect(harnessToolActivity(items[0], false).item).toMatchObject({
+        type: "imageView", path: "chart.png", fileId,
+      })
+    }
+  })
+
   it("preserves the validated start preview after completion and reverse-order replay", () => {
     const tool_preview = {
       type: "commandExecution",

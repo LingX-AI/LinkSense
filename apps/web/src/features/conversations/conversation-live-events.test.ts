@@ -12,6 +12,18 @@ import { selectConversationTurnPlan } from "@/features/conversations/conversatio
 const TURN_ID = "40000000-0000-4000-8000-000000000001"
 
 describe("conversation live event retention", () => {
+  it("bounds live reasoning snapshots per turn, preserving the first position and ignoring stale previews", () => {
+    const update = (index: number, streaming = true): ConversationEvent => ({
+      id: "snapshot-" + index, type: "conversation.harness.activity",
+      sequence_no: index, created_at: "2026-07-11T08:00:03.000Z", turn_id: TURN_ID,
+      payload: { schema_version: 1, kind: "reasoning", index, item_id: "r", streaming, text: "第" + index + "段" },
+    })
+    let events: ConversationEvent[] = []
+    for (let i = 1; i < 90; i++) events = appendConversationLiveEvent(events, update(i))
+    expect(events).toEqual([update(1), update(89)])
+    events = appendConversationLiveEvent(events, update(90, false))
+    expect(appendConversationLiveEvent(events, update(60))).toEqual([update(1), update(90, false)])
+  })
   it("keeps the latest Harness plan on replay and through a long sequence of activities", () => {
     const event = (
       sequence_no: number,

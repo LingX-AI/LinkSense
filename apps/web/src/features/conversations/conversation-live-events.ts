@@ -39,22 +39,28 @@ export function appendConversationLiveEvent(
   }
   const activity = getHarnessActivity(event)
   if (activity) {
-    const samePlan = (value: ConversationEvent) =>
-      activity.kind === "plan" &&
-      value.turn_id === event.turn_id &&
-      getHarnessActivity(value)?.kind === "plan"
-    if (
-      current.some(
-        (value) =>
-          value.id === event.id ||
-          (samePlan(value) && value.sequence_no >= event.sequence_no)
-      )
-    )
-      return current
-    const retained =
-      activity.kind === "plan"
-        ? current.filter((value) => !samePlan(value))
-        : current
+    // A reasoning update is a snapshot. Keep its first position as well as
+    // the latest body without pushing tools or commentary out of the window.
+    let firstReasoning = false
+    const retained: ConversationEvent[] = []
+    for (const value of current) {
+      if (value.id === event.id) return current
+      const previous = value.turn_id === event.turn_id && getHarnessActivity(value)
+      if (previous && previous.kind === "plan" && activity.kind === "plan") {
+        if (value.sequence_no >= event.sequence_no) return current
+        continue
+      }
+      if (
+        previous && previous.kind === "reasoning" &&
+        activity.kind === "reasoning" && previous.item_id === activity.item_id
+      ) {
+        if (!previous.streaming || value.sequence_no >= event.sequence_no)
+          return current
+        if (firstReasoning) continue
+        firstReasoning = true
+      }
+      retained.push(value)
+    }
     const next = [...retained, event]
     if (next.length > maxHarnessToolEvents) {
       const index = next.findIndex(

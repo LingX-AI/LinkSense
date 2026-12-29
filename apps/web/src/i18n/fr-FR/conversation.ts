@@ -749,6 +749,17 @@ export const conversation = {
     error: "Un problème récupérable est survenu pendant l’exécution",
   },
   harnessTools: {
+    delivery: {
+      registered: "Fichier enregistré",
+      recovered: "Fichier enregistré après une nouvelle tentative",
+      missing: "Le fichier à transmettre est introuvable",
+      resources: "Certaines ressources du site sont manquantes ou inutilisables",
+      invalid: "Ce fichier ou ce dossier ne peut pas être transmis",
+      permission: "Vous n’avez pas l’autorisation de transmettre ce fichier",
+      size: "Le fichier est trop volumineux pour être transmis",
+      unavailable: "L’enregistrement des fichiers est temporairement indisponible",
+      registration: "Échec de l’enregistrement du fichier",
+    },
     command: "Exécuter une commande",
     read: "Lire des fichiers",
     write: "Modifier des fichiers",

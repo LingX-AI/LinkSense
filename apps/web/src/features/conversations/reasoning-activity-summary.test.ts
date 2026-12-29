@@ -34,6 +34,24 @@ function reasoningEvent(
 }
 
 describe("reasoning activity text", () => {
+  it("shows live Codex summaries without substituting the opt-in body or reviving a completed summary", () => {
+    const event = (sequence: number, streaming: boolean, summary?: string): ConversationEvent => ({
+      ...reasoningEvent(sequence, []),
+      type: "conversation.harness.activity",
+      payload: {
+        schema_version: 1, kind: "reasoning", index: sequence, item_id: "r",
+        text: "Separate body", streaming, ...(summary ? { summary } : {}),
+      },
+    })
+    const live = event(1, true, "Reviewing the file")
+    expect(selectReasoningActivitySummary("turn-1", {}, [live])?.text).toBe("Reviewing the file")
+    expect(selectReasoningActivitySummary("turn-1", {}, [event(2, false), live])).toBeNull()
+    expect(selectReasoningActivitySummary("turn-1", {}, [
+      event(2, false, "File reviewed"), live,
+    ])?.text).toBe("File reviewed")
+    expect(selectReasoningActivitySummary("turn-1", {}, [event(3, true)])).toBeNull()
+  })
+
   it.each([
     ["\nFirst thought\nSecond thought\n\nLast thought\n", "First thought"],
     [

@@ -770,6 +770,17 @@ export const conversationMessages = {
       error: "La ejecución ha encontrado un problema recuperable",
     },
     harnessTools: {
+      delivery: {
+        registered: "Archivo registrado",
+        recovered: "Archivo registrado tras volver a intentarlo",
+        missing: "No se encontró el archivo que se iba a entregar",
+        resources: "Faltan recursos del sitio web o no se pueden usar",
+        invalid: "No se puede entregar este archivo o carpeta",
+        permission: "No tienes permiso para entregar este archivo",
+        size: "El archivo es demasiado grande para entregarlo",
+        unavailable: "El registro de archivos no está disponible temporalmente",
+        registration: "No se pudo registrar el archivo",
+      },
       command: "Ejecutar comando",
       read: "Leer archivos",
       write: "Actualizar archivos",
