@@ -8,7 +8,8 @@ import { coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reas
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
-import { harnessToolOutcome } from "./harness-events.js";
+import { harnessToolResult, isCodexReasoningSummary } from "./harness-events.js";
+import type { ArtifactFailureReason } from "@linksense/shared";
 import { connectCoreMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
 import { gitBashPath, type createWorkspaceSandbox } from "./workspace-sandbox.js";
@@ -38,6 +39,7 @@ export const sessionConfigurationSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
+  supportsImageInput: z.boolean().optional(),
   maxOutputTokens: modelContextWindowSchema.optional(),
   reasoningEffort: reasoningEffortSchema,
   mcpServers: mcpServerSchema.optional(),
@@ -57,9 +59,9 @@ export type HarnessTurnEvent =
   | { type: "finish-step" }
   | { type: "text-delta"; id: string; delta: string }
   | { type: "reasoning-start" | "reasoning-end"; id: string }
-  | { type: "reasoning-delta"; id: string; delta: string }
+  | { type: "reasoning-delta"; id: string; delta: string; summary?: true }
   | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown; toolMetadata?: unknown }
-  | { type: "tool-result"; toolCallId: string; toolName: string; outcome: HarnessToolOutcome }
+  | { type: "tool-result"; toolCallId: string; toolName: string; outcome: HarnessToolOutcome; artifactFailure?: ArtifactFailureReason; imageFileId?: string }
   | { type: "finish"; finishReason: FinishReason; rawFinishReason?: string };
 
 export type HarnessTurn = {
@@ -246,7 +248,10 @@ export async function openHarnessV2Session(options: {
                   emit({ type: part.type, id: part.id });
                   break;
                 case "reasoning-delta":
-                  if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
+                  if (part.text) emit({
+                    type: part.type, id: part.id, delta: part.text,
+                    ...(harnessId === "codex" && isCodexReasoningSummary(part.providerMetadata) ? { summary: true } : {}),
+                  });
                   break;
                 case "text-delta":
                   if (part.text) emit({ type: "text-delta", id: part.id, delta: part.text });
@@ -260,8 +265,8 @@ export async function openHarnessV2Session(options: {
                 case "tool-result":
                 case "tool-error":
                 case "tool-output-denied": {
-                  const outcome = harnessToolOutcome(part);
-                  if (outcome) emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, outcome });
+                  const result = harnessToolResult(part);
+                  if (result) emit({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, ...result });
                   break;
                 }
                 case "tool-approval-request":

@@ -12,37 +12,22 @@ index f27495d6b87a1997302a21ec7dbbf26f259e066a..566f79d6a5bb6b3c611d8422d651c589
     * When `true`, allows Codex to use live web search. Defaults to `false`.
     */
 diff --git a/dist/index.js b/dist/index.js
-index a9ca75e29d2ffec29c10218335fc31383c224333..c03ca27a11fcddd07429bbff872a86869a630d29 100644
+index a9ca75e29d2ffec29c10218335fc31383c224333..5e8bb6bfc471af40d72934c20a8e5e6c3542288f 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1,5 +1,5 @@
- import { HARNESS_V2_QUESTIONS_TOOL, HARNESS_V2_QUESTIONS_TOOL_NAME, HarnessCapabilityUnsupportedError, createEmptyHarnessV2Usage, harnessV2BuiltinTool, mergeHarnessV2Usage } from "@ai-sdk/harness";
+@@ -2 +2 @@ import { HARNESS_V2_QUESTIONS_TOOL, HARNESS_V2_QUESTIONS_TOOL_NAME, HarnessCapab
 -import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, harnessStateDirectoryPath, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
 +import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
- import { convertUint8ArrayToBase64, isRecord, jsonSchema, safeParseJSON, secureJsonParse } from "@ai-sdk/provider-utils";
- import { spawn } from "node:child_process";
- import { createHash, randomUUID } from "node:crypto";
-@@ -571,35 +571,31 @@ function readCredentialPlaceholder(options) {
- * Version of Codex that runs in the sandbox. The adapter speaks the
- * app-server protocol of this release.
- */
+@@ -574 +574 @@ function readCredentialPlaceholder(options) {
 -const CODEX_BINARY_VERSION = "0.172.0";
 +const CODEX_BINARY_VERSION = "0.179.0";
- /**
- * Directory of the bootstrap recipe, relative to the sandbox's harness state
- * directory. Kept apart from the v1 adapter's directory.
- */
- const CODEX_BOOTSTRAP_DIR = ".harness-bootstrap/codex";
- /**
+@@ -581,3 +581,2 @@ const CODEX_BOOTSTRAP_DIR = ".harness-bootstrap/codex";
 -* Bootstrap recipe that prepares a sandbox for Codex. It installs Codex's
 -* official npm package, whose optional dependencies carry the native binary of
 -* the sandbox's platform, then checks that the binary runs.
 +* LinkSense mounts the pinned Codex binary with its worker. The adapter must
 +* not install another copy from the network inside the task sandbox.
- */
- const CODEX_BOOTSTRAP = {
- 	harnessId: "codex",
- 	bootstrapDir: CODEX_BOOTSTRAP_DIR,
+@@ -588,8 +587,2 @@ const CODEX_BOOTSTRAP = {
 -	files: [{
 -		path: posix.join(CODEX_BOOTSTRAP_DIR, "package.json"),
 -		content: `${JSON.stringify({
@@ -53,49 +38,135 @@ index a9ca75e29d2ffec29c10218335fc31383c224333..c03ca27a11fcddd07429bbff872a8686
 -	commands: [{ command: "npm install --no-audit --no-fund" }, { command: "./node_modules/.bin/codex --version" }]
 +	files: [],
 +	commands: []
- };
- /**
+@@ -598,2 +591,3 @@ const CODEX_BOOTSTRAP = {
 -* Returns the absolute path of the `codex` binary that the bootstrap recipe
 -* installed in a sandbox with the given home directory.
 +* Uses the worker's pinned executable. `CODEX_BIN` covers both packaged Docker
 +* workers and developer installations; the packaged default covers Linux
 +* workers launched without an explicit environment override.
- */
+@@ -601,2 +595,4 @@ const CODEX_BOOTSTRAP = {
 -function getCodexExecutablePath(options) {
 -	return posix.join(harnessStateDirectoryPath({ sandboxHomeDir: options.sandboxHomeDir }), CODEX_BOOTSTRAP_DIR, "node_modules/.bin/codex");
 +function getCodexExecutablePath(_options) {
 +	const configured = process.env.CODEX_BIN?.trim();
 +	if (configured) return configured;
 +	return process.platform === "linux" ? "/opt/linksense/agents/codex/bin/codex" : "codex";
- }
- //#endregion
- //#region src/codex-builtin-tools.ts
-@@ -1181,7 +1177,7 @@ function getCodexCommand(options) {
- 			...disabledFeatures.map((feature) => [`features.${feature}`, false]),
- 			["features.default_mode_request_user_input", true],
- 			["project_root_markers", []],
+@@ -1184 +1180 @@ function getCodexCommand(options) {
 -			[`projects.${toToml(workDir)}.trust_level`, "untrusted"],
 +			["projects", { [workDir]: { trust_level: "untrusted" } }],
- 			["notify", []],
- 			["project_doc_max_bytes", 0],
- 			["log_dir", `${codexHome}/log`]
-@@ -4560,7 +4556,7 @@ const CODEX_HARNESS_ID = "codex";
- * in OpenAI's strict mode.
- */
- function createCodex(settings) {
+@@ -1742 +1738,2 @@ const codexItemSchema = z.discriminatedUnion("type", [
+-		summary: z.array(z.string())
++		summary: z.array(z.string()).default([]),
++		content: z.array(z.string()).optional()
+@@ -1798,2 +1795,3 @@ const codexItemSchema = z.discriminatedUnion("type", [
+-		type: z.literal("mcpToolCall"),
+-		id: z.string()
++		type: z.literal("mcpToolCall"), id: z.string(),
++		server: z.string(), tool: z.string(), status: z.string(), arguments: z.unknown(),
++		result: z.object({ content: z.array(z.unknown()) }).nullish(),
+@@ -1817,0 +1816,4 @@ const codexTextDeltaSchema = turnScopeSchema.extend({
++const codexReasoningTextDeltaSchema = codexTextDeltaSchema.extend({
++  contentIndex: z.number().int().nonnegative(),
++});
++
+@@ -2134 +2136 @@ async function hydrateCodexSandboxSkills(options) {
+-* become text and reasoning summaries become reasoning. Blocks open on their
++* become text and reasoning retains separate text and summary channels. Blocks open on their
+@@ -2151,5 +2153,17 @@ var CodexStreamParts = class {
+-		if (item.type === "reasoning") return this.end({
+-			id: item.id,
+-			type: "reasoning",
+-			content: item.summary.join("\n\n")
+-		});
++		if (item.type === "reasoning") {
++			const parts = [];
++			// Some providers emit a final snapshot without streaming the last part.
++			for (const source of ["content", "summary"]) {
++				const text = item[source]?.join("\n\n") ?? "";
++				const sent = this.open.get(item.id)?.[source] ?? "";
++				if (text.length <= sent.length || !text.startsWith(sent)) continue;
++				parts.push(...this.reasoningDelta({
++					itemId: item.id,
++					delta: text.slice(sent.length),
++					...(source === "summary"
++						? { summaryIndex: this.open.get(item.id)?.summaryIndex ?? 0 }
++						: { contentIndex: this.open.get(item.id)?.contentIndex ?? 0 }),
++				}));
++			}
++			return [...parts, ...this.end({ id: item.id, type: "reasoning", content: "" })];
++		}
+@@ -2178 +2192 @@ var CodexStreamParts = class {
+-	* Translates a delta of a reasoning summary. Summary parts are separated by
++	* Translates reasoning text and summaries independently. Parts are separated by
+@@ -2189 +2203,5 @@ var CodexStreamParts = class {
+-		const separator = block.streamed && block.summaryIndex !== options.summaryIndex ? "\n\n" : "";
++		const summary = options.summaryIndex !== undefined;
++		const source = summary ? "summary" : "content";
++		const key = summary ? "summaryIndex" : "contentIndex";
++		const separator = block[key] !== undefined && block[key] !== options[key] ? "\n\n" : "";
++		const delta = separator + options.delta;
+@@ -2191 +2209,2 @@ var CodexStreamParts = class {
+-		block.summaryIndex = options.summaryIndex;
++		block[key] = options[key] ?? 0;
++		block[source] = (block[source] ?? "") + delta;
+@@ -2195 +2214,2 @@ var CodexStreamParts = class {
+-			delta: `${separator}${options.delta}`
++			delta,
++			...(summary ? { harnessMetadata: { codex: { reasoningSummary: true } } } : {}),
+@@ -3040,0 +3061,15 @@ var CodexDrive = class {
++		// A resumed thread keeps its start-time dynamic tools. Use native
++		// MCP only for missing declarations, with this turn"s credentials.
++		const core = z.object({
++			linksense_core: z.looseObject({ enabled_tools: z.array(z.string()) }),
++		}).safeParse(config.mcp_servers).data?.linksense_core;
++		if (core) {
++			const missing = recorded == null ? [] : core.enabled_tools.filter(
++				name => !recorded.tools.some(t => t.toolName === "mcp__linksense_core__" + name),
++			);
++			if (missing.length) {
++				config.mcp_servers = { linksense_core: { ...core, enabled_tools: missing } };
++			} else {
++				delete config.mcp_servers;
++			}
++		}
+@@ -3659,0 +3695,3 @@ var CodexDrive = class {
++			const nativeTool = item.type === "mcpToolCall" && item.server === "linksense_core" &&
++				(item.tool === "view_image" || item.tool === "request_user_form")
++				? "mcp_linksense_core__" + item.tool : undefined;
+@@ -3687,0 +3726,6 @@ var CodexDrive = class {
++				if (nativeTool) {
++					const input = item.type === "mcpToolCall" && item.tool === "view_image"
++						? z.object({ path: z.string().max(2000) }).safeParse(item.arguments).data
++						: undefined;
++					this.emit([{ type: "tool-call", toolCallId: item.id, toolName: nativeTool, input: JSON.stringify(input ?? {}) }]);
++				}
+@@ -3699,0 +3744,15 @@ var CodexDrive = class {
++			if (item.type === "mcpToolCall" && nativeTool) {
++				// Codex has already executed the call. Record only its outcome and
++				// the authorized image reference, never form answers or image bytes.
++				const part = item.tool === "view_image"
++					? z.object({ text: z.string().max(256) }).safeParse(item.result?.content[0]).data
++					: undefined;
++				const isError = item.status !== "completed";
++				await this.context.executeMcpTool({
++					toolCallId: item.id, toolName: nativeTool, input: {},
++					execute: async () => ({
++						raw: { isError, content: part ? [part] : [] },
++						modelOutput: { type: "text", value: "" }, isError,
++					}),
++				});
++			}
+@@ -3732,2 +3791,3 @@ var CodexDrive = class {
+-		if (method === "item/reasoning/summaryTextDelta") {
+-			const parsed = codexReasoningDeltaSchema.safeParse(params);
++		if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") {
++			const schema = method === "item/reasoning/textDelta" ? codexReasoningTextDeltaSchema : codexReasoningDeltaSchema;
++			const parsed = schema.safeParse(params);
+@@ -4563 +4623 @@ function createCodex(settings) {
 -	const codexConfig = settings?.codexConfig !== void 0 ? { ...settings.codexConfig } : void 0;
 +	const codexConfigSetting = settings?.codexConfig;
- 	const webSearch = settings?.webSearch;
- 	const backgroundTerminals = settings?.backgroundTerminals;
- 	const subAgents = settings?.subAgents;
-@@ -4580,6 +4576,7 @@ function createCodex(settings) {
- 		},
- 		bootstrap: CODEX_BOOTSTRAP,
- 		async drive({ sessionId, context }) {
+@@ -4582,0 +4643 @@ function createCodex(settings) {
 +			const codexConfig = typeof codexConfigSetting === "function" ? { ...await codexConfigSetting({ sessionId }) } : codexConfigSetting !== void 0 ? { ...codexConfigSetting } : void 0;
- 			await new CodexDrive({
- 				context,
- 				sessionId,
 diff --git a/src/codex-binary.ts b/src/codex-binary.ts
 index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..4889a1a1ee34fa3b2481f22435f41ffd0b2d23ca 100644
 --- a/src/codex-binary.ts
@@ -179,3 +250,137 @@ index d02ccdaf3f835f1d019ef9c0230458dc117f84b7..8015f5b3cdaec8efd03f6f89249b713a
      ['notify', []],
      ['project_doc_max_bytes', 0],
      ['log_dir', `${codexHome}/log`],
+diff --git a/src/codex-drive.ts b/src/codex-drive.ts
+index a6fbf1ab64b6b129b9ad52eb343ae2a9426daa1b..50bb179e9f5d1815324ac20cf2b9453b18f816c6 100644
+--- a/src/codex-drive.ts
++++ b/src/codex-drive.ts
+@@ -0,0 +1 @@
++import { z } from 'zod/v4';
+@@ -69,0 +71 @@ import {
++  codexReasoningTextDeltaSchema,
+@@ -1459,0 +1462,15 @@ export class CodexDrive {
++    // A resumed thread keeps its start-time dynamic tools. Use native
++    // MCP only for missing declarations, with this turn's credentials.
++    const core = z.object({
++      linksense_core: z.looseObject({ enabled_tools: z.array(z.string()) }),
++    }).safeParse(config.mcp_servers).data?.linksense_core;
++    if (core) {
++      const missing = recorded == null ? [] : core.enabled_tools.filter(
++        name => !recorded.tools.some(t => t.toolName === 'mcp__linksense_core__' + name),
++      );
++      if (missing.length) {
++        config.mcp_servers = { linksense_core: { ...core, enabled_tools: missing } };
++      } else {
++        delete config.mcp_servers;
++      }
++    }
+@@ -2216,0 +2234,3 @@ export class CodexDrive {
++      const nativeTool = item.type === 'mcpToolCall' && item.server === 'linksense_core' &&
++        (item.tool === 'view_image' || item.tool === 'request_user_form')
++        ? 'mcp_linksense_core__' + item.tool : undefined;
+@@ -2242,0 +2263,6 @@ export class CodexDrive {
++        if (nativeTool) {
++          const input = item.type === 'mcpToolCall' && item.tool === 'view_image'
++            ? z.object({ path: z.string().max(2000) }).safeParse(item.arguments).data
++            : undefined;
++          this.emit([{ type: 'tool-call', toolCallId: item.id, toolName: nativeTool, input: JSON.stringify(input ?? {}) }]);
++        }
+@@ -2263,0 +2290,15 @@ export class CodexDrive {
++      if (item.type === 'mcpToolCall' && nativeTool) {
++        // Codex has already executed the call. Record only its outcome and
++        // the authorized image reference, never form answers or image bytes.
++        const part = item.tool === 'view_image'
++          ? z.object({ text: z.string().max(256) }).safeParse(item.result?.content[0]).data
++          : undefined;
++        const isError = item.status !== 'completed';
++        await this.context.executeMcpTool({
++          toolCallId: item.id, toolName: nativeTool, input: {},
++          execute: async () => ({
++            raw: { isError, content: part ? [part] : [] },
++            modelOutput: { type: 'text', value: '' }, isError,
++          }),
++        });
++      }
+@@ -2299,2 +2340,3 @@ export class CodexDrive {
+-    if (method === 'item/reasoning/summaryTextDelta') {
+-      const parsed = codexReasoningDeltaSchema.safeParse(params);
++    if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
++      const schema = method === 'item/reasoning/textDelta' ? codexReasoningTextDeltaSchema : codexReasoningDeltaSchema;
++      const parsed = schema.safeParse(params);
+diff --git a/src/codex-protocol.ts b/src/codex-protocol.ts
+index 15c071dc0e71897db24a753f7d3cd7ef9af44c04..5b90065b3596c75974c356beefffef85006a29c7 100644
+--- a/src/codex-protocol.ts
++++ b/src/codex-protocol.ts
+@@ -25 +25,2 @@ export const codexItemSchema = z.discriminatedUnion('type', [
+-    summary: z.array(z.string()),
++    summary: z.array(z.string()).default([]),
++    content: z.array(z.string()).optional(),
+@@ -79 +80,5 @@ export const codexItemSchema = z.discriminatedUnion('type', [
+-  z.object({ type: z.literal('mcpToolCall'), id: z.string() }),
++  z.object({
++    type: z.literal('mcpToolCall'), id: z.string(),
++    server: z.string(), tool: z.string(), status: z.string(), arguments: z.unknown(),
++    result: z.object({ content: z.array(z.unknown()) }).nullish(),
++  }),
+@@ -103,0 +109,4 @@ export const codexTextDeltaSchema = turnScopeSchema.extend({
++export const codexReasoningTextDeltaSchema = codexTextDeltaSchema.extend({
++  contentIndex: z.number().int().nonnegative(),
++});
++
+diff --git a/src/codex-stream-parts.ts b/src/codex-stream-parts.ts
+index afc193d3b17960564569ec366218b5ab35b8eaa9..cbf1b652c949237f8f190d7780c8ce2f1cbe7054 100644
+--- a/src/codex-stream-parts.ts
++++ b/src/codex-stream-parts.ts
+@@ -21,0 +22,3 @@ type OpenBlock = {
++  contentIndex?: number;
++  summary?: string;
++  content?: string;
+@@ -26 +29 @@ type OpenBlock = {
+- * become text and reasoning summaries become reasoning. Blocks open on their
++ * become text and reasoning retains separate text and summary channels. Blocks open on their
+@@ -41,5 +44,15 @@ export class CodexStreamParts {
+-      return this.end({
+-        id: item.id,
+-        type: 'reasoning',
+-        content: item.summary.join('\n\n'),
+-      });
++      const parts: HarnessV2StreamPart[] = [];
++      // Some providers emit a final snapshot without streaming the last part.
++      for (const source of ['content', 'summary'] as const) {
++        const text = item[source]?.join('\n\n') ?? '';
++        const sent = this.open.get(item.id)?.[source] ?? '';
++        if (text.length <= sent.length || !text.startsWith(sent)) continue;
++        parts.push(...this.reasoningDelta({
++          itemId: item.id,
++          delta: text.slice(sent.length),
++          ...(source === 'summary'
++            ? { summaryIndex: this.open.get(item.id)?.summaryIndex ?? 0 }
++            : { contentIndex: this.open.get(item.id)?.contentIndex ?? 0 }),
++        }));
++      }
++      return [...parts, ...this.end({ id: item.id, type: 'reasoning', content: '' })];
+@@ -68 +81 @@ export class CodexStreamParts {
+-   * Translates a delta of a reasoning summary. Summary parts are separated by
++   * Translates reasoning text and summaries independently. Parts are separated by
+@@ -74 +87,2 @@ export class CodexStreamParts {
+-    summaryIndex: number;
++    summaryIndex?: number;
++    contentIndex?: number;
+@@ -80,4 +94,5 @@ export class CodexStreamParts {
+-    const separator =
+-      block.streamed && block.summaryIndex !== options.summaryIndex
+-        ? '\n\n'
+-        : '';
++    const summary = options.summaryIndex !== undefined;
++    const source = summary ? 'summary' : 'content';
++    const key = summary ? 'summaryIndex' : 'contentIndex';
++    const separator = block[key] !== undefined && block[key] !== options[key] ? '\n\n' : '';
++    const delta = separator + options.delta;
+@@ -85 +100,2 @@ export class CodexStreamParts {
+-    block.summaryIndex = options.summaryIndex;
++    block[key] = options[key] ?? 0;
++    block[source] = (block[source] ?? '') + delta;
+@@ -89 +105,2 @@ export class CodexStreamParts {
+-      delta: `${separator}${options.delta}`,
++      delta,
++      ...(summary ? { harnessMetadata: { codex: { reasoningSummary: true } } } : {}),
