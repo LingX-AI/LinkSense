@@ -123,6 +123,10 @@ export const harnessFailureCodeSchema = z.enum([
   AI_HARNESS_TURN_FAILED, AI_HARNESS_OUTPUT_LIMIT, AI_HARNESS_NO_OUTPUT,
 ]).or(modelGatewayFailureCodeSchema);
 
+export function isResumableHarnessFailureCode(code: string | null | undefined): boolean {
+  return code === AI_HARNESS_OUTPUT_LIMIT || code === AI_HARNESS_NO_OUTPUT;
+}
+
 // A provider's free-form error and response body must not enter public events.
 export const harnessLimitReasonSchema = z.enum(["length", "max-tokens", "max_tokens", "max_output_tokens"]);
 export const harnessFinishReasonSchema = harnessLimitReasonSchema.or(z.enum([

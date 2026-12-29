@@ -4,6 +4,7 @@ import {
   HARNESS_SESSION_DEFAULT_LEASE_TTL_MS,
   harnessAgentId,
   harnessExecutionScopeSchema,
+  isResumableHarnessFailureCode,
   turnStatusSchema,
   type HarnessExecutionScope,
   type HarnessSessionBinding,
@@ -480,7 +481,7 @@ export class HarnessSessionBindingService {
         }
         const previousTurn = await tx.conversationTurn.findUnique({
           where: { id: existing.projectionTurnId },
-          select: { status: true, conversationId: true, submittedBy: true },
+          select: { status: true, errorCode: true, conversationId: true, submittedBy: true },
         });
         if (previousTurn && (
           previousTurn.conversationId !== input.conversationId ||
@@ -489,7 +490,10 @@ export class HarnessSessionBindingService {
         )) {
           throw new AppError("CONFLICT");
         }
-        if (!replacing && previousTurn?.status !== "completed") {
+        // The Runner can return a session to idle even when the reply was incomplete.
+        const resumableFailure = previousTurn?.status === "failed" &&
+          isResumableHarnessFailureCode(previousTurn.errorCode);
+        if (!replacing && previousTurn?.status !== "completed" && !resumableFailure) {
           throw new AppError("CONFLICT");
         }
         if (replacing) {

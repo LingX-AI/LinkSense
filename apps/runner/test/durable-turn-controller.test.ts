@@ -832,6 +832,7 @@ it("keeps visible text when the SDK fails after a length finish without a reusab
       } },
     ]);
     expect(deliveredEvents.at(-1)?.payload).not.toHaveProperty("can_continue");
+    expect(supervisor.advanceBinding).toHaveBeenCalledWith(expect.any(String), { phase: "failed" });
     expect(supervisor.prompt).toHaveBeenCalledTimes(1);
   } finally { await controller.close(); }
 });
@@ -880,11 +881,12 @@ it.each(["", "Partial answer"])("settles a length finish with %j without discard
 
 it("does not count reasoning as a reply after a clean empty stop", async () => {
   const readStream = async () => streamResult([], "", "stop");
-  const { controller, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
+  const { controller, supervisor, deliveredEvents, terminalDelivered } = await createController({ supervisorOverrides: { readStream } });
   try {
     await controller.handleConversationRequest(start);
     await terminalDelivered;
     expect(deliveredEvents.at(-1)?.payload).toMatchObject({ turn_status: "failed", error_code: "AI_HARNESS_NO_OUTPUT" });
+    expect(supervisor.advanceBinding).toHaveBeenCalledWith(expect.any(String), { phase: "idle" });
   } finally { await controller.close(); }
 });
 

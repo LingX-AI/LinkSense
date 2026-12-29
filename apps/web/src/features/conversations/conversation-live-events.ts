@@ -1,5 +1,6 @@
 import {
   AI_HARNESS_OUTPUT_LIMIT,
+  conversationStartFailurePayloadSchema,
   maxHarnessToolEvents,
 } from "@linksense/shared"
 import {
@@ -27,11 +28,13 @@ export function appendConversationLiveEvent(
   event: ConversationEvent
 ): ConversationEvent[] {
   if (
-    event.type === "conversation.status.changed" &&
-    typeof event.payload === "object" &&
-    event.payload !== null &&
-    "error_code" in event.payload &&
-    event.payload.error_code === AI_HARNESS_OUTPUT_LIMIT
+    (event.type === "conversation.status.changed" &&
+      typeof event.payload === "object" &&
+      event.payload !== null &&
+      "error_code" in event.payload &&
+      event.payload.error_code === AI_HARNESS_OUTPUT_LIMIT) ||
+    (event.type === "conversation.error" &&
+      conversationStartFailurePayloadSchema.safeParse(event.payload).success)
   ) {
     return current.some((value) => value.id === event.id)
       ? current
