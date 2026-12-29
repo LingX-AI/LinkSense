@@ -98,6 +98,12 @@ try {
   })
   const browserToggle = page.getByRole('button', { name: 'In-app Browser', exact: true })
   const browserState = () => page.evaluate(scopeId => window.linksense.inAppBrowserState(scopeId), scopeId)
+  const shortcut = (keyCode, id) => app.evaluate(({ BrowserWindow, webContents }, { id, keyCode, modifier }) => {
+    const contents = id ? webContents.fromId(id) : BrowserWindow.getAllWindows()[0].webContents
+    contents.focus()
+    contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [modifier] })
+    contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: [modifier] })
+  }, { id, keyCode, modifier: process.platform === 'darwin' ? 'meta' : 'control' })
   const surfaceBounds = () => browser.locator('.browser-viewport').evaluate(element => {
     const { left, top, right, bottom } = element.getBoundingClientRect()
     const x = Math.round(left)
@@ -156,6 +162,8 @@ try {
   assert.equal(await visibleContents(), null, 'The native browser should not cover the selected file')
   const background = await browserState()
   assert.equal(background.tabs.length, 1, 'An HTML preview must not reset the browser session')
+  await shortcut('T')
+  assert.deepEqual((await browserState()).tabs, background.tabs, 'A background browser must not consume new-tab shortcuts')
 
   await page.locator('.new-task-button').click()
   await page.locator('.task-agent-picker > button').first().waitFor()
@@ -165,7 +173,8 @@ try {
   await browserTab.waitFor()
   assert.equal(await fileTab.getAttribute('aria-selected'), 'true', 'Returning to a task must keep its file selected')
   assert.equal(await visibleContents(), null)
-  await browserTab.click()
+  await shortcut('L')
+  await browser.locator('input:focus').waitFor()
   await expectTab('First fixture')
 
   const parent = await app.browserWindow(page)
@@ -204,6 +213,10 @@ try {
   await browser.waitFor({ state: 'detached' })
   await browserToggle.click()
   await expectNativeBounds(expectedBounds, 'Closing the last file should leave the browser active and toggleable')
+  await shortcut('T')
+  await expectTab('New tab')
+  await shortcut('W')
+  await expectTab('First fixture')
 
   const activity = page.getByRole('button', { name: 'Activity Panel', exact: true })
   await activity.click()
@@ -230,6 +243,8 @@ try {
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   assert.equal(await visibleContents(), null, 'A modal dialog must hide the native browser page')
+  await shortcut('T')
+  assert.equal((await browserState()).tabs.length, 1, 'A modal must prevent shortcuts from changing the underlying browser')
   await shortcutsDialog.getByRole('button', { name: 'Dismiss', exact: true }).click()
   await shortcutsDialog.waitFor({ state: 'hidden' })
   await expectNativeBounds(expectedBounds,
@@ -371,12 +386,7 @@ try {
   await parent.evaluate(win => win.setSize(760, 560))
   await page.waitForFunction(() => window.innerWidth === 760)
   const resized = await expectNativeBounds(await surfaceBounds(), 'The native browser view should fit the small window')
-  await app.evaluate(({ webContents }, { id, modifier }) => {
-    const contents = webContents.fromId(id)
-    contents.focus()
-    contents.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers: [modifier] })
-    contents.sendInputEvent({ type: 'keyUp', keyCode: 'L', modifiers: [modifier] })
-  }, { id: resized.id, modifier: process.platform === 'darwin' ? 'meta' : 'control' })
+  await shortcut('L', resized.id)
   await browser.locator('input:focus').waitFor()
   await address.fill('file:///unsupported-fixture')
   await address.press('Enter')

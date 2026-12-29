@@ -132,7 +132,7 @@ class InAppBrowserScope {
     return {
       tabs,
       ensureAttached,
-      panelVisible: () => this.visible,
+      panelVisible: () => this.attached?.getVisible() ?? false,
       activeWebContents: () => {
         const contents = this.active?.view?.webContents
         return contents && !contents.isDestroyed() ? contents : null
@@ -323,9 +323,16 @@ class InAppBrowserScope {
   }
 
   shortcut(input: Input): boolean {
-    if (!this.visible) return false
-    switch (browserShortcut(input)) {
-      case 'address': this.focusAddress(); return true
+    if (!this.selectedForWindow || !this.visible || this.occluded) return false
+    const action = browserShortcut(input)
+    // Only the address shortcut may bring a background workbench tab to the front.
+    if (action === 'address') {
+      if (this.bounds) this.focusAddress()
+      else this.show()
+      return true
+    }
+    if (!this.bounds) return false
+    switch (action) {
       case 'new-tab': this.addTab(null); return true
       case 'close': if (this.active) this.close(this.active); return true
       case 'reload': this.reload(); return true
@@ -352,8 +359,8 @@ class InAppBrowserScope {
     }
     if (!this.visible) return
     if (command.type === 'bounds') {
-      this.bounds = command.bounds
-      if (command.bounds.width > 0 && command.bounds.height > 0) this.lastBounds = command.bounds
+      this.bounds = command.bounds.width > 0 && command.bounds.height > 0 ? command.bounds : null
+      if (this.bounds) this.lastBounds = this.bounds
       this.place()
       return
     }
@@ -389,7 +396,7 @@ class InAppBrowserScope {
         this.publish()
         break
       }
-      case 'focus-page': if (tab.view === this.attached) contents?.focus(); break
+      case 'focus-page': if (tab.view === this.attached && tab.view?.getVisible()) contents?.focus(); break
       case 'external': {
         if (tab.url) return shell.openExternal(tab.url)
       }
@@ -536,7 +543,7 @@ class InAppBrowserScope {
       return { action: 'deny' }
     })
     contents.on('before-input-event', (event, input) => {
-      if (this.active === tab && this.shortcut(input)) event.preventDefault()
+      if (this.active === tab && view.getVisible() && this.shortcut(input)) event.preventDefault()
     })
     const recordDestination = (details: { isMainFrame: boolean; url: string }) => {
       const url = details.isMainFrame && browserUrl(details.url)
