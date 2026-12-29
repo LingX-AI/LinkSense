@@ -803,6 +803,33 @@ it.each([true, false])("uses the last Worker request when the SDK normalizes tru
   } finally { await controller.close(); }
 });
 
+it.each([false, true])("uses the Worker diagnosis on a generic SDK failure and clears it on recovery (recovered %s)", async recovered => {
+  const readStream = async () => ({
+    fullStream: { async *[Symbol.asyncIterator]() {
+      yield { type: "error", error: { code: "context_length_exceeded", message: "private" } };
+    } },
+    text: Promise.resolve(""),
+  });
+  const c = await createController({ supervisorOverrides: { readStream } });
+  const manager = new WorkspaceManager(c.config.LINKSENSE_USER_DATA_ROOT);
+  manager.bindOwner(conversationId, ownerId);
+  const directory = manager.pathsFor(conversationId).taskControl;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const receipt = modelFinishReceipt(directory, gatewayLeaseId);
+  try {
+    await receipt.record("model_request_context_exceeded");
+    if (recovered) await receipt.record("stop");
+    await c.controller.handleConversationRequest(start);
+    await c.terminalDelivered;
+    expect(c.deliveredEvents.at(-1)?.payload).toMatchObject({
+      turn_status: "failed", error_code: recovered ? "context_length_exceeded" : "model_request_context_exceeded",
+    });
+    expect(JSON.stringify(c.deliveredEvents)).not.toContain("private");
+    expect(c.supervisor.prompt).toHaveBeenCalledOnce();
+    await vi.waitFor(async () => expect(await receipt.read()).toBeUndefined());
+  } finally { await c.controller.close(); }
+});
+
 it("retains a durable native session when an SDK error follows the provider limit and drive settles", async () => {
   const { controller, config, supervisor, deliveredEvents, terminalDelivered } = await createController({
     supervisorOverrides: { readStream: async () => ({

@@ -2308,6 +2308,7 @@ export function buildRunnerServer(
       };
       let lease: ModelGatewayLease | undefined;
       try {
+        const receipt = modelFinishReceipt(workspaceManager.pathsFor(conversationId).taskControl, leaseId, { recovering });
         lease = modelGateway.issueLease?.({
           conversationId,
           ownerId: body.ownerId,
@@ -2328,7 +2329,8 @@ export function buildRunnerServer(
           ...(body.harness === "claude" ? { reasoningEffort: body.reasoningEffort } : {}),
           modelContextWindow: body.modelProvider.modelContextWindow,
           maxOutputTokens: body.modelProvider.maxOutputTokens,
-          onHarnessFinish: modelFinishReceipt(workspaceManager.pathsFor(conversationId).taskControl, leaseId, { recovering }).record,
+          onHarnessFinish: receipt.record,
+          onHarnessFailure: receipt.record,
           toolPolicy: body.collaborationMode === "plan" ? "harness-plan" : "harness-builtin",
           ...(body.modelProvider.privacyMasking
             ? { privacyMasking: body.modelProvider.privacyMasking }
