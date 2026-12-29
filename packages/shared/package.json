@@ -7,6 +7,11 @@
   "main": "./dist/index.js",
   "types": "./src/index.ts",
   "exports": {
+    "./artifact-delivery": {
+      "types": "./src/artifact-delivery.ts",
+      "development": "./src/artifact-delivery.ts",
+      "import": "./dist/artifact-delivery.js"
+    },
     "./windows-host": {
       "types": "./src/windows-host.ts",
       "development": "./src/windows-host.ts",

@@ -1653,6 +1653,14 @@ export const errorCatalog = {
       "en-US": "The generation reached the output limit. The result may be incomplete. You can continue generating.",
     },
   },
+  ARTIFACT_DELIVERY_FAILED: {
+    message_key: "errors.runner.artifactDeliveryFailed",
+    http_status: 422,
+    messages: {
+      "zh-CN": "有文件未能交付。你可以在当前对话中要求补交缺少的文件。",
+      "en-US": "Some files could not be delivered. You can ask for the missing files in this conversation.",
+    },
+  },
   AI_HARNESS_NO_OUTPUT: {
     message_key: "errors.runner.harnessNoOutput",
     http_status: 422,

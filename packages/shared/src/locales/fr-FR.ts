@@ -236,6 +236,7 @@ export const errorMessages: Record<ErrorCode, string> = {
  AI_HARNESS_UNSUPPORTED: "L’environnement d’exécution IA configuré ne prend pas en charge cette action.",
   "AI_HARNESS_SELECTION_REQUIRED": "Choisissez un agent par défaut avant de créer une tâche.",
   AI_HARNESS_OUTPUT_LIMIT: "La limite de génération est atteinte. Le résultat peut être incomplet. Vous pouvez poursuivre la génération.",
+  ARTIFACT_DELIVERY_FAILED: "Certains fichiers n’ont pas pu être transmis. Vous pouvez demander les fichiers manquants dans cette conversation.",
   AI_HARNESS_NO_OUTPUT: "Cette tâche n’a produit ni réponse exploitable ni fichier téléchargeable.",
  AI_HARNESS_TURN_FAILED: "L’exécution de l’IA n’a pas abouti. Vérifiez le contenu enregistré avant de continuer.",
  DEPLOYMENT_STOPPED: "Cette tâche a été arrêtée pour une mise à jour du système. Le contenu existant est conservé. Vérifiez la progression avant de continuer manuellement.",

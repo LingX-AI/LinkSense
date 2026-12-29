@@ -7,6 +7,21 @@ export const imagePreviewMimeTypeSchema = z.enum([
 ]);
 export const MAX_IMAGE_PREVIEW_BYTES = 25 * 1024 * 1024;
 
+export const harnessImageRequestSchema = z.strictObject({
+  conversationId: z.uuid(),
+  turnId: z.uuid(),
+  workspaceRelativePath: z.string().min(1).max(2_000).refine(path =>
+    !path.includes("\0") && !path.includes("\\") && !path.includes(":") &&
+    path.split("/").every(part => !!part && part !== ".." && part !== "." && part !== ".linksense")),
+});
+export const harnessImageResultSchema = z.strictObject({
+  file_id: z.uuid(),
+  mimeType: imagePreviewMimeTypeSchema,
+  data: z.string().min(4).max(Math.ceil(MAX_IMAGE_PREVIEW_BYTES / 3) * 4),
+});
+export type HarnessImageRequest = z.infer<typeof harnessImageRequestSchema>;
+export type HarnessImageResult = z.infer<typeof harnessImageResultSchema>;
+
 export const imagePreviewRegistrationSchema = z.strictObject({
   conversationId: z.uuid(),
   turnId: z.string().min(1).max(240),

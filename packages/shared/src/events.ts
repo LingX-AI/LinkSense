@@ -119,8 +119,9 @@ export const harnessCompactionOutcomeSchema = z.enum(["compacted", "not_needed"]
 export const AI_HARNESS_TURN_FAILED = "AI_HARNESS_TURN_FAILED";
 export const AI_HARNESS_OUTPUT_LIMIT = "AI_HARNESS_OUTPUT_LIMIT";
 export const AI_HARNESS_NO_OUTPUT = "AI_HARNESS_NO_OUTPUT";
+export const ARTIFACT_DELIVERY_FAILED = "ARTIFACT_DELIVERY_FAILED";
 export const harnessFailureCodeSchema = z.enum([
-  AI_HARNESS_TURN_FAILED, AI_HARNESS_OUTPUT_LIMIT, AI_HARNESS_NO_OUTPUT,
+  AI_HARNESS_TURN_FAILED, AI_HARNESS_OUTPUT_LIMIT, AI_HARNESS_NO_OUTPUT, ARTIFACT_DELIVERY_FAILED,
 ]).or(modelGatewayFailureCodeSchema);
 
 // A provider's free-form error and response body must not enter public events.
@@ -224,6 +225,7 @@ export const harnessActivitySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...harnessActivityBase, kind: z.literal("reasoning"), item_id: z.string().min(1).max(160),
     text: z.string().max(maxHarnessReasoningCharacters), streaming: z.boolean(),
+    summary: z.string().max(maxHarnessReasoningCharacters).optional(),
   }),
   z.strictObject({
     ...harnessActivityBase, kind: z.literal("commentary"),
@@ -276,8 +278,23 @@ export const harnessToolActivitySchema = z.enum([
 export type HarnessToolActivity = z.infer<typeof harnessToolActivitySchema>;
 export const harnessToolOutcomeSchema = z.enum(["completed", "failed", "denied"]);
 export type HarnessToolOutcome = z.infer<typeof harnessToolOutcomeSchema>;
+export const artifactDisplayLabelSchema = z.string().min(1).max(260)
+  .regex(/^[\p{L}\p{N}\p{M}_ (（][\p{L}\p{N}\p{M}_ .()（）【】,&+-]*$/u);
+export const artifactReferenceSchema = z.strictObject({
+  key: z.string().regex(/^[a-f0-9]{64}$/u),
+  web_bundle: z.literal(true).optional(),
+  display_name: artifactDisplayLabelSchema.optional(),
+});
+export type ArtifactReference = z.infer<typeof artifactReferenceSchema>;
+export const artifactFailureSchema = z.enum([
+  "missing", "resources", "invalid", "permission", "size", "unavailable", "registration",
+]);
+export type ArtifactFailureReason = z.infer<typeof artifactFailureSchema>;
 const harnessToolStepSchema = z.number().int().positive().max(2_147_483_647);
 export const harnessToolFieldsSchema = z.object({
+  artifact_ref: artifactReferenceSchema.optional(),
+  artifact_failure: artifactFailureSchema.optional(),
+  image_file_id: z.uuid().optional(),
   tool_step: harnessToolStepSchema.optional(),
   tool_activity: harnessToolActivitySchema.optional(),
   tool_outcome: harnessToolOutcomeSchema.optional(),
@@ -303,7 +320,10 @@ function progressEventSchema(
       capability_name: z.string().min(1).max(240).optional(),
       safe_summary: safeSummarySchema,
       ...harnessToolFieldsSchema.shape,
-    }).refine(({ tool_activity, tool_outcome, tool_preview, tool_step }) =>
+    }).refine(({ tool_activity, tool_outcome, tool_preview, tool_step, artifact_ref, artifact_failure, image_file_id }) =>
+      (!image_file_id || (tool_activity === "read" && tool_outcome === "completed")) &&
+      (!artifact_ref || (tool_activity === "artifact" && eventType === "conversation.tool.started")) &&
+      (!artifact_failure || ((tool_activity === "artifact" || tool_activity === "image") && tool_outcome === "failed")) &&
       (tool_step === undefined || (tool_activity !== undefined && eventType === "conversation.tool.started")) &&
       (tool_activity === undefined || eventType === "conversation.tool.started" || eventType === "conversation.tool.completed") &&
       (tool_preview === undefined || (tool_activity !== undefined && eventType === "conversation.tool.started")) &&
@@ -354,6 +374,7 @@ const systemCapabilityUsedEventSchema = z.strictObject({
 
 const fileCreatedPayloadSchema = z.strictObject({
   ...schemaVersionShape,
+  artifact_ref: artifactReferenceSchema.optional(),
   file_id: uuidSchema,
   display_name: z.string().min(1).max(260),
   mime_type: z.string().min(1).max(160).nullable(),
@@ -618,14 +639,21 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
     eventType: z.literal("conversation.tool.started"),
     visibility: z.literal("user_visible"),
     payload: runnerHarnessToolPayloadSchema.extend({
+      artifact_ref: artifactReferenceSchema.optional(),
       preview: z.lazy(() => harnessToolPreviewSchema).optional(),
       step: harnessToolStepSchema.optional(),
-    }),
+    }).refine(payload => !payload.artifact_ref || payload.activity === "artifact"),
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.tool.completed"),
     visibility: z.literal("user_visible"),
-    payload: runnerHarnessToolPayloadSchema.extend({ outcome: harnessToolOutcomeSchema.optional() }),
+    payload: runnerHarnessToolPayloadSchema.extend({
+      outcome: harnessToolOutcomeSchema.optional(),
+      artifact_failure: artifactFailureSchema.optional(),
+      image_file_id: z.uuid().optional(),
+    }).refine(payload => !payload.image_file_id || (payload.activity === "read" && payload.outcome === "completed"))
+      .refine(payload => !payload.artifact_failure ||
+      ((payload.activity === "artifact" || payload.activity === "image") && payload.outcome === "failed")),
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.status.changed"),
