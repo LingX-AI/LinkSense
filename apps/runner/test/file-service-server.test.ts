@@ -809,6 +809,7 @@ function startKnowledgeMcpServer(
       LINKSENSE_CURRENT_USER_TOKEN:
         "unused-current-user-token-0000000000000000000000",
       LINKSENSE_COLLABORATION_MODE: "plan",
+      LINKSENSE_ORGANIZATION_MEMORY_ENABLED: "true",
     },
     stdio: "pipe",
   });

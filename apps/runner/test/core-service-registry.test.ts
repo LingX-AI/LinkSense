@@ -21,6 +21,23 @@ const knowledgeTools = [
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
+  it.each(["default", "plan"] as const)("does not register or call organization memory without an explicit grant in %s mode", async (mode) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    for (const enabled of [undefined, "false", "1"]) {
+      const registry = createCoreMcpRegistry({
+        mode, fetch,
+        environment: { ...defaultEnvironment(), LINKSENSE_ORGANIZATION_MEMORY_ENABLED: enabled },
+      })
+      expect(registry.tools.map(tool => tool.name)).toContain("get_current_user_info")
+      expect(registry.modules.some(module => module.key.startsWith("organization_memory"))).toBe(false)
+      for (const toolName of ["get_full_organization_memory", "get_organization_memory_entry", "propose_organization_memory_update"]) {
+        expect(registry.tools.map(tool => tool.name)).not.toContain(toolName)
+        await expect(registry.callTool({ toolName, argumentsValue: {}, signal: new AbortController().signal })).rejects.toThrow("unavailable")
+      }
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it("offers working form and image tools to interactive Harness sessions", async () => {
     const client = new Client({ name: "interactive-tools", version: "1" })
     try {
@@ -40,6 +57,7 @@ describe("Core MCP module registry", () => {
       }))
       const names = (await client.listTools()).tools.map(tool => tool.name)
       expect(names).toEqual(expect.arrayContaining(["request_user_form", "view_image"]))
+      expect(names.some(name => name.includes("organization_memory"))).toBe(false)
       const form = (await client.listTools()).tools.find(tool => tool.name === "request_user_form")
       expect(form?.inputSchema.required).toEqual(["message", "fields"])
       await expect(client.callTool({ name: "view_image", arguments: { path: "../outside.png" } }))
@@ -83,6 +101,7 @@ describe("Core MCP module registry", () => {
     const environment = coreToolEnvironment({
       conversationId,
       collaborationMode: "plan",
+      organizationMemoryEnabled: true,
       endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
       tokens: issueCoreToolTokens(),
       knowledgeSearchTimeoutMs: 1_000,
@@ -424,6 +443,7 @@ describe("Core MCP module registry", () => {
     const registry = createCoreMcpRegistry({
       mode: "plan",
       environment: {
+        LINKSENSE_ORGANIZATION_MEMORY_ENABLED: "true",
         LINKSENSE_KNOWLEDGE_SEARCH_ENDPOINT:
           "http://127.0.0.1:4000/search",
         LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS: "200000",
@@ -1014,6 +1034,7 @@ describe("Core MCP module registry", () => {
 
 function defaultEnvironment(): NodeJS.ProcessEnv {
   return {
+    LINKSENSE_ORGANIZATION_MEMORY_ENABLED: "true",
     LINKSENSE_COLLABORATION_MODE: "default",
     LINKSENSE_CONVERSATION_ID: conversationId,
     LINKSENSE_FILE_SERVICE_ENDPOINT:

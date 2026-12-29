@@ -99,11 +99,14 @@ export function createCoreMcpRegistry(
   }
   const harness = environment.LINKSENSE_CORE_TOOL_PROFILE === "harness"
   const knowledgeEnabled = environment.LINKSENSE_EDITION !== "core"
+  const organizationMemoryEnabled = environment.LINKSENSE_ORGANIZATION_MEMORY_ENABLED === "true"
   const definitions = (mode === "plan" && harness
     ? harnessPlanModules
     : [...coreMcpModuleRegistry, ...(input.extraModules ?? [])]
   ).filter((definition) =>
     definition.modes.includes(mode) &&
+    (organizationMemoryEnabled ||
+      (definition !== organizationMemoryReadCoreMcpModule && definition !== organizationMemoryProposalCoreMcpModule)) &&
     (!harness || definition !== webSiteCoreMcpModule || environment.LINKSENSE_WEB_SITE_TOKEN) &&
     (knowledgeEnabled ||
       (definition !== knowledgeCoreMcpModule && definition !== knowledgeDownloadCoreMcpModule)),
