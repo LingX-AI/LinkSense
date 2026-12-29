@@ -1041,7 +1041,8 @@ function createWindow(): void {
       if (win && !win.isDestroyed()) win.showInactive()
     })
   }
-  win.webContents.on('did-start-loading', clearSubscribers)
+  // File preview iframes also start loading. Only a new main document replaces the renderer.
+  win.webContents.on('did-navigate', clearSubscribers)
   win.webContents.on('render-process-gone', clearSubscribers)
 
   if (process.env.ELECTRON_RENDERER_URL) {

@@ -64,10 +64,12 @@ try {
     return window.linksense.request('task.create', { title: 'Browser smoke fixture', project_id: null })
   })
   const scopeId = localDesktopBrowserScope(task.id)
+  const { cwd } = await page.evaluate(id => window.linksense.request('task.context', { task_id: id }), task.id)
+  await writeFile(join(cwd, 'preview.html'), '<!doctype html><h1>Preview fixture</h1>', { flag: 'wx' })
   const database = new DatabaseSync(join(directory, 'linksense.db'))
   database.prepare('INSERT INTO messages(id,task_id,role,agent,parts,status,created_at) VALUES(?,?,?,?,?,?,?)').run(
     'browser-fixture', task.id, 'assistant', 'codex',
-    JSON.stringify([{ type: 'text', text: `[Open fixture webpage](${origin}/first)` }]), 'done', new Date().toISOString(),
+    JSON.stringify([{ type: 'text', text: `[Open fixture webpage](${origin}/first) [View HTML](preview.html)` }]), 'done', new Date().toISOString(),
   )
   database.close()
   await app.evaluate(async ({ Menu, session, shell }, url) => {
@@ -95,6 +97,7 @@ try {
     return contents ? { id: contents.webContents.id, bounds: contents.getBounds() } : null
   })
   const browserToggle = page.getByRole('button', { name: 'In-app Browser', exact: true })
+  const browserState = () => page.evaluate(scopeId => window.linksense.inAppBrowserState(scopeId), scopeId)
   const surfaceBounds = () => browser.locator('.browser-viewport').evaluate(element => {
     const { left, top, right, bottom } = element.getBoundingClientRect()
     const x = Math.round(left)
@@ -147,6 +150,16 @@ try {
   const expectedBounds = await surfaceBounds()
   const nativeBrowser = await expectNativeBounds(expectedBounds, 'The native browser view should follow the resized workbench')
 
+  await page.getByRole('link', { name: 'View HTML', exact: true }).click()
+  await page.frameLocator('iframe[aria-label="preview.html"]').getByRole('heading', { name: 'Preview fixture' }).waitFor()
+  await browser.waitFor({ state: 'detached' })
+  assert.equal(await visibleContents(), null, 'The native browser should not cover the selected file')
+  const background = await browserState()
+  assert.equal(background.tabs.length, 1, 'An HTML preview must not reset the browser session')
+  const browserTab = page.getByRole('tab', { name: 'In-app Browser', exact: true })
+  await browserTab.click()
+  await expectTab('First fixture')
+
   const parent = await app.browserWindow(page)
   const [contentWidth, contentHeight] = await parent.evaluate(win => win.getContentSize())
   const firstPageRequests = seen.filter(request => request.path === '/first').length
@@ -172,6 +185,7 @@ try {
   ]), scopeId)
   const reopened = await expectNativeBounds(expectedBounds, 'A rapid reopen must not leave the panel blank')
   assert.equal(reopened.id, nativeBrowser.id)
+  await page.getByRole('button', { name: 'Close preview.html', exact: true }).click()
 
   const activity = page.getByRole('button', { name: 'Activity Panel', exact: true })
   await activity.click()
@@ -398,6 +412,9 @@ try {
   await fullBrowser.getByRole('button', { name: externalLabel, exact: true }).hover()
   await fullTab.focus()
   assert.equal(await page.getByRole('tooltip').count(), 0, 'Browser toolbar controls do not show tooltips')
+  await page.reload()
+  assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().length), 1,
+    'Reloading the main window must still dispose the browser pages')
   assert.deepEqual(errors, [])
   console.log('Passed chat link, isolated session, history, reload, new tabs, download, URL validation, resize and return to draft')
 } finally {
