@@ -61,6 +61,7 @@ class InAppBrowserScope {
   setSelected(selected: boolean): void {
     if (this.selectedForWindow === selected) return
     this.selectedForWindow = selected
+    if (!selected) this.bounds = null
     this.place()
     this.onChange()
   }
@@ -87,7 +88,6 @@ class InAppBrowserScope {
   show(): void {
     this.activation++
     if (!this.active) this.addTab(null)
-    if (!this.bounds && this.lastBounds) this.bounds = this.lastBounds
     this.setVisible(true)
     this.focusAddress()
   }
@@ -98,7 +98,6 @@ class InAppBrowserScope {
     if (!url) return false
     if (reveal) {
       this.activation++
-      if (!this.bounds && this.lastBounds) this.bounds = this.lastBounds
       this.setVisible(true)
     }
     const existing = this.tabs.find(tab => tab.url === url || tab.requestedUrl === url)
@@ -182,7 +181,7 @@ class InAppBrowserScope {
   }
 
   hide(): void {
-    if (this.bounds && this.bounds.width > 0 && this.bounds.height > 0) this.lastBounds = this.bounds
+    // Cached bounds size the hidden page only. A reopened pane must supply its current position.
     this.bounds = null
     this.setVisible(false)
   }
@@ -782,6 +781,10 @@ export class InAppBrowsers {
 
   handle(input: unknown): void | Promise<void> {
     const request = desktopBrowserRequestSchema.parse(input)
+    if (request.command.type === 'bounds' || request.command.type === 'occlude') {
+      if (request.scopeId !== this.selectedScopeId) return
+      return this.scopes.get(request.scopeId)?.handle(request.command)
+    }
     return this.ensure(request.scopeId).handle(request.command)
   }
 

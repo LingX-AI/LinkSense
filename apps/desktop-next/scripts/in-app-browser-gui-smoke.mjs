@@ -8,7 +8,9 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { _electron } from 'playwright'
+import { localDesktopBrowserScope } from '../src/shared/in-app-browser.ts'
 import { closeSmokeApp } from './close-smoke-app.mjs'
 import { fixtureCodex } from './fixture-codex.mjs'
 
@@ -61,6 +63,7 @@ try {
     localStorage.setItem('linksense.language', 'en-US')
     return window.linksense.request('task.create', { title: 'Browser smoke fixture', project_id: null })
   })
+  const scopeId = localDesktopBrowserScope(task.id)
   const database = new DatabaseSync(join(directory, 'linksense.db'))
   database.prepare('INSERT INTO messages(id,task_id,role,agent,parts,status,created_at) VALUES(?,?,?,?,?,?,?)').run(
     'browser-fixture', task.id, 'assistant', 'codex',
@@ -77,7 +80,8 @@ try {
   await page.reload()
   await page.locator('.recent-task button[data-location=local]').filter({ hasText: 'Browser smoke fixture' }).click()
   assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().length), 1)
-  await composer.fill('Keep the original composer draft')
+  const originalDraft = 'Keep the original composer draft'
+  await composer.fill(originalDraft)
   await page.getByRole('link', { name: 'Open fixture webpage', exact: true }).click()
   const browser = page.locator('.workbench-panel .browser-panel')
   await browser.waitFor()
@@ -90,6 +94,22 @@ try {
       view.webContents && view.webContents !== parent.webContents && view.getVisible())
     return contents ? { id: contents.webContents.id, bounds: contents.getBounds() } : null
   })
+  const browserToggle = page.getByRole('button', { name: 'In-app Browser', exact: true })
+  const surfaceBounds = () => browser.locator('.browser-viewport').evaluate(element => {
+    const { left, top, right, bottom } = element.getBoundingClientRect()
+    const x = Math.round(left)
+    const y = Math.round(top)
+    return { x, y, width: Math.round(right) - x, height: Math.round(bottom) - y }
+  })
+  const expectNativeBounds = async (bounds, message, attempts = 20) => {
+    let view = await visibleContents()
+    for (let attempt = 0; attempt < attempts && !isDeepStrictEqual(view?.bounds, bounds); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      view = await visibleContents()
+    }
+    assert.deepEqual(view?.bounds, bounds, message)
+    return view
+  }
   const clickWeb = async selector => {
     const view = await visibleContents()
     assert.ok(view)
@@ -124,22 +144,35 @@ try {
   assert.ok(await chatWidth() < beforeChat - 50, 'Dragging the splitter should narrow the chat column')
   const storedWidth = await page.evaluate(() => Number(localStorage.getItem('linksense.workbench.width')))
   assert.ok(Math.abs(storedWidth - expandedPanel) <= 1, 'The split width should be persisted')
-  const resizedSurface = await browser.getByRole('tabpanel').boundingBox()
-  assert.ok(resizedSurface)
-  const expectedBounds = {
-    x: Math.round(resizedSurface.x),
-    y: Math.round(resizedSurface.y),
-    width: Math.round(resizedSurface.width),
-    height: Math.round(resizedSurface.height),
+  const expectedBounds = await surfaceBounds()
+  const nativeBrowser = await expectNativeBounds(expectedBounds, 'The native browser view should follow the resized workbench')
+
+  const parent = await app.browserWindow(page)
+  const [contentWidth, contentHeight] = await parent.evaluate(win => win.getContentSize())
+  const firstPageRequests = seen.filter(request => request.path === '/first').length
+  for (const delta of [120, 0]) {
+    const width = contentWidth + delta
+    await parent.evaluate((win, [width, height]) => win.setContentSize(width, height), [width, contentHeight])
+    await page.waitForFunction(width => window.innerWidth === width, width)
+    const bounds = await surfaceBounds()
+    assert.deepEqual(bounds, { ...expectedBounds, x: expectedBounds.x + delta },
+      'Changing the window width should move the fixed-width browser without resizing it')
+    const view = await expectNativeBounds(bounds, `The native browser view should follow the viewport at window width ${width}`)
+    assert.equal(view.id, nativeBrowser.id, 'Resizing the window should preserve the existing browser page')
+    await expectTab('First fixture')
+    assert.equal(await address.inputValue(), origin + '/first')
+    assert.equal(await composer.innerText(), originalDraft)
   }
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const view = await visibleContents()
-    if (view && JSON.stringify(view.bounds) === JSON.stringify(expectedBounds)) break
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-  assert.deepEqual((await visibleContents()).bounds, expectedBounds, 'The native browser view should follow the resized workbench')
-  const nativeBrowser = await visibleContents()
-  assert.ok(nativeBrowser)
+  assert.equal(seen.filter(request => request.path === '/first').length, firstPageRequests,
+    'Resizing the window should not reload the existing browser page')
+  // Main can publish both commands as a single activation without an intervening unmount.
+  await page.evaluate(scopeId => Promise.all([
+    window.linksense.inAppBrowser({ scopeId, command: { type: 'hide' } }),
+    window.linksense.inAppBrowser({ scopeId, command: { type: 'show' } }),
+  ]), scopeId)
+  const reopened = await expectNativeBounds(expectedBounds, 'A rapid reopen must not leave the panel blank')
+  assert.equal(reopened.id, nativeBrowser.id)
+
   const activity = page.getByRole('button', { name: 'Activity Panel', exact: true })
   await activity.click()
   const activityPanel = page.locator('.session-review[aria-label="Activity Panel"]')
@@ -153,14 +186,9 @@ try {
   assert.ok(await activityPanel.isVisible())
   await page.keyboard.press('Escape')
   await activityPanel.waitFor({ state: 'hidden' })
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const view = await visibleContents()
-    if (view && JSON.stringify(view.bounds) === JSON.stringify(expectedBounds)) break
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-  assert.deepEqual((await visibleContents())?.bounds, expectedBounds,
-    'The native browser page should return after closing Activity Panel')
-  assert.equal((await visibleContents())?.id, nativeBrowser.id,
+  const restored = await expectNativeBounds(expectedBounds,
+    'The native browser page should return after closing Activity Panel', 40)
+  assert.equal(restored.id, nativeBrowser.id,
     'The existing browser page should be reattached without reloading')
 
   await page.getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click()
@@ -172,12 +200,7 @@ try {
   assert.equal(await visibleContents(), null, 'A modal dialog must hide the native browser page')
   await shortcutsDialog.getByRole('button', { name: 'Dismiss', exact: true }).click()
   await shortcutsDialog.waitFor({ state: 'hidden' })
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const view = await visibleContents()
-    if (view && JSON.stringify(view.bounds) === JSON.stringify(expectedBounds)) break
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-  assert.deepEqual((await visibleContents())?.bounds, expectedBounds,
+  await expectNativeBounds(expectedBounds,
     'Closing a modal dialog must restore the native browser page')
 
   await page.locator('.new-task-button').click()
@@ -230,10 +253,11 @@ try {
   await page.locator('.recent-task button[data-location=local]').filter({ hasText: 'Browser smoke fixture' }).click()
   await browser.waitFor()
   await expectTab('First fixture')
-  assert.equal((await visibleContents())?.id, nativeBrowser.id,
+  const returned = await expectNativeBounds(await surfaceBounds(), 'The restored conversation should use its current layout')
+  assert.equal(returned.id, nativeBrowser.id,
     'Returning to a conversation should restore its own browser without reloading')
-  await page.waitForFunction(() => document.querySelector('.composer-area .composer-command-input [role="textbox"]')?.textContent ===
-    'Keep the original composer draft')
+  await page.waitForFunction(draft => document.querySelector('.composer-area .composer-command-input [role="textbox"]')?.textContent ===
+    draft, originalDraft)
 
   await splitter.focus()
   await page.keyboard.press('ArrowRight')
@@ -255,7 +279,6 @@ try {
     return pane !== null && Math.abs(pane.getBoundingClientRect().width - before) <= 2
   }, beforePanel)
 
-  const browserToggle = page.getByRole('button', { name: 'In-app Browser', exact: true })
   assert.equal(await browserToggle.getAttribute('aria-pressed'), 'true')
   await browserToggle.click()
   await browser.waitFor({ state: 'detached' })
@@ -313,22 +336,9 @@ try {
 
   await browser.getByRole('button', { name: 'Open in system browser', exact: true }).click()
   assert.deepEqual(await app.evaluate(() => globalThis.fixtureExternalLinks), [origin + '/popup'])
-  const parent = await app.browserWindow(page)
   await parent.evaluate(win => win.setSize(760, 560))
   await page.waitForFunction(() => window.innerWidth === 760)
-  const surface = browser.getByRole('tabpanel')
-  const box = await surface.boundingBox()
-  assert.ok(box)
-  const expected = {
-    x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height),
-  }
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const view = await visibleContents()
-    if (view && JSON.stringify(view.bounds) === JSON.stringify(expected)) break
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-  const resized = await visibleContents()
-  assert.deepEqual(resized.bounds, expected)
+  const resized = await expectNativeBounds(await surfaceBounds(), 'The native browser view should fit the small window')
   await app.evaluate(({ webContents }, { id, modifier }) => {
     const contents = webContents.fromId(id)
     contents.focus()
@@ -362,7 +372,7 @@ try {
   await page.getByRole('button', { name: 'Close In-app Browser', exact: true }).click()
   await browser.waitFor({ state: 'detached' })
   assert.equal(await visibleContents(), null)
-  assert.equal(await composer.innerText(), 'Keep the original composer draft')
+  assert.equal(await composer.innerText(), originalDraft)
   const showBrowser = () => app.evaluate(({ BrowserWindow, Menu }) => {
     Menu.getApplicationMenu().getMenuItemById('in-app-browser').click(undefined, BrowserWindow.getAllWindows()[0], {})
   })

@@ -21,8 +21,7 @@ import {
 import {
   emitBrowserAnnotationEvent, focusBrowserAnnotationComposer, subscribeBrowserAnnotationCommands,
 } from './browserAnnotationBridge'
-import { shouldOccludeBrowser, type BrowserOcclusionOverlay, type BrowserOcclusionRect } from './browserOcclusion'
-import { measureViewBounds } from './measureViewBounds'
+import { useBrowserViewport } from './browserViewport'
 import './browserWorkspace.css'
 import { Button, IconButton } from '@/components/ui/button'
 
@@ -58,9 +57,6 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
   const previousVisible = useRef(false)
   const previousStateVisible = useRef(false)
   const previousActivation = useRef<number | null>(null)
-  const viewport = useRef<BrowserOcclusionRect | null>(null)
-  const occluded = useRef<boolean | null>(null)
-  const occlusionFrame = useRef<number | null>(null)
 
   useEffect(() => {
     return window.linksense.onInAppBrowserState(event => {
@@ -79,8 +75,6 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     previousVisible.current = false
     previousStateVisible.current = false
     previousActivation.current = null
-    viewport.current = null
-    occluded.current = null
     void window.linksense.inAppBrowserSelect(normalized).then(next => {
       if (sequence !== scopeSequence.current || scope.current !== normalized) return
       setState(next)
@@ -106,71 +100,11 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     previousVisible.current = !!state?.visible
   }, [state?.visible])
 
-  const flushOcclusion = useCallback(() => {
-    const overlays: BrowserOcclusionOverlay[] = []
-    for (const element of document.querySelectorAll<HTMLElement>(
-      '[data-slot="dialog-content"], [aria-modal="true"], [data-browser-occluder]',
-    )) {
-      const style = getComputedStyle(element)
-      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') continue
-      const rect = element.getBoundingClientRect()
-      if (rect.width <= 0 || rect.height <= 0) continue
-      overlays.push({
-        modal: element.matches('[data-slot="dialog-content"], [aria-modal="true"]'),
-        bounds: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-      })
-    }
-    const next = shouldOccludeBrowser(viewport.current, overlays)
-    const scopeId = scope.current
-    if (!scopeId) return
-    if (occluded.current === next) return
-    occluded.current = next
-    void window.linksense.inAppBrowser({
-      scopeId,
-      command: { type: 'occlude', occluded: next },
-    }).catch(() => undefined)
-  }, [])
-  const scheduleOcclusion = useCallback(() => {
-    if (occlusionFrame.current !== null) return
-    occlusionFrame.current = requestAnimationFrame(() => {
-      occlusionFrame.current = null
-      flushOcclusion()
-    })
-  }, [flushOcclusion])
   const send = useCallback((command: DesktopBrowserCommand) => {
     const scopeId = scope.current
     if (!scopeId) return Promise.reject(new Error('No active browser scope'))
-    if (command.type === 'bounds') {
-      viewport.current = command.bounds
-      flushOcclusion()
-    }
     return window.linksense.inAppBrowser({ scopeId, command })
-  }, [flushOcclusion])
-
-  useEffect(() => {
-    const observer = new MutationObserver(flushOcclusion)
-    observer.observe(document.documentElement, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: [
-        'open', 'aria-modal', 'data-browser-occluder', 'data-open', 'data-closed', 'data-popup-open',
-        'aria-hidden', 'hidden', 'style',
-      ],
-    })
-    window.addEventListener('resize', scheduleOcclusion)
-    document.addEventListener('scroll', scheduleOcclusion, true)
-    flushOcclusion()
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', scheduleOcclusion)
-      document.removeEventListener('scroll', scheduleOcclusion, true)
-      if (occlusionFrame.current !== null) {
-        cancelAnimationFrame(occlusionFrame.current)
-        occlusionFrame.current = null
-      }
-    }
-  }, [flushOcclusion, scheduleOcclusion])
+  }, [])
 
   const sendAnnotation = useCallback((command: DesktopBrowserAnnotationCommand) => {
     const scopeId = scope.current
@@ -246,12 +180,12 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
   unsentAnnotations: number
 }) {
   const { t, i18n } = useTranslation()
-  const viewport = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const page = useId()
   const confirmTitle = useId()
   const [confirmHide, setConfirmHide] = useState(false)
   const [commandFailed, setCommandFailed] = useState(false)
+  const viewport = useBrowserViewport(browser.scopeId, state.activation, () => setCommandFailed(true))
   const [theme, setTheme] = useState<'light' | 'dark'>(
     () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
   )
@@ -264,22 +198,6 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
     setCommandFailed(false)
     void browser.sendAnnotation(command).catch(() => setCommandFailed(true))
   }
-
-  useLayoutEffect(() => {
-    const surface = viewport.current
-    if (!surface) return
-    const layout = () => {
-      void browser.send({ type: 'bounds', bounds: measureViewBounds(surface) })
-        .catch(() => setCommandFailed(true))
-    }
-    layout()
-    const observer = new ResizeObserver(layout)
-    observer.observe(surface)
-    return () => {
-      observer.disconnect()
-      void browser.send({ type: 'bounds', bounds: { x: 0, y: 0, width: 0, height: 0 } }).catch(() => undefined)
-    }
-  }, [browser.send])
 
   useLayoutEffect(() => {
     tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
