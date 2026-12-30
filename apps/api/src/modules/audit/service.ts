@@ -298,7 +298,8 @@ const AUDIT_METADATA_KEYS: Readonly<Record<string, readonly string[]>> = {
     "requested_at",
     "request_source",
   ],
-  system_initialized: ["role", "initialized_at"],
+  system_initialized: ["role", "initialized_at", "community_statistics_opt_in"],
+  community_statistics_updated: ["action", "enabled"],
   user_admin_self_change_rejected: [
     "operation",
     "error_code",

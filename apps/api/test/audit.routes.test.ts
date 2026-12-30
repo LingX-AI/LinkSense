@@ -22,6 +22,29 @@ afterEach(async () => {
 })
 
 describe("administrator audit privacy contracts", () => {
+  it("returns only the requested community statistics action and effective state", async () => {
+    const fixture = await auditFixture()
+    fixture.prisma.auditLog.findMany.mockResolvedValueOnce([{
+      id: "audit-community-statistics",
+      actorId: ADMIN_ID,
+      action: "community_statistics_updated",
+      targetType: "system_settings",
+      targetId: null,
+      result: "success",
+      metadataJson: {
+        action: "enable", enabled: false, token: "secret", grant: "private",
+        community_statistics_opt_in: true,
+      },
+      ipAddress: null,
+      userAgent: null,
+      createdAt: new Date("2026-07-11T08:00:00.000Z"),
+    }])
+
+    const response = await fixture.app.inject({ method: "GET", url: "/admin/audit" })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().data.items[0].metadata).toEqual({ action: "enable", enabled: false })
+  })
+
   it("preserves nullable targets in the permanent audit log response", async () => {
     const fixture = await auditFixture()
     const createdAt = new Date("2026-07-11T08:00:00.000Z")
@@ -723,6 +746,17 @@ describe("audit CSV page streaming", () => {
 })
 
 describe("AuditService metadata boundary", () => {
+  it("retains explicit community statistics choices without inventing one for older installations", () => {
+    const legacy = { role: "admin", initialized_at: "2026-07-11T08:00:00.000Z" }
+    expect(sanitizeAuditMetadata("system_initialized", legacy)).toEqual(legacy)
+    for (const community_statistics_opt_in of [true, false]) {
+      const metadata = { ...legacy, community_statistics_opt_in }
+      expect(sanitizeAuditMetadata("system_initialized", {
+        ...metadata, token: "secret", community_statistics: "private", enabled: true,
+      })).toEqual(metadata)
+    }
+  })
+
   it("keeps request provenance but drops secret, content, URL, object-key, and nested metadata", async () => {
     const create = vi.fn(async () => ({}))
     const service = new AuditService({ auditLog: { create } } as never)
