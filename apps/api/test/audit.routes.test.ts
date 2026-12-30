@@ -22,29 +22,6 @@ afterEach(async () => {
 })
 
 describe("administrator audit privacy contracts", () => {
-  it("returns only the requested community statistics action and effective state", async () => {
-    const fixture = await auditFixture()
-    fixture.prisma.auditLog.findMany.mockResolvedValueOnce([{
-      id: "audit-community-statistics",
-      actorId: ADMIN_ID,
-      action: "community_statistics_updated",
-      targetType: "system_settings",
-      targetId: null,
-      result: "success",
-      metadataJson: {
-        action: "enable", enabled: false, token: "secret", grant: "private",
-        community_statistics_opt_in: true,
-      },
-      ipAddress: null,
-      userAgent: null,
-      createdAt: new Date("2026-07-11T08:00:00.000Z"),
-    }])
-
-    const response = await fixture.app.inject({ method: "GET", url: "/admin/audit" })
-    expect(response.statusCode).toBe(200)
-    expect(response.json().data.items[0].metadata).toEqual({ action: "enable", enabled: false })
-  })
-
   it("preserves nullable targets in the permanent audit log response", async () => {
     const fixture = await auditFixture()
     const createdAt = new Date("2026-07-11T08:00:00.000Z")
@@ -77,6 +54,29 @@ describe("administrator audit privacy contracts", () => {
         target_id: null,
       }),
     ])
+  })
+
+  it("returns only the requested community statistics action and effective state", async () => {
+    const fixture = await auditFixture()
+    fixture.prisma.auditLog.findMany.mockResolvedValueOnce([{
+      id: "audit-community-statistics",
+      actorId: ADMIN_ID,
+      action: "community_statistics_updated",
+      targetType: "system_settings",
+      targetId: null,
+      result: "success",
+      metadataJson: {
+        action: "enable", enabled: false, token: "secret", grant: "private",
+        community_statistics_opt_in: true,
+      },
+      ipAddress: null,
+      userAgent: null,
+      createdAt: new Date("2026-07-11T08:00:00.000Z"),
+    }])
+
+    const response = await fixture.app.inject({ method: "GET", url: "/admin/audit" })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().data.items[0].metadata).toEqual({ action: "enable", enabled: false })
   })
 
   it("projects only safe conversation metadata and never reads, searches, or returns titles", async () => {
