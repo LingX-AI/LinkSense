@@ -215,9 +215,20 @@ async function prepare(input: ClientInput, secrets: Set<string>) {
 
 function rejectCredentialEcho(value: unknown, secrets: Set<string>): void {
   if (!secrets.size) return;
-  const serialized = JSON.stringify(value);
-  for (const secret of secrets) {
-    if (serialized.includes(JSON.stringify(secret).slice(1, -1))) throw new Error("Sensitive MCP response");
+  // Inspect raw data, including server-defined keys in schemas and metadata.
+  // JSON syntax and booleans can coincide with ordinary settings such as "false".
+  if (typeof value === "string" || typeof value === "number") {
+    const text = String(value);
+    for (const secret of secrets) {
+      if (text.includes(secret)) throw new Error("Sensitive MCP response");
+    }
+  } else if (Array.isArray(value)) {
+    for (const item of value) rejectCredentialEcho(item, secrets);
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      rejectCredentialEcho(key, secrets);
+      rejectCredentialEcho(item, secrets);
+    }
   }
 }
 
@@ -266,7 +277,7 @@ export async function openCapabilityMcpClient(input: ClientInput): Promise<Capab
         for (const tool of page.tools) {
           if ((config.enabled && !config.enabled.includes(tool.name)) || config.disabled?.includes(tool.name)) continue;
           if (validators.has(tool.name) || tools.length >= 1024) throw new Error("Invalid MCP tool list");
-          rejectCredentialEcho(tool, secrets);
+          rejectCredentialEcho(Object.values(tool), secrets);
           const { properties, required, ...schema } = tool.inputSchema;
           validators.set(tool.name, new AjvJsonSchemaValidator().getValidator({
             ...schema,
@@ -296,7 +307,15 @@ export async function openCapabilityMcpClient(input: ClientInput): Promise<Capab
             { name, arguments: args }, undefined, { signal, timeout: config.toolTimeout },
           ));
           signal.throwIfAborted();
-          rejectCredentialEcho(result, secrets);
+          // The SDK fixes the envelope keys and block type (e.g. "content"
+          // and "text"). Extra result fields and nested data are server-defined.
+          const { content, structuredContent, _meta, isError, ...extra } = result;
+          rejectCredentialEcho([structuredContent, _meta, isError, extra], secrets);
+          for (const block of content) {
+            for (const [key, field] of Object.entries(block)) {
+              if (key !== "type") rejectCredentialEcho(field, secrets);
+            }
+          }
           return result;
         } catch {
           // The SDK may leave a pending HTTP stream open after cancellation.

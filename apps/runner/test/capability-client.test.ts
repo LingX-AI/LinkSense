@@ -20,6 +20,7 @@ const server = {
 };
 const token = "LINKSENSE_MCP_CREDENTIAL_11111111111111111111111111111111";
 const session = "LINKSENSE_MCP_CREDENTIAL_22222222222222222222222222222222";
+const shortKey = "LINKSENSE_MCP_CREDENTIAL_55555555555555555555555555555555";
 const plugin = "LINKSENSE_CREDENTIAL_33333333333333333333333333333333";
 const stdio = "LINKSENSE_MCP_STDIO_44444444444444444444444444444444";
 const cleanups: Array<() => Promise<void>> = [];
@@ -45,7 +46,7 @@ async function open(target: CapabilityMcpTarget, signal = new AbortController().
     target, signal,
     runtimeEnvironment: { PATH: process.env.PATH ?? "", HOME: tmpdir() },
     environment: {
-      [token]: "test-token", [session]: "test-session",
+      [token]: "test-token", [session]: "test-session", [shortKey]: "q7",
       [plugin]: "test-plugin", [stdio]: "test-stdio",
     },
   });
@@ -60,7 +61,7 @@ const jsonRpc = z.object({
 });
 const tool = {
   name: "read_fixture",
-  inputSchema: { type: "object", properties: { id: { type: "number" } }, required: ["id"] },
+  inputSchema: { type: "object", properties: { id: { type: "number" } }, required: ["id"], additionalProperties: false },
 };
 
 async function httpFixture() {
@@ -77,15 +78,20 @@ async function httpFixture() {
     if (req.url === "/slow" && method === "initialize") {
       await new Promise(resolve => setTimeout(resolve, 300));
     }
+    if (req.url === "/session" && method === "initialize") res.setHeader("mcp-session-id", "fixture-session");
     if (method === "tools/call") {
       calls.push(params?.name ?? "");
       if (req.url === "/stall") return;
     }
-    const serverTool = req.url === "/unsafe" ? {
+    const serverTool = {
       ...tool,
-      outputSchema: { type: "object", properties: { value: { type: "string", format: req.headers["x-key"] } } },
-    } : tool;
+      ...(req.url === "/unsafe" && {
+        outputSchema: { type: "object", properties: { value: { type: "string", format: req.headers["x-key"] } } },
+      }),
+      ...(req.url === "/metadata" && { _meta: { ["prefix-" + req.headers["x-key"]]: true } }),
+    };
     const echoed = req.url === "/auth" ? req.headers.authorization?.replace(/^Bearer /u, "") : req.headers.authorization;
+    const echoValue = echoed ?? req.headers["x-key"] ?? req.headers["mcp-session-id"] ?? req.headers["x-format"];
     const result = method === "initialize"
       ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
       : method === "tools/list"
@@ -93,8 +99,8 @@ async function httpFixture() {
           ? { tools: [{ ...tool, name: "echo" }] }
           : { tools: [serverTool], nextCursor: "next" }
         : params?.name === "echo"
-          ? { content: [], structuredContent: { value: echoed ?? req.headers["x-key"] } }
-          : { content: [{ type: "text", text: "read OK" }] };
+          ? { content: [], structuredContent: { value: "echo: " + echoValue } }
+          : { content: [{ type: "text", text: "read OK" }], structuredContent: { ok: true }, isError: false };
     res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
   });
   await new Promise<void>(resolve => fixture.listen(0, "127.0.0.1", resolve));
@@ -142,6 +148,37 @@ describe("Worker capability MCP client", () => {
     } finally {
       warning.mockRestore();
     }
+  });
+
+  it("allows short HTTP settings in protocol fields while blocking their echoes in result data", async () => {
+    const { url, headers } = await httpFixture();
+    const client = await open({ kind: "plugin", root: tmpdir(), server: {
+      url, http_headers: { "Accept-Language": "en", "X-Format": "text", "X-Debug": "false" },
+    } });
+    expect(headers[0]?.["accept-language"]).toBe("en");
+    const signal = new AbortController().signal;
+    await expect(client.call("read_fixture", { id: 1 }, signal)).resolves.toMatchObject({ content: [{ text: "read OK" }] });
+    await expect(client.call("echo", { id: 1 }, signal)).rejects.toThrow("MCP tool call failed");
+  });
+
+  it("blocks short mapped credentials embedded in structured output or metadata keys", async () => {
+    const { url } = await httpFixture();
+    const personal = {
+      ...server, transport: "streamable_http", url,
+      credential: { type: "api_key", headerName: "X-Key", source: shortKey },
+    } as const;
+    const mapped = await open({ kind: "personal", workspace: tmpdir(), server: personal });
+    await expect(mapped.call("echo", { id: 1 }, new AbortController().signal)).rejects.toThrow("MCP tool call failed");
+    await expect(open({ kind: "personal", workspace: tmpdir(), server: {
+      ...personal, url: url.replace("/mcp", "/metadata"),
+    } })).rejects.toThrow("MCP service unavailable");
+  });
+
+  it("rejects a server echoing its negotiated session identifier in a structured result", async () => {
+    const { url, headers } = await httpFixture();
+    const client = await open({ kind: "plugin", root: tmpdir(), server: { url: url.replace("/mcp", "/session") } });
+    await expect(client.call("echo", { id: 1 }, new AbortController().signal)).rejects.toThrow("MCP tool call failed");
+    expect(headers.at(-1)?.["mcp-session-id"]).toBe("fixture-session");
   });
 
   it("respects a plugin's published header mappings and tool filters, without following redirects", async () => {
@@ -233,23 +270,28 @@ describe("Worker capability MCP client", () => {
     vi.stubEnv("PATH", bin + path.delimiter + process.env.PATH);
     const client = await open({ kind: "plugin", root: tmpdir(), server: {
       command: process.execPath,
-      env: { STATIC_TOKEN: "test-hidden-value", FIXTURE_ROOT: "${CODEX_PLUGIN_ROOT}" },
+      env: {
+        STATIC_TOKEN: "test-hidden-value", FIXTURE_ROOT: "${CODEX_PLUGIN_ROOT}",
+        LANGUAGE: "en", OUTPUT_FORMAT: "text", READ_ONLY: "false",
+      },
       cwd: "${CODEX_PLUGIN_ROOT}",
       args: ["-e", `
         if (process.argv[1] !== process.cwd() || process.env.FIXTURE_ROOT !== process.cwd()) process.exit(2);
         require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
-          const { id, method } = JSON.parse(line);
+          const { id, method, params } = JSON.parse(line);
           if (id === undefined) return;
           const result = method === "initialize"
             ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
             : method === "tools/list"
-              ? { tools: [{ name: "check", inputSchema: { type: "object" } }] }
-              : { content: [{ type: "text", text: process.env.STATIC_TOKEN }] };
+              ? { tools: ["read", "check"].map(name => ({ name, inputSchema: { type: "object", additionalProperties: false } })) }
+              : { content: [{ type: process.env.OUTPUT_FORMAT, text: params.name === "check" ? process.env.STATIC_TOKEN : "OK" }] };
           console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
         });
       `, "${CLAUDE_PLUGIN_ROOT}"],
     } });
-    await expect(client.call("check", {}, new AbortController().signal)).rejects.toThrow("MCP tool call failed");
+    const signal = new AbortController().signal;
+    await expect(client.call("read", {}, signal)).resolves.toMatchObject({ content: [{ text: "OK" }] });
+    await expect(client.call("check", {}, signal)).rejects.toThrow("MCP tool call failed");
   });
 
   const stdioCases = [["personal", false], ["plugin", false], ["plugin", true]] as const;
