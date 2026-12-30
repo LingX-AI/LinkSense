@@ -42,6 +42,7 @@ export type CapabilityMcpClient = {
 };
 
 const pluginSource = z.string().regex(/^LINKSENSE_CREDENTIAL_[A-F0-9]{32}$/u);
+const staticCredentialEnvironmentName = /authorization|credential|pass(?:word|phrase)|secret|signature|token|api[-_]?key|cookie|session[_-]?id/iu;
 const environmentName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u).max(120);
 const pluginOptions = z.object({
   enabled: z.literal(true).optional(),
@@ -204,7 +205,11 @@ async function prepare(input: ClientInput, secrets: Set<string>) {
       if (descriptor.environmentVariables.some(mapping => mapping.name === name)) continue;
       const source = "LINKSENSE_MCP_STDIO_" + index.toString(16).toUpperCase().padStart(32, "0");
       const expanded = expandRoot(value);
-      if (expanded) secrets.add(expanded);
+      // Static environment also contains ordinary settings such as PYTHONUTF8=1,
+      // timeouts and domains, which legitimately occur in schemas and results.
+      // Only authentication-shaped names are safe substring needles here;
+      // declared credential mappings remain protected by credential().
+      if (expanded && staticCredentialEnvironmentName.test(name)) secrets.add(expanded);
       staticValues[source] = expanded;
       descriptor.environmentVariables.push({ name, source });
     }
