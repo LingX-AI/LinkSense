@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseEnv } from "node:util";
 import { register as registerCjs } from "tsx/cjs/api";
 import { register } from "tsx/esm/api";
 
@@ -37,6 +39,23 @@ test("the fresh deployment keeps seed defaults and initializes an independent em
   assert.equal(f.json().system_initialized, false);
   assert.equal(f.json().default_locale, "zh-CN");
   assert.deepEqual(f.json().self_registration, { enabled: false });
+});
+
+test("production rejects a public master key before writing settings and allows retry with a private key", async () => {
+  const example = parseEnv(readFileSync(new URL("../.env.example", import.meta.url), "utf8"));
+  const sample = { ...encryption, masterKey: example.LINKSENSE_CREDENTIAL_MASTER_KEY };
+  for (const previous of [undefined, {}, { system_initialized: null }, { system_initialized: false }]) {
+    const f = fixture(previous);
+    await assert.rejects(upgradeConnectionSettings(f.prisma, sample, "production"), /EXAMPLE_CREDENTIAL_LINKSENSE_CREDENTIAL_MASTER_KEY/);
+    assert.equal(f.writes(), 0);
+    await upgradeConnectionSettings(f.prisma, encryption, "production");
+    assert.deepEqual(f.envelope(), {});
+  }
+  const legacy = fixture({ system_initialized: true });
+  await upgradeConnectionSettings(legacy.prisma, sample, "production");
+  await upgradeConnectionSettings(legacy.prisma, sample, "production");
+  assert.equal(legacy.writes(), 1);
+  await upgradeConnectionSettings(fixture().prisma, sample, "development");
 });
 
 test("upgrading real pre-split encrypted settings copies both provider apps without changing login or user grants", async () => {

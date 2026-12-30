@@ -1,6 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../apps/api/src/generated/prisma/client.js";
-import { upgradeConnectionSettings } from "./connection-settings-upgrade.js";
+import { exampleMasterKeyError, upgradeConnectionSettings } from "./connection-settings-upgrade.js";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required to initialize connector settings.");
@@ -14,8 +14,10 @@ async function main(): Promise<void> {
   console.info("Connector settings ready.", result);
 }
 
-main().catch(() => {
+main().catch((error: unknown) => {
   // Errors may contain a failed database query or a credential envelope.
-  console.error("Connector settings initialization failed. Check the database and credential encryption configuration before starting the API.");
+  console.error(error instanceof Error && error.message === exampleMasterKeyError
+    ? "Connector settings initialization failed. Replace the public example LINKSENSE_CREDENTIAL_MASTER_KEY before starting a new production instance."
+    : "Connector settings initialization failed. Check the database and credential encryption configuration before starting the API.");
   process.exitCode = 1;
 }).finally(async () => { await prisma.$disconnect(); });
