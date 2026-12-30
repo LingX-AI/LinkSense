@@ -24,6 +24,14 @@ import {
   captureConversationShareSnapshot,
   projectConversationShareSnapshot,
 } from "@/features/conversations/conversation-share-content"
+import { ConversationShareLinks } from "./conversation-share-links"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { ConversationThread } from "@/features/conversations/conversation-thread"
 
 export function ConversationShareDialog({
@@ -59,6 +67,14 @@ function ConversationShareSession({
     captureConversationShareSnapshot(conversation)
   )
   const [preview] = useState(() => projectConversationShareSnapshot(snapshot))
+  const [manage, setManage] = useState(false)
+  const [days, setDays] = useState<0 | 1 | 7 | 30>(0)
+  const lifetimes = [
+    [0, t("sensitiveData.noExpiry")],
+    [1, t("sensitiveData.oneDay")],
+    [7, t("sensitiveData.sevenDays")],
+    [30, t("sensitiveData.thirtyDays")],
+  ] as const
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState<string | null>(null)
   const [shareUrlPath, setShareUrlPath] = useState<string | null>(null)
@@ -73,7 +89,7 @@ function ConversationShareSession({
     mutationFn: () =>
       apiRequest(`/conversations/${snapshot.conversation.id}/share`, {
         method: "POST",
-        body: { snapshot },
+        body: { snapshot, ...(days && { expires_in_days: days }) },
         schema: conversationShareReceiptSchema,
       }),
   })
@@ -125,46 +141,103 @@ function ConversationShareSession({
             {t("conversation.share.title", { title: preview.title })}
           </DialogTitle>
           <DialogDescription className="conversation-share-dialog-description">
-            {t("conversation.share.description")}
+            {t(
+              manage
+                ? "sensitiveData.manageLinks"
+                : "conversation.share.description"
+            )}
           </DialogDescription>
         </DialogHeader>
 
-        <div
-          className="conversation-share-preview"
-          aria-label={t("conversation.share.previewLabel")}
-        >
-          <ConversationThread
-            conversation={preview}
-            onDownload={() => undefined}
-            editingDisabled
-            embedded
-            hideMessageActions
+        {manage ? (
+          <ConversationShareLinks
+            conversationId={conversation.id}
+            onRevoke={(id) => {
+              if (shareUrlPath === `/share/${id}`) {
+                setShareUrlPath(null)
+                setCopied(false)
+                setCopyError(null)
+              }
+            }}
           />
-        </div>
-
-        <div className="conversation-share-dialog-footer">
-          <p>{t("conversation.share.anyoneWithLink")}</p>
-          <Button
-            type="button"
-            className="conversation-share-copy-button"
-            disabled={
-              createShareMutation.isPending || snapshot.messages.length === 0
-            }
-            onClick={() => void copyLink()}
+        ) : (
+          <div
+            className="conversation-share-preview"
+            aria-label={t("conversation.share.previewLabel")}
           >
-            {copied ? (
-              <CheckIcon className="size-3" aria-hidden="true" />
-            ) : (
-              <LinkIcon className="size-3" aria-hidden="true" />
+            <ConversationThread
+              conversation={preview}
+              onDownload={() => undefined}
+              editingDisabled
+              embedded
+              hideMessageActions
+            />
+          </div>
+        )}
+
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {!manage && (
+              <Select
+                value={days}
+                disabled={!!shareUrlPath || createShareMutation.isPending}
+                onValueChange={(value) => {
+                  if (value !== null) setDays(value)
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t("sensitiveData.lifetime")}
+                >
+                  <SelectValue>
+                    {lifetimes.find(([value]) => value === days)?.[1]}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {lifetimes.map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
-            {t(
-              copied
-                ? "conversation.share.copied"
-                : "conversation.share.copyLink"
-            )}
-          </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={createShareMutation.isPending}
+              onClick={() => setManage(!manage)}
+            >
+              {t(manage ? "common.back" : "sensitiveData.manageLinks")}
+            </Button>
+          </div>
+          {!manage && (
+            <div className="conversation-share-dialog-footer">
+              <p>{t("conversation.share.anyoneWithLink")}</p>
+              <Button
+                type="button"
+                className="conversation-share-copy-button"
+                disabled={
+                  createShareMutation.isPending ||
+                  snapshot.messages.length === 0
+                }
+                onClick={() => void copyLink()}
+              >
+                {copied ? (
+                  <CheckIcon className="size-3" aria-hidden="true" />
+                ) : (
+                  <LinkIcon className="size-3" aria-hidden="true" />
+                )}
+                {t(
+                  copied
+                    ? "conversation.share.copied"
+                    : "conversation.share.copyLink"
+                )}
+              </Button>
+            </div>
+          )}
         </div>
-        {copyError && (
+        {!manage && copyError && (
           <div className="conversation-share-error">
             <ErrorState message={copyError} />
           </div>

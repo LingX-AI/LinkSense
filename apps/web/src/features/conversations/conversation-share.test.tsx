@@ -45,6 +45,44 @@ describe("ConversationShareDialog", () => {
     vi.clearAllMocks()
   })
 
+  it("creates an expiring link and clears it after confirmed revocation", async () => {
+    const user = userEvent.setup()
+    renderShareDialog()
+    await user.click(screen.getByRole("combobox", { name: "链接有效期" }))
+    await user.click(await screen.findByRole("option", { name: "7 天" }))
+    await user.click(screen.getByRole("button", { name: "复制链接" }))
+    await screen.findByRole("button", { name: "已复制" })
+    expect(apiRequest).toHaveBeenCalledWith(
+      `/conversations/${CONVERSATION_ID}/share`,
+      expect.objectContaining({
+        body: expect.objectContaining({ expires_in_days: 7 }),
+      })
+    )
+    vi.mocked(apiRequest)
+      .mockResolvedValueOnce({
+        links: [
+          {
+            id: SHARE_ID,
+            created_at: "2026-09-03T04:00:00.000Z",
+            expires_at: "2026-09-10T04:00:00.000Z",
+          },
+        ],
+        has_more: false,
+      })
+      .mockResolvedValueOnce({ revoked: true })
+      .mockResolvedValueOnce({ links: [], has_more: false })
+    await user.click(screen.getByRole("button", { name: "管理链接" }))
+    await user.click(await screen.findByRole("button", { name: "撤回链接" }))
+    await user.click(screen.getByRole("button", { name: "确认撤回" }))
+    expect(await screen.findByText("此任务没有有效的分享链接。")).toBeVisible()
+    expect(apiRequest).toHaveBeenCalledWith(
+      `/conversations/${CONVERSATION_ID}/shares/revoke`,
+      expect.objectContaining({ method: "POST", body: { share_id: SHARE_ID } })
+    )
+    await user.click(screen.getByRole("button", { name: "返回" }))
+    expect(screen.getByRole("button", { name: "复制链接" })).toBeEnabled()
+  })
+
   it("disables sharing when there are no shareable messages", () => {
     renderShareDialog({ ...conversation(), messages: [] })
     expect(screen.getByRole("button", { name: "复制链接" })).toBeDisabled()
