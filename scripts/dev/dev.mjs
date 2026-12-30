@@ -391,6 +391,7 @@ export function migrationImageFingerprint(rootDirectory = repositoryRoot) {
     "apps/api/src/lib/crypto.ts",
     "packages/shared/src/connection-settings.ts",
     "packages/shared/src/connections.ts",
+    "packages/shared/src/example-credentials.ts",
   ]);
 }
 

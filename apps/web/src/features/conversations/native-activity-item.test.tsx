@@ -134,7 +134,7 @@ describe("NativeActivityItem", () => {
     )
 
     const trigger = screen.getByRole("button", {
-      name: "展开“已读取文件 运行了多个命令”的详情",
+      name: "展开“已搜索文件 1 次 已运行 3 条命令”的详情",
     })
     const activityMain = trigger.querySelector(":scope > .activity-item-main")
     expect(trigger).toHaveAttribute("aria-expanded", "false")
@@ -150,14 +150,14 @@ describe("NativeActivityItem", () => {
     ).toHaveClass("size-3.5")
     expect(container.querySelector(".lucide-circle-check")).toBeNull()
     expect(screen.queryByText("pnpm test", { selector: "code" })).toBeNull()
-    expect(screen.getByText("已读取文件 运行了多个命令")).toBeVisible()
+    expect(screen.getByText("已搜索文件 1 次 已运行 3 条命令")).toBeVisible()
     expect(screen.queryByText("pnpm ignored-top-level")).toBeNull()
 
     await interaction.click(trigger)
 
     expect(
       screen.getByRole("button", {
-        name: "收起“已读取文件 运行了多个命令”的详情",
+        name: "收起“已搜索文件 1 次 已运行 3 条命令”的详情",
       })
     ).toHaveAttribute("aria-expanded", "true")
     expect(screen.getAllByText("pnpm test", { selector: "code" })).toHaveLength(
@@ -171,12 +171,14 @@ describe("NativeActivityItem", () => {
     ).toBeVisible()
     const commandItems = screen.getAllByRole("listitem")
     expect(commandItems).toHaveLength(4)
-    expect(
-      commandItems[0]?.closest(".native-command-activity-details")
-    ).not.toBeNull()
-    expect(
-      commandItems.every((item) => item.querySelector("svg") === null)
-    ).toBe(true)
+    expect(screen.getByRole("list", { name: "命令详情" })).toHaveClass(
+      "border-l",
+      "pl-4"
+    )
+    for (const row of commandItems) {
+      expect(row.querySelector("[data-native-activity-icon]")).toBeVisible()
+      expect(row).toHaveTextContent("已运行")
+    }
     expect(screen.queryByText("操作")).toBeNull()
     expect(screen.queryByText("来源")).toBeNull()
     expect(screen.queryByText("退出码")).toBeNull()
@@ -252,23 +254,61 @@ describe("NativeActivityItem", () => {
       />
     )
 
-    expect(screen.getByText("运行了多个命令")).toBeVisible()
+    expect(screen.getByText("已运行 2 条命令")).toBeVisible()
     expect(
       container.querySelector(".native-activity-item")
     ).not.toHaveAttribute("data-running")
 
     await interaction.click(
       screen.getByRole("button", {
-        name: "展开“运行了多个命令”的详情",
+        name: "展开“已运行 2 条命令”的详情",
       })
     )
 
     const commandItems = screen.getAllByRole("listitem")
     expect(commandItems).toHaveLength(2)
-    expect(commandItems[0]).toHaveClass("native-command-detail-item")
-    expect(commandItems[1]).toHaveClass("native-command-detail-item")
+    for (const row of commandItems) {
+      expect(row.querySelector("[data-native-activity-icon]")).toBeVisible()
+      expect(row).toHaveTextContent("已运行")
+    }
     expect(within(commandItems[0]!).getByText("pnpm test")).toBeVisible()
     expect(within(commandItems[1]!).getByText("pnpm typecheck")).toBeVisible()
+  })
+
+  it("keeps the full command and its own native failure or denial in a compact group", async () => {
+    const command = "printf 'first line'\nprintf 'last line'"
+    const activities = (["completed", "failed", "declined"] as const).map(
+      (status) => ({
+        method: "item/completed" as const,
+        item: {
+          id: status,
+          type: "commandExecution" as const,
+          status,
+          commandActions: [],
+          command: status === "failed" ? command : "echo " + status,
+        },
+      })
+    )
+    render(
+      <NativeActivityItem
+        method="item/completed"
+        item={activities[0]!.item}
+        activityGroup={activities}
+      />
+    )
+    await userEvent.click(screen.getByText("已运行 3 条命令"))
+    const rows = screen.getAllByRole("listitem")
+    expect(rows[0]).toHaveTextContent("已运行 echo completed")
+    expect(rows[1]).toHaveTextContent(/失败.*first line.*last line/)
+    expect(rows[2]).toHaveTextContent(/未获授权.*echo declined/)
+    expect(within(rows[0]!).queryByRole("button")).toBeNull()
+    const toggle = within(rows[1]!).getByRole("button", { expanded: false })
+    toggle.focus()
+    await userEvent.keyboard("{Enter}")
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(toggle.querySelector("code")?.textContent).toBe(command)
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
   })
 
   it("matches the Codex Desktop semantic summary for adjacent tool activity", async () => {
@@ -366,7 +406,7 @@ describe("NativeActivityItem", () => {
     )
 
     const semanticSummary =
-      "已加载工具 编辑了多个文件 读取文件 运行了多个命令 已搜索网页"
+      "已加载 2 个工具 已编辑 2 个文件 读取文件 已搜索文件 1 次 已列出文件 1 次 已运行 2 条命令 已搜索网页"
     const trigger = screen.getByRole("button", {
       name: `展开“${semanticSummary}”的详情`,
     })
@@ -1069,23 +1109,25 @@ describe("NativeActivityItem", () => {
 
       await interaction.click(trigger)
 
-      const details = screen.getByText("路径").closest("dl")
-      expect(details).not.toBeNull()
-      expect(
-        within(details as HTMLElement).getByText(
-          "$WORKSPACE/artifacts/preview.png",
-          { selector: "code" }
-        )
-      ).toBeVisible()
+      expect(screen.queryByText("路径")).toBeNull()
+      expect(container).not.toHaveTextContent("$WORKSPACE/artifacts/preview.png")
       expect(
         await screen.findByRole("img", { name: "preview.png" })
       ).toHaveAttribute("src", "https://files.example/preview.png")
       const previewButton = screen.getByRole("button", {
         name: "预览图片 preview.png",
       })
-      expect(previewButton).toHaveClass("native-activity-image-preview-trigger")
+      expect(previewButton).toHaveClass(
+        "native-activity-image-preview-trigger",
+        "h-auto",
+        "w-fit"
+      )
       expect(screen.getByRole("img", { name: "preview.png" })).toHaveClass(
-        "native-activity-image-preview-image"
+        "native-activity-image-preview-image",
+        "h-[88px]",
+        "w-auto",
+        "max-w-full",
+        "object-contain"
       )
       expect(loadArtifactPreview).toHaveBeenCalledOnce()
 
@@ -1101,6 +1143,70 @@ describe("NativeActivityItem", () => {
       expect(screen.queryByRole("dialog", { name: "图片预览" })).toBeNull()
     }
   )
+
+  it("shows grouped images on one horizontally scrollable row without paths or per-image icons", async () => {
+    const files = [1, 2, 3].map((index) => ({
+      id: "30000000-0000-4000-8000-00000000000" + index,
+      name: "page-" + index + ".png",
+      kind: "image_preview" as const,
+      mime_type: "image/png",
+      size: 2_048,
+      download_available: false,
+    }))
+    const views = files.map((file) => ({
+      method: "item/completed" as const,
+      item: {
+        type: "imageView" as const,
+        id: file.name,
+        path: "render_check/" + file.name,
+        fileId: file.id,
+      },
+    }))
+    const loadArtifactPreview = vi.fn(async (file: { name: string }) => ({
+      url: "https://files.example/" + file.name,
+      expiresAt: "2999-01-01T00:00:00.000Z",
+    }))
+    const onPreviewImage = vi.fn()
+    render(
+      <NativeActivityItem
+        method="item/completed"
+        item={views[0]!.item}
+        activityGroup={views}
+        artifactFilesById={new Map(files.map((file) => [file.id, file]))}
+        loadArtifactPreview={loadArtifactPreview}
+        onPreviewImage={onPreviewImage}
+      />
+    )
+    expect(loadArtifactPreview).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByText("已查看 3 张图像"))
+    const gallery = screen.getByRole("list")
+    expect(gallery).toHaveClass("flex", "flex-nowrap", "overflow-x-auto")
+    expect(gallery).not.toHaveClass("flex-wrap")
+    const thumbnails = within(gallery).getAllByRole("listitem")
+    expect(thumbnails).toHaveLength(files.length)
+    for (const thumbnail of thumbnails) {
+      expect(thumbnail).toHaveClass("shrink-0")
+    }
+    expect(gallery).not.toHaveTextContent(/路径|render_check/)
+    expect(gallery.querySelector("[data-native-activity-icon]")).toBeNull()
+    const images = await within(gallery).findAllByRole("img")
+    expect(images.map((image) => image.getAttribute("alt"))).toEqual(
+      files.map((file) => file.name)
+    )
+    for (const file of files) {
+      await userEvent.click(
+        await screen.findByRole("button", { name: "预览图片 " + file.name })
+      )
+      expect(onPreviewImage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: file.id,
+          src: "https://files.example/" + file.name,
+          downloadable: false,
+        })
+      )
+    }
+    expect(loadArtifactPreview).toHaveBeenCalledTimes(files.length)
+  })
 
   it("renders failed image-view previews as a retryable status card", async () => {
     const interaction = userEvent.setup()
@@ -1172,9 +1278,8 @@ describe("NativeActivityItem", () => {
           open
         />
       )
-      expect(
-        screen.getByText("$ABSOLUTE/crop.png", { selector: "code" })
-      ).toBeVisible()
+      expect(screen.queryByText(/crop\.png/)).toBeNull()
+      expect(screen.queryByText("路径")).toBeNull()
       if (method === "item/completed") {
         expect(screen.getByRole("status")).toHaveTextContent("图片暂不可用")
       } else {
@@ -1260,11 +1365,11 @@ describe("NativeActivityItem", () => {
     )
 
     expect(container.querySelector(".native-activity-item")).toBeVisible()
-    expect(screen.getByText("已读取文件")).toBeVisible()
+    expect(screen.getByText("已搜索文件 1 次")).toBeVisible()
     expect(screen.queryByRole("button")).toBeNull()
   })
 
-  it("keeps a failed Codex command available without showing a failure badge", async () => {
+  it("shows a failed single command once in the expanded list without a header badge", async () => {
     const interaction = userEvent.setup()
     const { container } = render(
       <NativeActivityItem
@@ -1295,7 +1400,53 @@ describe("NativeActivityItem", () => {
         name: "展开“运行了一个命令”的详情",
       })
     )
+    const row = screen.getByRole("listitem")
+    expect(row).toHaveTextContent("运行命令 · 失败 pnpm test")
+    expect(row.querySelector("[data-native-activity-icon]")).toBeVisible()
     expect(screen.getByText("pnpm test", { selector: "code" })).toBeVisible()
+  })
+
+  it("shows a single execution failure only once when it includes multiple actions", async () => {
+    render(
+      <NativeActivityItem
+        method="item/completed"
+        item={{
+          id: "compound-command",
+          type: "commandExecution",
+          status: "failed",
+          commandActions: [
+            { type: "unknown", command: "pnpm build" },
+            { type: "unknown", command: "pnpm test" },
+          ],
+        }}
+      />
+    )
+    await userEvent.click(screen.getByText("已运行 2 条命令"))
+    const list = screen.getByRole("list", { name: "命令详情" })
+    expect(within(list).getByText("运行命令 · 失败")).toBeVisible()
+    expect(list).toHaveTextContent("pnpm build pnpm test")
+  })
+
+  it("expands the full text of one long command within the same command row", async () => {
+    const command = "ls node_modules\nwhich uv pnpm"
+    render(
+      <NativeActivityItem
+        method="item/completed"
+        item={{
+          id: "one-long-command",
+          type: "commandExecution",
+          status: "completed",
+          commandActions: [],
+          command,
+        }}
+      />
+    )
+    await userEvent.click(screen.getByText("运行了一个命令"))
+    const row = screen.getByRole("listitem")
+    const toggle = within(row).getByRole("button", { expanded: false })
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(row.querySelector("code")?.textContent).toBe(command)
   })
 
   it("renders the command summary and accessible controls in English", async () => {

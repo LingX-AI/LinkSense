@@ -7422,10 +7422,6 @@ button.annotation-hover-file:focus-visible {
   }
 }
 
-.native-command-activity-details .native-activity-details-inner {
-  padding-left: 0;
-}
-
 .native-activity-detail-lines {
   display: grid;
   gap: 4px;
@@ -7449,18 +7445,6 @@ button.annotation-hover-file:focus-visible {
 .native-activity-detail-lines > li > svg {
   margin-top: calc((var(--app-ui-copy-line-height) - 14px) / 2);
   flex: none;
-}
-
-.native-command-detail-lines {
-  width: fit-content;
-  max-width: 100%;
-  gap: 6px;
-}
-
-.native-command-detail-item {
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  padding: 6px 9px;
 }
 
 .native-activity-details code {
@@ -7496,8 +7480,7 @@ button.annotation-hover-file:focus-visible {
   word-break: break-word;
 }
 
-.conversation-image-thumbnail,
-.native-activity-image-preview {
+.conversation-image-thumbnail {
   width: 94px;
   max-width: 100%;
   margin-top: 8px;
@@ -7521,11 +7504,14 @@ button.annotation-hover-file:focus-visible {
   padding: 10px 12px;
 }
 
-.conversation-image-thumbnail-trigger,
-.native-activity-image-preview-trigger {
+.conversation-image-thumbnail-trigger {
   display: block;
   width: 94px;
   height: 88px;
+}
+
+.conversation-image-thumbnail-trigger,
+.native-activity-image-preview-trigger {
   max-width: 100%;
   overflow: hidden;
   border: 0.5px solid var(--app-divider);
@@ -7585,8 +7571,7 @@ button.annotation-hover-file:focus-visible {
   white-space: nowrap;
 }
 
-.conversation-image-thumbnail-image,
-.native-activity-image-preview-image {
+.conversation-image-thumbnail-image {
   display: block;
   width: 100%;
   height: 100%;

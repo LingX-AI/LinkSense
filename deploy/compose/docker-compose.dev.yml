@@ -1,5 +1,7 @@
 services:
   migrate:
+    environment:
+      NODE_ENV: development
     build:
       labels:
         com.linksense.development.owner: ${LINKSENSE_DEV_RESOURCE_OWNER:-unmanaged}
