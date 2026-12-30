@@ -1,3 +1,4 @@
+import { defaultProtectionPolicy } from "@linksense/shared";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { coreToolEndpoints, coreToolEnvironment, issueCoreToolTokens } from "../src/core-tool-authorization.js";
@@ -680,6 +681,7 @@ describe("worker durable harness HTTP routes", () => {
     const worker = await createWorker();
     const start = startBody("plan");
     const privacyMasking = {
+      organization: defaultProtectionPolicy, policy_revision: 1,
       revision: 1, secrets: false, personal: false, kinds: {}, words: ["fixture"],
       words_any_case: true, words_whole: true, actions: {}, allow: [], placeholder_key: "d".repeat(64),
     };

@@ -3,6 +3,7 @@ import {
   webSearchSettingsSchema, type UpdateWebSearchSettings, type WebSearchRequest,
   type WebSearchSettings, type WebSearchSuccess,
 } from "@linksense/shared"
+import type { ProtectedDisclosure } from "../sensitive-data/outbound.js"
 import { z } from "zod"
 
 import { createWebSearchRunner, type WebSearchRunner, type WebSearchRuntime } from "../../adapters/web-search-provider.js"
@@ -25,6 +26,7 @@ export class WebSearchSettingsService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly config: AppConfig,
+    private readonly disclose: ProtectedDisclosure,
     private readonly runner: WebSearchRunner = createWebSearchRunner(undefined, config.safeHttp),
   ) {}
 
@@ -80,7 +82,10 @@ export class WebSearchSettingsService {
     const stored = await this.readStored()
     if (!stored) throw new AppError("WEB_SEARCH_NOT_CONFIGURED")
     if (!stored.enabled) throw new AppError("WEB_SEARCH_DISABLED")
-    const result = await this.runner(runtime(stored), input.request, input.signal)
+    const result = await this.disclose({
+      source: "search", ownerId: input.ownerId, conversationId: input.conversationId, turnId: input.turnId,
+      content: () => [input.request.query], signal: input.signal,
+    }, () => this.runner(runtime(stored), input.request, input.signal))
     input.signal?.throwIfAborted()
     return result
   }

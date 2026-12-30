@@ -2,20 +2,32 @@ import {
   PRIVACY_MASKING_ACTIVITY_PAGE_SIZE,
   PRIVACY_MASKING_ACTIVITY_RETENTION_DAYS,
   privacyMaskingActivityResponseSchema,
+  protectionDecisionSchema,
+  privacyMaskingHintSchema,
+  PRIVACY_MASKING_ACTIVITY_HINT_LIMIT,
   type PrivacyMaskingActivityQuery,
   type PrivacyMaskingActivityResponse,
   type RunnerPrivacyMaskingCapture,
 } from "@linksense/shared";
 
+import { z } from "zod";
+import { sanitizeAuditMetadata } from "../audit/service.js";
 import type { PrismaClient } from "../../generated/prisma/client.js";
 
 const dayMs = 24 * 60 * 60 * 1000;
 
-/**
- * Counts-only activity for the masking settings page. One row per model
- * request that had values replaced; origins and placeholders are never
- * stored. Rows expire after the retention window.
- */
+const detailsSchema = z.strictObject({
+  decision: protectionDecisionSchema,
+  hints: z.array(privacyMaskingHintSchema).max(PRIVACY_MASKING_ACTIVITY_HINT_LIMIT),
+});
+
+// Historical rows only contain a list of replacement hints. They cannot
+// establish a delivery outcome, so leave the decision unspecified.
+function activityDetails(raw: unknown) {
+  if (Array.isArray(raw)) return { hints: raw };
+  return detailsSchema.parse(raw);
+}
+
 export class PrivacyMaskingActivityService {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -25,8 +37,8 @@ export class PrivacyMaskingActivityService {
       createdAt.getTime() -
         PRIVACY_MASKING_ACTIVITY_RETENTION_DAYS * dayMs,
     );
-    await this.prisma.$transaction([
-      this.prisma.userPrivacyMaskingRecord.createMany({
+    await this.prisma.$transaction(async (tx) => {
+      const inserted = await tx.userPrivacyMaskingRecord.createMany({
         data: [
           {
             userId: capture.owner_id,
@@ -36,16 +48,31 @@ export class PrivacyMaskingActivityService {
             model: capture.model,
             maskedCount: capture.masked_count,
             kinds: capture.kinds,
-            hints: capture.hints,
+            hints: capture.decision ? { decision: capture.decision, hints: capture.hints } : capture.hints,
             createdAt,
           },
         ],
         skipDuplicates: true,
-      }),
-      this.prisma.userPrivacyMaskingRecord.deleteMany({
+      });
+      const { decision } = capture;
+      if (inserted.count && decision && (decision.action !== "forward" || decision.outcome !== "accepted")) {
+        await tx.auditLog.create({
+          data: {
+            actorId: capture.owner_id,
+            targetId: capture.conversation_id,
+            targetType: "conversation",
+            action: "data_protection_decided",
+            result: decision.action === "blocked" ? "rejected" : decision.outcome === "accepted" ? "success" : "failed",
+            metadataJson: sanitizeAuditMetadata("data_protection_decided", {
+              ...decision, request_id: capture.request_id, turn_id: capture.turn_id, masked_count: capture.masked_count,
+            }),
+          },
+        });
+      }
+      await tx.userPrivacyMaskingRecord.deleteMany({
         where: { userId: capture.owner_id, createdAt: { lt: cutoff } },
-      }),
-    ]);
+      });
+    });
   }
 
   async listForUser(
@@ -87,7 +114,8 @@ export class PrivacyMaskingActivityService {
         model: row.model,
         masked_count: row.maskedCount,
         kinds: row.kinds,
-        hints: Array.isArray(row.hints) ? row.hints : [],
+        ...activityDetails(row.hints),
+        request_id: row.requestId,
         created_at: row.createdAt.toISOString(),
       })),
       next_before:

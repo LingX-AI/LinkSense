@@ -51,7 +51,7 @@ import type {
   ReasoningEffort,
   ModelProviderProtocolMode,
   ModelTokenPricing,
-  PrivacyMaskingRuntime,
+  TaskProtectionRuntime,
   RunnerCodexSubAgentDetail,
   RunnerCodexSubAgentSummaries,
   RunnerCodexSubAgentSummary,
@@ -314,7 +314,7 @@ export type StartTurnInput = {
     maxOutputTokens?: number;
     supportsImageInput?: boolean;
     memoryExtraction?: MemoryExtractionRuntime;
-    privacyMasking?: PrivacyMaskingRuntime;
+    privacyMasking?: TaskProtectionRuntime;
   };
 };
 
@@ -7769,10 +7769,11 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
       privacyMasking: input.modelProvider.privacyMasking
         ? {
             revision: input.modelProvider.privacyMasking.revision,
-            placeholderKey: createHash("sha256")
+            protectionRevision: input.modelProvider.privacyMasking.policy_revision,
+            placeholderKey: "placeholder_key" in input.modelProvider.privacyMasking ? createHash("sha256")
               .update(input.modelProvider.privacyMasking.placeholder_key)
               .digest("hex")
-              .slice(0, 16),
+              .slice(0, 16) : null,
           }
         : null,
       memoryExtraction: input.modelProvider.memoryExtraction ?? null,

@@ -86,6 +86,59 @@ const privacyMaskingValueSchema = z
 const privacyMaskingWordSchema = privacyMaskingValueSchema.min(2);
 const privacyMaskingAllowSchema = privacyMaskingValueSchema.min(1);
 
+const protectionModeSchema = z.enum(["rules", "classifier", "hybrid", "local"]);
+const ruleEngineMode = protectionModeSchema.extract(["rules", "hybrid"]);
+const noRuleMode = protectionModeSchema.exclude(ruleEngineMode.options);
+
+export function usesRuleEngine(mode: z.infer<typeof protectionModeSchema>): mode is z.infer<typeof ruleEngineMode> {
+  return ruleEngineMode.options.some(value => value === mode);
+}
+
+export function usesDetectionModel(mode: z.infer<typeof protectionModeSchema>): boolean {
+  return mode === "classifier" || mode === "hybrid";
+}
+
+const localDisclosureSchema = z.strictObject({ search: z.boolean(), share: z.boolean() });
+export type LocalDisclosure = z.infer<typeof localDisclosureSchema>;
+export const defaultLocalDisclosure: LocalDisclosure = { search: true, share: true };
+
+export const protectionPolicySchema = z.strictObject({
+  ...advancedPrivacyMaskingFields,
+  mode: protectionModeSchema,
+  credentials: privacyMaskingRuleActionSchema,
+  words: z.array(privacyMaskingWordSchema).max(MAX_PRIVACY_MASKING_WORDS),
+  word_action: z.enum(["mask", "block", "local"]),
+  outbound: z.enum(["inspect", "deny"]),
+  local_disclosure: localDisclosureSchema.optional(),
+});
+export type ProtectionPolicy = z.infer<typeof protectionPolicySchema>;
+export const defaultProtectionPolicy: ProtectionPolicy = {
+  mode: "hybrid",
+  credentials: "mask",
+  words: [],
+  word_action: "mask",
+  outbound: "inspect",
+};
+
+export const protectionSummarySchema = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: noRuleMode.extract(["local"]), local_disclosure: localDisclosureSchema }),
+  protectionPolicySchema.pick({ outbound: true }).extend({ mode: noRuleMode.extract(["classifier"]) }),
+  protectionPolicySchema.omit({ words: true, custom_rules: true, local_disclosure: true }).extend({
+    mode: ruleEngineMode,
+    word_count: z.number().int().nonnegative(),
+    custom_rule_count: z.number().int().nonnegative(),
+  }),
+]);
+
+export const protectionDecisionSchema = z.strictObject({
+  personal_revision: z.number().int().nonnegative().optional(),
+  revision: z.number().int().nonnegative(),
+  source: z.enum(["model", "search", "share"]),
+  action: z.enum(["forward", "mask", "warn", "local", "blocked"]),
+  outcome: z.enum(["not_sent", "unknown", "accepted", "rejected"]),
+});
+export type ProtectionDecision = z.infer<typeof protectionDecisionSchema>;
+
 const privacyMaskingKindMapSchema = z.record(z.string(), z.boolean());
 const privacyMaskingActionMapSchema = z.record(
   z.string(),
@@ -190,7 +243,7 @@ export type PrivacyMaskingPreviewRequest = z.infer<
 export const privacyMaskingPreviewHitSchema = z.strictObject({
   placeholder: z.string(),
   kind: privacyMaskingKindSchema,
-  action: privacyMaskingActionSchema,
+  action: privacyMaskingActionSchema.or(z.literal("local")),
   rule_ids: z.array(z.uuid()).max(MAX_PRIVACY_MASKING_CUSTOM_RULES).optional(),
   related_kinds: z.array(privacyMaskingKindSchema).max(privacyMaskingKindValues.length).optional(),
 });
@@ -247,7 +300,7 @@ export const privacyMaskingHintSchema = z.strictObject({
 export type PrivacyMaskingHint = z.infer<typeof privacyMaskingHintSchema>;
 
 /**
- * What the runner reports once per model request where values were replaced.
+ * One decision per protected request. Existing replacement-only rows lack a decision.
  * Counts and shapes only: the placeholder registry and original values never
  * leave the runner.
  */
@@ -259,7 +312,8 @@ export const runnerPrivacyMaskingCaptureSchema = z
     turn_id: z.string().min(1).max(120).nullable(),
     model: z.string().min(1).max(200),
     kinds: privacyMaskingKindCountsSchema,
-    masked_count: z.number().int().positive(),
+    masked_count: z.number().int().nonnegative(),
+    decision: protectionDecisionSchema.optional(),
     hints: z
       .array(privacyMaskingHintSchema)
       .max(PRIVACY_MASKING_ACTIVITY_HINT_LIMIT)
@@ -268,6 +322,9 @@ export const runnerPrivacyMaskingCaptureSchema = z
   })
   .superRefine((capture, context) => {
     refineKindKeys(capture.kinds, context, ["kinds"]);
+    if (!capture.decision && !capture.masked_count) {
+      context.addIssue({ code: "custom", path: ["masked_count"], message: "missing_protection_decision" });
+    }
   });
 
 export type RunnerPrivacyMaskingCapture = z.infer<
@@ -276,6 +333,8 @@ export type RunnerPrivacyMaskingCapture = z.infer<
 
 export const privacyMaskingActivityRecordSchema = z.strictObject({
   id: z.uuid(),
+  request_id: z.string().optional(),
+  decision: protectionDecisionSchema.optional(),
   model: z.string(),
   masked_count: z.number().int().nonnegative(),
   kinds: privacyMaskingKindCountsSchema,
@@ -323,6 +382,8 @@ export type PrivacyMaskingActivityQuery = z.infer<typeof privacyMaskingActivityQ
  * values in different users' traffic never share a placeholder.
  */
 export const privacyMaskingRuntimeSchema = z.strictObject({
+  organization: protectionPolicySchema.optional(),
+  policy_revision: z.number().int().nonnegative().optional(),
   ...advancedPrivacyMaskingFields,
   revision: z.number().int().nonnegative(),
   secrets: z.boolean(),
@@ -339,3 +400,22 @@ export const privacyMaskingRuntimeSchema = z.strictObject({
 export type PrivacyMaskingRuntime = z.infer<
   typeof privacyMaskingRuntimeSchema
 >;
+
+// Only leases running the rule engine need a personal revision, rules or a
+// placeholder key. Local execution and detector-only requests still need a decision.
+export const taskProtectionRuntimeSchema = z.union([
+  privacyMaskingRuntimeSchema.required({ organization: true, policy_revision: true })
+    .refine(runtime => usesRuleEngine(runtime.organization.mode)),
+  z.strictObject({
+    organization: z.strictObject({ mode: noRuleMode }),
+    revision: z.literal(0),
+    policy_revision: z.number().int().nonnegative(),
+  }),
+  // Existing local conversations keep their destination when inspection is off.
+  z.strictObject({
+    pinned: z.literal(true),
+    revision: z.literal(0),
+    policy_revision: z.number().int().nonnegative(),
+  }),
+]);
+export type TaskProtectionRuntime = z.infer<typeof taskProtectionRuntimeSchema>;

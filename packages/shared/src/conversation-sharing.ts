@@ -232,6 +232,7 @@ export type ConversationShareSnapshot = z.infer<
 >;
 
 export const conversationShareCreateSchema = z.strictObject({
+  expires_in_days: z.literal([1, 7, 30]).optional(),
   snapshot: conversationShareSnapshotSchema.refine(
     (snapshot) =>
       snapshot.messages.length > 0 &&
@@ -248,7 +249,18 @@ export type ConversationShareCreate = z.infer<
   typeof conversationShareCreateSchema
 >;
 
+export const conversationShareListSchema = z.strictObject({
+  links: z.array(z.strictObject({
+    id: z.uuid(),
+    created_at: z.iso.datetime(),
+    expires_at: z.iso.datetime().nullable(),
+  })).max(20),
+  has_more: z.boolean(),
+});
+export type ConversationShareList = z.infer<typeof conversationShareListSchema>;
+
 export const conversationShareReceiptSchema = z.strictObject({
+  expires_at: z.iso.datetime().optional(),
   id: z.string().uuid(),
   conversation_id: z.string().uuid(),
   title: z.string(),

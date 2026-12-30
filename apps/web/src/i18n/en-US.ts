@@ -453,7 +453,7 @@ export const enUS = {
     personalizationDescription: "Custom instructions and memory",
     appearance: "Appearance",
     appearanceDescription: "Interface theme and font size",
-    security: "Security",
+    security: "Account security",
     securityDescription: "Change sign-in password",
     credentials: "Plugin credentials",
     credentialsDescription: "Manage personal plugin credentials",
@@ -540,12 +540,11 @@ export const enUS = {
       "This cannot be undone. Your tasks, custom instructions, plugins, and Skills will remain.",
     resettingMemories: "Resetting memories…",
     memoriesReset: "Memories reset",
-    privacyMasking: "Privacy masking",
+    privacyMasking: "Personal rules",
     privacyMaskingDescription:
-      "Replace secrets with placeholders before a request goes to the model provider, and restore them before a reply reaches the runtime.",
-    privacyMaskingEnabled: "Enable privacy masking",
-    privacyMaskingEnabledDescription:
-      "Masks text sent through the task model gateway. It does not protect automatic titles, web searches, image generation, or knowledge embeddings. Task history and events still keep the original text.",
+      "Choose what else to protect. Task history still contains the original text.",
+    privacyMaskingEnabled: "Apply personal rules",
+    privacyMaskingEnabledDescription: "This switch controls your additions. Organization rules still apply.",
     privacyMaskingSecrets: "Secrets and credentials",
     privacyMaskingSecretsDescription:
       "API keys, tokens, private keys, passwords, and Authorization or Cookie header values.",
@@ -560,26 +559,25 @@ export const enUS = {
     privacyMaskingWholeWord: "Whole words only",
     privacyMaskingWholeWordDescription:
       "Do not mask a word inside a longer word or identifier.",
-    privacyMaskingAllow: "Allowed values",
+    privacyMaskingAllow: "Personal exceptions",
     privacyMaskingAllowDescription:
-      "One value per line. A detected value is sent as-is only on a full, case-sensitive match. The custom-word case setting does not affect this list.",
+      "One exact, case-sensitive value per line. Exceptions do not apply to organization rules.",
     privacyMaskingAllowPlaceholder: "example@example.test",
-    privacyMaskingSaved: "Privacy masking settings saved.",
-    privacyMaskingSave: "Save privacy masking",
+    privacyMaskingSaved: "Personal rules saved.",
+    privacyMaskingSave: "Save personal rules",
     privacyMaskingBehaviorNote:
-      "The model sees placeholders instead of the real values. Tasks that must inspect a secret itself may not work until you add that value to the allowed list.",
+      "Masking uses placeholders and can affect tasks that need exact values. Avoid pasting real credentials into chats.",
     privacyMaskingPageDescription:
-      "Choose what never leaves for the model provider, and test the rules on sample text before a task runs.",
+      "Add to your organization’s rules by choosing what else to mask or block. Preview the result with sample text before saving.",
     privacyMaskingWhatToMask: "What to mask",
     privacyMaskingTryIt: "Try it",
     privacyMaskingTryItDescription:
-      "Paste text an agent might send. It is masked here the same way a request is, and nothing is stored.",
+      "Test organization rules and your draft with sample text. Preview skips AI and does not save the sample.",
     privacyMaskingTryItPlaceholder:
       "Deploy with key sk-proj-… and call the staging API",
     privacyMaskingTryItOutput: "Text preview with draft rules",
     privacyMaskingTryItEmpty: "Nothing in this text would be masked.",
-    privacyMaskingTryItOffNote:
-      "Masking is off. This preview shows what would be replaced once you turn it on.",
+    privacyMaskingTryItOffNote: "Personal rules are off. The preview shows what enabling them would do.",
     privacyMaskingKindPrivateKey: "Private key",
     privacyMaskingKindApiKey: "API key",
     privacyMaskingKindToken: "Token",
@@ -590,19 +588,17 @@ export const enUS = {
     privacyMaskingKindPhone: "Phone number",
     privacyMaskingKindIdCard: "ID card number",
     privacyMaskingKindBankCard: "Bank card number",
-    privacyMaskingActivity: "Masking activity",
-    privacyMaskingActivityDescription:
-      "View requests with replacements from the last 30 days. Records show types, lengths, locations, and counts, never the original values.",
+    privacyMaskingActivity: "Protection history",
+    privacyMaskingActivityDescription: "Review decisions and delivery status. Matched text is not stored here.",
     privacyMaskingSections: "Settings and activity",
-    privacyMaskingSectionSettings: "Settings",
+    privacyMaskingSectionSettings: "Personal rules",
     privacyMaskingSectionActivity: "Activity",
     privacyMaskingActivityPeriod: "Period",
     privacyMaskingActivity7Days: "7 days",
     privacyMaskingActivity30Days: "30 days",
     privacyMaskingActivityMasked: "values replaced",
     privacyMaskingActivityRequests: "requests",
-    privacyMaskingActivityEmpty:
-      "No requests have been masked in this period yet.",
+    privacyMaskingActivityEmpty: "No activity in this period.",
     privacyMaskingActivityLoadMore: "Load more",
     privacyMaskingActivityHintLength: "{{length}} characters",
     privacyMaskingActivityLocationPrompt: "Prompt",
@@ -5700,6 +5696,7 @@ export const enUS = {
       timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "en-US"),
     },
     privacyMasking: {
+      blocked: localizedErrorMessage("DATA_PROTECTION_BLOCKED", "en-US"),
       unavailable: localizedErrorMessage(
         "PRIVACY_MASKING_SETTINGS_UNAVAILABLE",
         "en-US"

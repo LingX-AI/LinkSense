@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   FlaskConicalIcon,
   ShieldCheckIcon,
@@ -74,7 +74,7 @@ function PreviewHits({
       const id = `${key}:${hit.action}`;
       const label = labels.get(id);
       if (label) label.count++;
-      else labels.set(id, { name, action: t(`privacyMaskingRules.${hit.action}`), count: 1 });
+      else labels.set(id, { name, action: hit.action === "local" ? t("sensitiveData.localAction") : t(`privacyMaskingRules.${hit.action}`), count: 1 });
     };
     const ruleIds = hit.rule_ids ?? [];
     for (const kind of new Set([hit.kind, ...(hit.related_kinds ?? [])])) {
@@ -123,7 +123,28 @@ function MaskedText({ text }: { text: string }) {
   );
 }
 
-export function PrivacyMaskingSettingsPage() {
+export function ProtectionTabs({ preferences, showRules = true }: { preferences?: ReactNode; showRules?: boolean }) {
+  const { t } = useTranslation();
+  const firstSection = preferences ? "preferences" : showRules ? "settings" : "activity";
+  const [section, setSection] = useState(firstSection);
+  const activeSection = !showRules && section === "settings" ? firstSection : section;
+  return (
+    <Tabs value={activeSection} onValueChange={(value) => setSection(String(value))}>
+      <div className="overflow-x-auto">
+        <TabsList aria-label={t("settings.privacyMaskingSections")}>
+          {preferences && <TabsTrigger value="preferences">{t("sensitiveData.preferences")}</TabsTrigger>}
+          {showRules && <TabsTrigger value="settings">{t("settings.privacyMaskingSectionSettings")}</TabsTrigger>}
+          <TabsTrigger value="activity">{t("settings.privacyMaskingSectionActivity")}</TabsTrigger>
+        </TabsList>
+      </div>
+      {preferences && <TabsContent value="preferences" keepMounted>{preferences}</TabsContent>}
+      {showRules && <TabsContent value="settings" keepMounted><PersonalProtectionRules /></TabsContent>}
+      <TabsContent value="activity"><PrivacyMaskingActivityCard /></TabsContent>
+    </Tabs>
+  );
+}
+
+function PersonalProtectionRules() {
   const { t } = useTranslation();
   const query = usePrivacyMaskingSettings();
   const mutation = useUpdatePrivacyMaskingSettings();
@@ -143,7 +164,6 @@ export function PrivacyMaskingSettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<RuleFieldError | null>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
-  const [section, setSection] = useState<"settings" | "activity">("settings");
   const initializedRevision = useRef<number | null>(null);
 
   useEffect(() => {
@@ -194,8 +214,10 @@ export function PrivacyMaskingSettingsPage() {
   };
   const showSaveError = (message: string) => {
     setError(message);
-    requestAnimationFrame(() => saveErrorRef.current?.focus());
   };
+  useLayoutEffect(() => {
+    if (error) saveErrorRef.current?.focus();
+  }, [error]);
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!query.data || !dirty || mutation.isPending) return;
@@ -235,9 +257,9 @@ export function PrivacyMaskingSettingsPage() {
   };
 
   return (
-    <form className="settings-page" method="post" noValidate onSubmit={save} aria-labelledby="privacy-masking-title">
+    <form className="min-w-0" method="post" noValidate onSubmit={save} aria-labelledby="privacy-masking-title">
       <header className="settings-page-header">
-        <h1 id="privacy-masking-title" className="text-pretty">{t("settings.privacyMasking")}</h1>
+        <h2 id="privacy-masking-title" className="text-pretty font-medium">{t("settings.privacyMasking")}</h2>
         <p className="text-pretty">
           {t("settings.privacyMaskingPageDescription")}
         </p>
@@ -263,21 +285,7 @@ export function PrivacyMaskingSettingsPage() {
           <span>{t("common.loading")}</span>
         </div>
       ) : (
-        <Tabs
-          value={section}
-          onValueChange={(value) =>
-            setSection(value === "activity" ? "activity" : "settings")
-          }
-        >
-          <TabsList aria-label={t("settings.privacyMaskingSections")}>
-            <TabsTrigger value="settings">
-              {t("settings.privacyMaskingSectionSettings")}
-            </TabsTrigger>
-            <TabsTrigger value="activity">
-              {t("settings.privacyMaskingSectionActivity")}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="settings" className="grid min-w-0 gap-8">
+        <div className="grid min-w-0 gap-8">
           <SettingsCard
             aria-labelledby="privacy-masking-heading"
             layout="split"
@@ -304,22 +312,6 @@ export function PrivacyMaskingSettingsPage() {
                   checked={current.enabled}
                   disabled={!query.data || mutation.isPending}
                   onCheckedChange={(enabled) => update({ enabled })}
-                />
-              </SettingsFieldRow>
-              <SettingsFieldRow
-                id="privacy-masking-secrets"
-                label={t("settings.privacyMaskingSecrets")}
-                hint={t("settings.privacyMaskingSecretsDescription")}
-                controlWidth="compact"
-              >
-                <Switch
-                  id="privacy-masking-secrets"
-                  name="secrets"
-                  checked={current.secrets}
-                  disabled={
-                    !query.data || !current.enabled || mutation.isPending
-                  }
-                  onCheckedChange={(secrets) => update({ secrets })}
                 />
               </SettingsFieldRow>
             </SettingsFieldGroup>
@@ -527,14 +519,10 @@ export function PrivacyMaskingSettingsPage() {
             </div>
           </SettingsCard>
 
-          </TabsContent>
-          <TabsContent value="activity" keepMounted>
-            <PrivacyMaskingActivityCard />
-          </TabsContent>
-        </Tabs>
+        </div>
       )}
 
-      {query.data && section === "settings" && (
+      {query.data && (
         <div className="sticky bottom-0 z-10 -mx-4 mt-8 flex items-center justify-end gap-3 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:-mx-7 sm:px-7">
           <Button
             type="submit"

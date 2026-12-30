@@ -11,6 +11,7 @@ export const publicConversationShareRoutes: FastifyPluginAsync<{
 }> = async (app, { service }) => {
   app.get("/:shareId", async (request, reply) => {
     const { shareId } = shareParamsSchema.parse(request.params);
+    reply.header("Cache-Control", "no-store");
     return reply.send(ok(await service.get(shareId), request.id));
   });
 };

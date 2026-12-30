@@ -1,3 +1,6 @@
+import { protectionDecisionSchema, protectionPolicySchema, sensitiveDataInspectionSchema } from "@linksense/shared";
+import { z } from "zod";
+
 import type { PrismaClient } from "../../generated/prisma/client.js";
 
 export type AuditContext = {
@@ -398,14 +401,33 @@ export class AuditService {
   }
 }
 
+const count = z.number().int().nonnegative();
+const protectionChanges = {
+  enabled: z.boolean(), revision: count, word_count: count, custom_rule_count: count,
+};
+const protectionMetadata = new Map<string, Record<string, z.ZodType>>([
+  ["privacy_masking_settings_updated", {
+    ...protectionChanges, secrets: z.boolean(), personal: z.boolean(), allow_count: count, action_count: count,
+  }],
+  ["sensitive_data_settings_updated", {
+    ...protectionChanges, inspection: sensitiveDataInspectionSchema,
+    mode: protectionPolicySchema.shape.mode, outbound: protectionPolicySchema.shape.outbound,
+    local_search_allowed: z.boolean(), local_share_allowed: z.boolean(),
+  }],
+  ["data_protection_decided", {
+    ...protectionDecisionSchema.shape, request_id: z.uuid(), turn_id: z.uuid(), masked_count: count,
+  }],
+]);
+
 export function sanitizeAuditMetadata(
   action: string,
   metadata: Record<string, unknown>,
 ): Record<string, string | number | boolean | null> {
-  const allowedKeys = new Set(AUDIT_METADATA_KEYS[action] ?? []);
+  const fields = protectionMetadata.get(action);
+  const allowedKeys = new Set(fields ? Object.keys(fields) : AUDIT_METADATA_KEYS[action] ?? []);
   return Object.fromEntries(
     Object.entries(metadata).flatMap(([key, value]) => {
-      if (!allowedKeys.has(key)) return [];
+      if (!allowedKeys.has(key) || (fields && !fields[key]?.safeParse(value).success)) return [];
       if (
         value === null ||
         ["string", "number", "boolean"].includes(typeof value)

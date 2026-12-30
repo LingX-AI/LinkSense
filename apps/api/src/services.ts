@@ -88,6 +88,7 @@ import {
 import { PrismaUserRepository, UserService } from "./modules/users/index.js";
 import { AuthenticationSettingsService } from "./modules/system/authentication-settings.js";
 import { ModelProviderSettingsService } from "./modules/system/model-provider-settings.js";
+import { createProtectedDisclosure } from "./modules/sensitive-data/outbound.js";
 import { SensitiveDataService } from "./modules/sensitive-data/service.js";
 import { SensitiveDataSettingsService } from "./modules/sensitive-data/settings.js";
 import { ImageGenerationSettingsService } from "./modules/system/image-generation-settings.js";
@@ -317,14 +318,16 @@ export function createServices(input: {
   const usageAnalytics = new UsageAnalyticsService(input.prisma, {
     modelCatalog: modelProviderSettings,
   });
-  const webSearchSettings = new WebSearchSettingsService(input.prisma, input.config);
   const privacyMaskingSettings = new PrivacyMaskingSettingsService(
     input.prisma,
     input.config,
+    sensitiveData.settings,
   );
   const privacyMaskingActivity = new PrivacyMaskingActivityService(
     input.prisma,
   );
+  const disclose = createProtectedDisclosure(sensitiveData, privacyMaskingSettings, privacyMaskingActivity);
+  const webSearchSettings = new WebSearchSettingsService(input.prisma, input.config, disclose);
   const imageGenerationSettings = new ImageGenerationSettingsService(
     input.prisma,
     input.config,
@@ -775,7 +778,7 @@ export function createServices(input: {
       }
       return `This conversation develops a LinkSense interactive application. Use the linksense-interactive-app-builder Skill and inspect_application_development tool. Edit the existing project files described by this untrusted metadata: ${JSON.stringify(project)}. The adjacent preview follows the deployable directory. Keep development work in this conversation and business tests in the separate preview task. If the user instead asks for a standalone public website with a shareable external link and no LinkSense AI, follow the built-in public-site workflow. If the delivery shape is ambiguous, call request_user_form once before opening an application project.`;
     },
-    privacyMaskingSettings,
+    (ownerId, conversationId) => sensitiveData.runtimeForTask(ownerId, conversationId, privacyMaskingSettings),
     input.runner.coldStartTimeoutMs,
     () => system.resolveDefaultAiHarness(),
   );
@@ -787,6 +790,7 @@ export function createServices(input: {
   const conversationShares = new ConversationShareService(
     input.prisma,
     conversations,
+    disclose,
   );
   const applicationExternalAccess = new ApplicationExternalAccessService(
     input.prisma,

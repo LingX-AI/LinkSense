@@ -3,6 +3,7 @@ import {
   sensitiveDataChoiceWaitMs,
   sensitiveDataContextLimit,
   type SensitiveDataRelayInput,
+  type TaskProtectionRuntime,
   type SensitiveDataRelayResult,
 } from "@linksense/shared"
 
@@ -27,24 +28,41 @@ export async function resolveSensitiveDataRequest(
   relay: SensitiveDataRelay,
   ownerId: string,
   scope: RequestScope,
-  target: { model: string; baseUrl: string; auxiliary: boolean },
+  target: {
+    model: string; baseUrl: string; auxiliary: boolean;
+    policy: TaskProtectionRuntime; localOnly: boolean;
+  },
   body: ModelRequest,
   signal: AbortSignal,
 ): Promise<{ body: ModelRequest; local: LocalRuntime | null }> {
+  const { policy } = target
+  const pinned = "pinned" in policy
+  const mode = pinned ? "local" : policy.organization.mode
+  const { opaque, vision } = inspectInputs(body)
+  const localOnly = pinned || mode === "local" || target.localOnly || opaque
   const result = await relay(ownerId, {
     kind: "inspect",
     ...scope,
     auxiliary: target.auxiliary,
-    context: inspectionContext(body),
+    policy_revision: policy.policy_revision,
+    local_only: localOnly,
+    requires_vision: vision,
+    tool_output: Array.isArray(body.input) && body.input.some((item: unknown) =>
+      isRecord(item) && (item.role === "tool" || (typeof item.type === "string" && item.type.endsWith("_call_output")))),
+    context: localOnly || mode === "rules" || target.auxiliary ? null : inspectionContext(body),
   }, signal)
-  if (result.action === "forward") return { body, local: null }
+  if (result.action === "forward") {
+    if (localOnly) throw new SensitiveDataRequestBlocked()
+    return { body, local: null }
+  }
 
   const decision = result.action === "waiting"
-    ? await waitForSelection(relay, ownerId, scope, signal)
+    ? await waitForSelection(relay, ownerId, scope, policy.policy_revision, signal)
     : result
   signal.throwIfAborted()
   if (decision.action !== "local") throw new SensitiveDataRequestBlocked()
   const { runtime } = decision
+  if (vision && runtime.supportsImageInput === false) throw new SensitiveDataRequestBlocked()
   const sameTarget = target.model === runtime.model &&
     new URL(target.baseUrl).href === new URL(runtime.baseUrl).href
   return {
@@ -57,13 +75,14 @@ async function waitForSelection(
   relay: SensitiveDataRelay,
   ownerId: string,
   scope: RequestScope,
+  revision: number,
   signal: AbortSignal,
 ): Promise<SensitiveDataRelayResult> {
   const waiting = AbortSignal.any([signal, AbortSignal.timeout(sensitiveDataChoiceWaitMs)])
   try {
     for (;;) {
       await delay(850, undefined, { signal: waiting })
-      const decision = await relay(ownerId, { kind: "selection", ...scope }, waiting)
+      const decision = await relay(ownerId, { kind: "selection", ...scope, policy_revision: revision }, waiting)
       if (decision.action !== "waiting") return decision
     }
   } catch (error) {
@@ -73,7 +92,6 @@ async function waitForSelection(
 }
 
 function inspectionContext(body: ModelRequest): string | null {
-  if (containsUninspectableInput(body)) return null
   // Provider-issued reasoning ciphertext is already known to its provider.
   // Keep every other field, including JSON inside tool results.
   const input = body.input
@@ -89,23 +107,24 @@ function inspectionContext(body: ModelRequest): string | null {
   return serialized
 }
 
-function containsUninspectableInput(body: ModelRequest): boolean {
-  if (body.previous_response_id != null || body.conversation != null) return true
+function inspectInputs(body: ModelRequest): { opaque: boolean; vision: boolean } {
+  let opaque = body.previous_response_id != null || body.conversation != null
   const pending: unknown[] = [body.input]
   while (pending.length > 0) {
     const item = pending.pop()
     if (Array.isArray(item)) {
       for (const part of item) pending.push(part)
     } else if (isRecord(item)) {
-      if (item.type === "input_image" || item.type === "input_file" ||
-        item.type === "item_reference" || item.type === "computer_screenshot" ||
-        item.type === "compaction") return true
+      if (item.type === "input_image" || item.type === "image_url" || item.type === "computer_screenshot") {
+        return { opaque: true, vision: true }
+      }
+      if (item.type === "input_file" || item.type === "item_reference" || item.type === "compaction") opaque = true
       for (const value of Object.values(item)) {
         if (value !== null && typeof value === "object") pending.push(value)
       }
     }
   }
-  return false
+  return { opaque, vision: false }
 }
 
 function redirectModelRequest(body: ModelRequest, runtime: LocalRuntime): ModelRequest {

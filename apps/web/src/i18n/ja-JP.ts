@@ -715,7 +715,7 @@ export const jaJP = {
     personalizationDescription: "カスタム指示とメモリ",
     appearance: "外観",
     appearanceDescription: "画面のテーマと文字サイズ",
-    security: "セキュリティ",
+    security: "アカウントのセキュリティ",
     securityDescription: "ログインパスワードを変更",
     credentials: "プラグインの認証情報",
     credentialsDescription: "個人のプラグイン認証情報を管理",
@@ -799,12 +799,10 @@ export const jaJP = {
       "この操作は取り消せません。タスク、カスタム指示、プラグイン、スキルは保持されます。",
     resettingMemories: "メモリをリセット中…",
     memoriesReset: "メモリをリセットしました",
-    privacyMasking: "プライバシーマスキング",
-    privacyMaskingDescription:
-      "モデルプロバイダーへ送信する前に秘密情報をプレースホルダーへ置き換え、応答がランタイムに届く前に元へ戻します。",
-    privacyMaskingEnabled: "プライバシーマスキングを有効にする",
-    privacyMaskingEnabledDescription:
-      "タスク用のモデルゲートウェイを経由するテキストをマスクします。自動タイトルの生成、ウェブ検索、画像生成、ナレッジベースのベクトル化は対象外です。タスク履歴とイベントには元のテキストが残ります。",
+    privacyMasking: "個人の追加ルール",
+    privacyMaskingDescription: "追加の保護対象を選択します。タスク履歴には原文が残ります。",
+    privacyMaskingEnabled: "個人ルールを適用",
+    privacyMaskingEnabledDescription: "個人の追加ルールだけを切り替えます。組織のルールは引き続き適用されます。",
     privacyMaskingSecrets: "秘密情報と認証情報",
     privacyMaskingSecretsDescription:
       "API キー、トークン、秘密鍵、パスワード、Authorization または Cookie ヘッダーの値。",
@@ -819,26 +817,22 @@ export const jaJP = {
     privacyMaskingWholeWord: "単語全体のみ",
     privacyMaskingWholeWordDescription:
       "より長い単語や識別子の一部はマスクしません。",
-    privacyMaskingAllow: "許可する値",
-    privacyMaskingAllowDescription:
-      "1 行に 1 つの値を入力します。検出された値が大文字と小文字も含めて完全に一致した場合だけ、そのまま送信します。カスタム語句の大文字・小文字の設定はこの一覧には適用されません。",
+    privacyMaskingAllow: "個人ルールの例外",
+    privacyMaskingAllowDescription: "1 行に 1 件、大文字と小文字を区別して完全一致で指定します。組織のルールには適用されません。",
     privacyMaskingAllowPlaceholder: "example@example.test",
-    privacyMaskingSaved: "プライバシーマスキング設定を保存しました。",
-    privacyMaskingSave: "プライバシーマスキングを保存",
-    privacyMaskingBehaviorNote:
-      "モデルには実際の値ではなくプレースホルダーが見えます。秘密情報そのものを確認するタスクは、その値を許可リストへ追加するまで動作しない場合があります。",
+    privacyMaskingSaved: "個人ルールを保存しました。",
+    privacyMaskingSave: "個人ルールを保存",
+    privacyMaskingBehaviorNote: "マスキングは元の値が必要なタスクに影響する場合があります。実際の認証情報を貼り付けないでください。",
     privacyMaskingPageDescription:
-      "モデルプロバイダーに送らない内容を選び、タスクを実行する前にサンプルテキストでルールを試せます。",
+      "組織のルールに加えて、マスキングや送信のブロックが必要な内容を指定します。保存前にサンプルテキストで結果を確認できます。",
     privacyMaskingWhatToMask: "マスクする内容",
     privacyMaskingTryIt: "試してみる",
-    privacyMaskingTryItDescription:
-      "エージェントが送信しそうなテキストを貼り付けてください。実際のリクエストと同じ方法でマスクされ、内容は保存されません。",
+    privacyMaskingTryItDescription: "例文で組織のルールと下書きを確認します。プレビューでは AI を使わず、例文を保存しません。",
     privacyMaskingTryItPlaceholder:
       "キー sk-proj-… でデプロイし、ステージング API を呼び出す",
     privacyMaskingTryItOutput: "下書きルールを適用したテキストのプレビュー",
     privacyMaskingTryItEmpty: "このテキストにマスクされる内容はありません。",
-    privacyMaskingTryItOffNote:
-      "マスキングはオフです。このプレビューは、オンにしたときに置き換えられる内容を示します。",
+    privacyMaskingTryItOffNote: "個人ルールは無効です。有効にした場合の結果を表示します。",
     privacyMaskingKindPrivateKey: "秘密鍵",
     privacyMaskingKindApiKey: "API キー",
     privacyMaskingKindToken: "トークン",
@@ -849,19 +843,17 @@ export const jaJP = {
     privacyMaskingKindPhone: "電話番号",
     privacyMaskingKindIdCard: "身分証番号",
     privacyMaskingKindBankCard: "銀行カード番号",
-    privacyMaskingActivity: "マスキング履歴",
-    privacyMaskingActivityDescription:
-      "値が置き換えられた直近 30 日間のリクエストを確認できます。種類、長さ、出現箇所、件数を記録し、元の値は保存しません。",
+    privacyMaskingActivity: "保護履歴",
+    privacyMaskingActivityDescription: "処理方法と送信状況を確認できます。一致した原文はここには保存されません。",
     privacyMaskingSections: "設定と統計",
-    privacyMaskingSectionSettings: "設定",
-    privacyMaskingSectionActivity: "統計",
+    privacyMaskingSectionSettings: "個人ルール",
+    privacyMaskingSectionActivity: "処理履歴",
     privacyMaskingActivityPeriod: "期間",
     privacyMaskingActivity7Days: "7 日間",
     privacyMaskingActivity30Days: "30 日間",
     privacyMaskingActivityMasked: "件を置換",
     privacyMaskingActivityRequests: "リクエスト",
-    privacyMaskingActivityEmpty:
-      "この期間にマスクされたリクエストはまだありません。",
+    privacyMaskingActivityEmpty: "この期間の記録はありません。",
     privacyMaskingActivityLoadMore: "さらに読み込む",
     privacyMaskingActivityHintLength: "{{length}} 文字",
     privacyMaskingActivityLocationPrompt: "プロンプト",
@@ -5993,6 +5985,7 @@ export const jaJP = {
       timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "ja-JP"),
     },
     privacyMasking: {
+      blocked: localizedErrorMessage("DATA_PROTECTION_BLOCKED", "ja-JP"),
       unavailable: localizedErrorMessage(
         "PRIVACY_MASKING_SETTINGS_UNAVAILABLE",
         "ja-JP"

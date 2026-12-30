@@ -26,6 +26,62 @@ afterEach(async () => {
 })
 
 describe("personal MCP HTTP egress proxy integration", () => {
+  it("preserves per-request routing headers and encoded parameters without forwarding ambient headers", async () => {
+    const upstream = Fastify()
+    fastifyServers.push(upstream)
+    let received: IncomingHttpHeaders = {}
+    upstream.post("/mcp", async (request) => {
+      received = request.headers
+      return { jsonrpc: "2.0", id: 1, result: { content: [] } }
+    })
+    const address = await upstream.listen({ host: "127.0.0.1", port: 0 })
+    const proxyUrl = await startProxyServer(new URL("/mcp", address))
+    const version = "2026-07-28"
+    const response = await fetch(proxyUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": version,
+        "Mcp-Method": "tools/call",
+        "MCP-Name": "searchDocs",
+        "Mcp-Param-Region": "us-west1",
+        "Mcp-Param-Search_Text": "=?base64?SGVsbG8sIOS4lueVjA==?=",
+        "Mcp-Param-": "invalid",
+        "Mcp-Other": "unrelated",
+        Authorization: "Bearer internal",
+        Cookie: "private",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+          name: "searchDocs",
+          arguments: { region: "us-west1", text: "Hello, 世界" },
+        },
+      }),
+      signal: AbortSignal.timeout(5_000),
+    })
+    expect(response.status).toBe(200)
+    await response.text()
+    expect(received).toMatchObject({
+      "mcp-protocol-version": version,
+      "mcp-method": "tools/call",
+      "mcp-name": "searchDocs",
+      "mcp-param-region": "us-west1",
+      "mcp-param-search_text": "=?base64?SGVsbG8sIOS4lueVjA==?=",
+      "x-api-key": "configured-api-key",
+      "x-session-id": "business-session-a",
+    })
+    for (const name of ["mcp-param-", "mcp-other", "authorization", "cookie"]) {
+      expect(received).not.toHaveProperty(name)
+    }
+  })
+
   it("forwards the configured API key and external session id on a real MCP tool call", async () => {
     const capturedHeaders: IncomingHttpHeaders[] = []
     const upstreamUrl = await startStatelessMcpServer(capturedHeaders)
@@ -39,6 +95,8 @@ describe("personal MCP HTTP egress proxy integration", () => {
 
     try {
       await client.connect(clientTransport)
+      const { tools } = await client.listTools()
+      expect(tools.map((tool) => tool.name)).toContain("ping")
       const result = await client.callTool({ name: "ping", arguments: {} })
 
       expect(result.content).toEqual([{ type: "text", text: "pong" }])

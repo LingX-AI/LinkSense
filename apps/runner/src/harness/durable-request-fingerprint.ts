@@ -33,6 +33,7 @@ export function durableTurnAuthorizationFingerprint(
     provider.supportsImageInput,
     provider.pricing,
     provider.privacyMasking?.revision ?? null,
+    ...(provider.privacyMasking?.policy_revision === undefined ? [] : [{ protectionRevision: provider.privacyMasking.policy_revision }]),
     ...(organizationMemoryEnabled ? [{ organizationMemoryEnabled }] : []),
     ...(body.capabilityCatalog ? [
       body.capabilityGeneration, body.mcpGeneration, body.applicationScoped === true,

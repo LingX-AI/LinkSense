@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { defaultProtectionPolicy, protectionPolicySchema, protectionSummarySchema, usesDetectionModel } from "./privacy-masking.js"
 
 import {
   memoryExtractionRuntimeSchema,
@@ -24,9 +25,11 @@ const decisionEndpointSchema = z.string().trim().max(2048).url().refine((value) 
 
 export const sensitiveDataSettingsSchema = z.strictObject({
   enabled: z.boolean(),
+  policy: protectionPolicySchema.optional(),
   revision: z.number().int().nonnegative(),
   inspection: sensitiveDataInspectionSchema,
   local_model_ids: localModelIdsSchema,
+  review_model_ids: localModelIdsSchema.optional(),
   default_model_id: modelIdentifierSchema.nullable(),
   decision_endpoint: decisionEndpointSchema.nullable(),
   decision_model_id: modelIdentifierSchema.nullable(),
@@ -35,9 +38,12 @@ export const sensitiveDataSettingsSchema = z.strictObject({
 })
 
 export const updateSensitiveDataSettingsSchema = sensitiveDataSettingsSchema
-  .omit({ revision: true, decision_key_configured: true })
+  .omit({ revision: true, decision_key_configured: true, review_model_ids: true })
   .extend({
     expected_revision: z.number().int().nonnegative(),
+    reviewed_models: z.array(z.strictObject({
+      id: modelIdentifierSchema, channel: z.string().min(1).max(240), url: z.string().url().max(2048),
+    })).max(200).optional(),
     decision_api_key: z.string().trim().min(1).max(16_384).optional(),
     detection_prompt: detectionPromptSchema.optional(),
   })
@@ -46,9 +52,15 @@ export const updateSensitiveDataSettingsSchema = sensitiveDataSettingsSchema
     path: ["default_model_id"],
     message: "default_must_be_a_local_model",
   })
-  .refine((settings) => !settings.enabled || Boolean(
-    settings.default_model_id && settings.decision_endpoint && settings.decision_model_id,
-  ), { message: "sensitive_data_configuration_required" })
+  .refine((settings) => {
+    if (!settings.enabled) return true
+    const mode = settings.policy?.mode ?? defaultProtectionPolicy.mode
+    if (mode === "rules") {
+      return !settings.policy?.words.length || settings.policy.word_action !== "local" || !!settings.default_model_id
+    }
+    return !!settings.default_model_id && (!usesDetectionModel(mode) ||
+      !!(settings.decision_endpoint && settings.decision_model_id))
+  }, { message: "sensitive_data_configuration_required" })
 
 export const updateSensitiveDataPreferenceSchema = z.strictObject({
   selection: z.enum(["ask", "default"]),
@@ -73,6 +85,7 @@ const localModelOptionSchema = z.strictObject({
 
 export const sensitiveDataUserSettingsSchema = z.strictObject({
   enabled: z.boolean(),
+  organization: protectionSummarySchema.optional(),
   local_models: z.array(localModelOptionSchema),
   system_default_model_id: modelIdentifierSchema.nullable(),
   preference: sensitiveDataPreferenceSchema,
@@ -91,9 +104,13 @@ export const sensitiveDataModelSwitchSchema = z.strictObject({
 export type SensitiveDataModelSwitch = z.infer<typeof sensitiveDataModelSwitchSchema>
 
 export const sensitiveDataTaskStatusSchema = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.literal("idle") }),
+  z.strictObject({ status: z.literal("idle"), enabled: z.literal(false).optional() }),
+  z.strictObject({
+    status: z.literal("blocked"), reason: z.enum(["expired", "unavailable", "policy_changed"]),
+  }),
   z.strictObject({
     status: z.literal("waiting"),
+    expires_at: z.number().int().positive().optional(),
     turn_id: z.uuid(),
     local_models: z.array(localModelOptionSchema),
     default_model_id: modelIdentifierSchema.nullable(),
@@ -125,9 +142,13 @@ export const sensitiveDataRelayInputSchema = z.discriminatedUnion("kind", [
     kind: z.literal("inspect"),
     ...requestScope,
     auxiliary: z.boolean(),
+    policy_revision: z.number().int().nonnegative(),
+    local_only: z.boolean().optional(),
+    requires_vision: z.boolean().optional(),
+    tool_output: z.boolean().optional(),
     context: z.string().max(sensitiveDataContextLimit).nullable(),
   }),
-  z.strictObject({ kind: z.literal("selection"), ...requestScope }),
+  z.strictObject({ kind: z.literal("selection"), ...requestScope, policy_revision: z.number().int().nonnegative() }),
 ])
 export const sensitiveDataRelayResultSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("forward") }),

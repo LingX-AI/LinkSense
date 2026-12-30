@@ -1,43 +1,78 @@
-# Privacy masking
+# Data security and privacy
 
-Privacy masking replaces or blocks recognized sensitive values in text that
-leaves the runner's model gateway. Replacement uses stable placeholders; known
-placeholders in the reply are restored before Codex sees them.
+The administrator manages organization policy at `/admin/sensitive-data`.
+A user sees a summary, local model preferences, personal rules, preview and
+activity at `/settings/sensitive-data`. The owner of a task supplies its policy.
+The controls cover the task model gateway, managed web search and publication
+of task snapshots. Task history, tool results and files retain original content.
 
-It is **wire masking**, not storage redaction. LinkSense still stores task
-history, events, and tool output as written. The feature is for users who do
-not want an API key, token, or internal codename sent to a model provider.
+## Policy and execution
 
-## Where it runs
+| State | Task model requests | Search and new public shares |
+| --- | --- | --- |
+| Disabled (installation default) | Ordinary new turns omit protection from the lease. No personal rules, masking, decision service or activity report. Previously pinned tasks keep their approved local destination. | No privacy inspection. Existing permissions and explicit link access controls still apply. |
+| Rule engine only (`rules`) | Check each request. A local-only match or opaque input requires a trusted model. Text-only use can work without a classifier or local model. | Inspect the actual query or frozen share. Reject matches. |
+| Local detection model only (`classifier`) | The detector receives unmasked context. It can clear the original content for external processing. Sensitive or uncertain requests require a local task model. | The detector must clear the original query or snapshot. |
+| Rule engine and local detection model (`hybrid`, default) | Apply rules first. Send eligible, masked text to the configured detection service. Route uncertain or unreadable content locally. | Explicit clearance is required after the rules pass. |
+| Run tasks only on local models (`local`) | Send original content only to approved local task models. Skip rules, masking and the detection service. | Administrators control built-in search and new public shares independently. Both are allowed by default. |
 
-```
-Codex ── Responses API / WebSocket ──► runner ModelGateway ──► provider
-                                         │
-                                         ├── mask request body
-                                         └── restore response stream
-```
+The detection model classifies content. A local task model performs the
+actual work. Both `classifier` and `local` leave organization and personal
+rules stored but inactive, including credential rules. Personal rule editing
+and preview are hidden. Model preferences and activity remain available.
+Only `classifier` and `hybrid` use detection prompts.
 
-The settings are per user:
+In `local`, the encrypted policy's `local_disclosure.search` and
+`local_disclosure.share` permissions apply even to pinned tasks. **Existing
+local policies without these fields now allow both operations.** The system
+search service must still be configured and enabled. Allowed search queries
+and user-created public snapshots are sent without inspection or masking.
+Disabling new shares leaves existing links and their lifetimes unchanged.
+The administrator audit record identifies both permissions.
 
-- `GET/PUT /api/v1/me/privacy-masking-settings`
-- `POST /api/v1/me/privacy-masking-settings/preview` masks sample text for
-  the settings page's try-it box. It accepts the unsaved draft settings, is
-  never stored, and uses the user's own placeholder key so the placeholders
-  match a real turn.
-- `GET /api/v1/me/privacy-masking-activity?days=7|30` lists recent requests
-  and totals. To continue, pass `before=next_before` and `before_id` from
-  the last row; a time-only cursor remains accepted for older clients.
-  The runner reports activity through `POST /internal/runner/privacy-masking`.
-  Rows older than 30 days are pruned when the next row for that user is written.
-- Settings live in `user_privacy_masking_settings`, encrypted with the
-  credential master key. No row means the defaults (masking off).
-- A user's settings are resolved when a turn starts and travel to the
-  runner with the provider runtime (`modelProvider.privacyMasking`).
-- The placeholder key is derived per user from
-  `LINKSENSE_CREDENTIAL_MASTER_KEY`, so the same secret never gets the same
-  placeholder for two users sending to a shared provider account.
-- When masking is off, the field is absent and the gateway takes its
-  original path with no extra work.
+In the three inspection modes, `outbound` controls both operations. A task
+waiting for a local model or already pinned to one cannot use either.
+Inspection covers the final search query, snapshot title, visible message
+text, file names and free-form display metadata. A failed check, a payload
+over 256 KiB or a blocked decision prevents the operation. All enabled modes
+recheck ownership and policy revision before allowing disclosure. A failed
+receipt cannot trigger a retry.
+
+The API reads the global switch and the task routing state before creating
+the runtime. A rule-engine lease contains the organization revision, personal
+revision, rules and per-user placeholder key. Detector-only and local-only leases contain
+the mode, organization revision and a zero revision marker. They omit
+personal rules, keys and the personal revision in reports. A routing-only lease for an
+existing local pin contains no masking settings or key. An inactive or
+prewarmed socket may check routing metadata. Worker reuse, durable sessions
+and recovered requests take both revisions into account. Protected requests
+and pending selections carrying an obsolete organization revision are
+rejected. A running ordinary turn retains its original lease until the next
+turn. Authorities cannot recall content already sent.
+
+The shared engine collects organization and personal matches from the same
+text. The organization controls credential masking or blocking, terms,
+personal information categories and custom rules. Personal exceptions apply
+only to personal detections. A block stops dispatch, even if a masking rule
+also matches. Masking preserves one registry across both sources. A required
+local route triggered by a rule bypasses the classifier and still applies overlapping masks.
+Restored tool values are checked again on subsequent protected requests.
+
+New configurations inspect every external request by default. With the
+turn-start option, new tool results trigger another semantic check. Other
+requests in the same turn may reuse an approval at the current revision.
+The rule engine runs on every request in modes that use rules.
+The decision service receives the eligible context, so
+configure an endpoint in a trusted network. The service address is an
+administrator trust decision. The application cannot attest physical locality.
+
+Approved local models are bound to both provider ID and normalized address.
+A moved service needs explicit review. Existing pins fail closed if the model
+becomes unavailable. Image requests require a capable model. A selection
+wait expires after 90 seconds. The client distinguishes an expired choice,
+a changed policy and a missing model. The gateway also requires a local
+destination for opaque inputs and refuses to redirect provider-held state
+that cannot be reconstructed.
 
 ## What is masked
 
@@ -49,13 +84,13 @@ The original rules still cover:
 - passwords in URLs, `Authorization`/`Cookie` values, and
   `password = ...` / `api_key: ...` assignments;
 - Chinese, Japanese, and Korean “password/key/token is …” phrases;
-- words the user adds on Settings → Privacy masking (`/settings/mask`).
+- organization terms and the user’s additional literal words.
 
 Cloudflare credentials with the `cfut_`, `cfat_`, and `cfk_` prefixes are
 recognized by their published format of 40 alphanumeric characters followed
 by eight hex digits. [Cloudflare credential formats](https://developers.cloudflare.com/cloudflare-one/data-loss-prevention/dlp-profiles/predefined-profiles/#credentials-and-secrets)
 
-Personal information detection is opt-in by category:
+Administrators and users can enable personal information detection by category.
 
 | Category | What the built-in detector recognizes |
 | --- | --- |
@@ -64,7 +99,7 @@ Personal information detection is opt-in by category:
 | ID card | 18-character mainland China resident ID format with a valid birth date and check character; not a check of actual issuance. |
 | Bank card | 13–19 digits with a valid Luhn checksum and a recognized card label or tool argument field; a bare number is not enough. |
 
-The literal word list is unchanged. Custom rules add up to 16 named entries:
+Each rule set supports up to 16 named entries.
 
 - **ID template:** a case-sensitive literal prefix plus 1–19 decimal digits,
   with identifier boundaries (`CUS-` and `6`, for example).
@@ -77,10 +112,10 @@ Each personal category or custom rule can replace and restore a match or
 block the entire request. Blocking matches are evaluated independently.
 Overlapping replacements cover their full combined range.
 
-The allowlist applies separately to each detected value, including letter
-case. The entire value must match an entry to be exempt. A separate match
-inside an allowed value still follows its own rule. The case setting for
-custom words does not affect the allowlist.
+A personal exception must exactly match the entire value, including case.
+Overlapping matches still follow their own rules. Credential protection
+applies even to exact personal exceptions. Organization terms are
+case-insensitive substrings.
 
 The request walker keeps structural values intact: model ids, message and
 tool-call ids, tool names and schemas, tool-choice, `prompt_cache_key`,
@@ -114,23 +149,40 @@ tool output. The masked values that make up an overlap also seed their
 individual mappings, so provider-held replies can still use their earlier
 placeholders.
 
-## Settings page
+## Settings and activity
 
-`/settings/mask` (Personal settings group) holds the enable switch, rules,
-allowlist, and a try-it box. The try-it uses the unsaved settings, highlights
-outbound text replacements, and names the matched categories and custom
-rules. A blocking match shows that nothing would be sent. Preview tests
-sample text, not the structure of a full model request. It works while
-masking is off, and the page saves all settings with one revisioned request.
+- `GET/PUT /api/v1/system/sensitive-data-settings` manages the encrypted
+  policy for administrators. `GET/PUT /api/v1/me/sensitive-data` handles the
+  user's local routing preferences. The personal summary omits organization
+  terms, patterns, model keys and classifier instructions.
+- `GET/PUT /api/v1/me/privacy-masking-settings` stores personal additions.
+  The `/preview` POST checks sample text against the draft and the mandatory
+  rules without calling the decision model or saving the sample. A user
+  may preview a disabled personal rule while the organization uses the rule engine.
+- `GET /api/v1/me/privacy-masking-activity?days=7|30` lists activity. Page with
+  `before` and `before_id`. A new record prunes that owner's records older
+  than 30 days. Historical count-only records have no inferred decision.
+- `POST /internal/runner/privacy-masking` accepts authenticated worker
+  receipts. Model reports identify the request, policy versions, action,
+  upstream status and hit metadata. Search and share receipts originate
+  in the API. Records contain no matched values or placeholders.
+- A request can be unsent, rejected, accepted or have an unknown result.
+  Acceptance means the upstream accepted the request or the publication
+  succeeded. It cannot establish completion of a stream. The user receipt
+  and corresponding audit entry share a transaction and an idempotency key.
+  Clean accepted forwards appear in personal activity only. Delivery of
+  model receipts is best effort. A reporting outage can leave gaps.
 
-The masking rules and the masker live in
-`packages/shared/src/privacy-masking-engine`, so the API preview and the
-runner use the same engine.
+## Public links
 
-The activity tab shows totals and recent requests over 7 or 30 days. Each
-row records count, kind, length, and location, never the value or the
-placeholder. Older count-only rows still display, without details. A failed
-report is logged and does not change the provider request.
+The owner can choose a lifetime of 1, 7 or 30 days. Leaving the selection
+unchanged keeps links open-ended. Existing links remain accessible until
+revoked. List active links via `GET /api/v1/conversations/:id/shares` and
+revoke one through `POST /api/v1/conversations/:id/shares/revoke`. The
+server adds optional expiry and revocation timestamps to the stored
+snapshot. It strips user-supplied access metadata. Anonymous reads check
+both timestamps and carry `Cache-Control: no-store`. Revocation preserves
+the snapshot and cannot remove copies the recipient already saved.
 
 ## Streaming restore
 
@@ -164,69 +216,37 @@ forwards the unresolved text in event order and continues streaming.
   the gateway rejects an upgrade attempt with 426, and Codex falls back to
   HTTP SSE.
 
-## Operational notes
+## Deployment and limitations
 
-- Apply all three existing Mask migrations before serving the new API:
-  `20261116090000_add_user_privacy_masking_settings`,
-  `20261117190000_add_user_privacy_masking_records`, and
-  `20261120110000_add_privacy_masking_record_hints`. Old activity rows receive
-  empty hints; no data rewrite is needed.
-- Upgrade API, Controller/Workers, and Web together before enabling masking.
-  Drain old API instances that predate Mask: they do not read the settings
-  and can send unmasked traffic. Runners that predate Mask cannot accept
-  enabled settings. Do not roll protected traffic back to those builds.
-- Advanced rules add optional fields to the existing encrypted settings.
-  No new migration is required. Old rows remain valid and new
-  categories stay off until explicitly enabled. An update omitting the new
-  fields does not erase them. Upgrade all three layers and refresh old Web
-  tabs before saving advanced rules; older strict schemas do not understand
-  the new fields or preview results.
-- Existing allowlist entries remain usable without a migration. Older saves
-  kept only the first spelling among case variants. Add each spelling that
-  should still be allowed as a separate entry.
-- A newer API accepts count-only captures. If an API that supports activity
-  but predates hints rejects a capture, the newer Runner submits its counts
-  once without hints. New Web reads count-only rows and can fall back to
-  date-only paging on old APIs; exact-timestamp paging requires the updated
-  API and Web. Refresh old Web tabs and update bundled clients that predate
-  hints; their strict response schema does not understand hints.
-- Changing settings increments a revision that is part of the runner's
-  runtime fingerprint, so the next turn rebuilds the conversation process
-  with the new configuration.
-- Turning masking on (or changing the words) changes the wire text once, so
-  the provider's prompt cache prefix is rebuilt on that turn.
-- Keep `LINKSENSE_CREDENTIAL_MASTER_KEY` unchanged during this rollout.
-  Replacing it without re-encrypting existing settings makes those settings
-  unreadable and blocks their turns; it also changes placeholders.
-- In a shared conversation, model calls use the conversation owner's
-  settings, because the owner's runtime performs the turn.
-- Public-knowledge runtimes, title generation, web search, image prompts,
-  and knowledge embeddings do not use these settings.
+- Use the current schema and existing encrypted settings, event and activity
+  tables. This update requires no database migration or historical rewrite.
+  Keep the credential master key stable. Older encrypted organization
+  settings use hybrid mode with their saved inspection timing. Users who
+  previously enabled masking alone need the administrator to enable
+  organization protection. Their saved personal configuration is preserved.
+- Deploy API, Controller, Workers and Web as a coordinated release after
+  draining older instances. Refresh open tabs. Older workers cannot enforce
+  the new policy contract. Older APIs can ignore share access timestamps
+  and cannot interpret new activity details. Do not serve these links or
+  protected traffic from older instances during rollback.
+- Changing a revision can rebuild a runtime and invalidate provider prompt
+  caches. Blocking, masking, waiting for a model, or routing to a model
+  with different capabilities can change task results. Use synthetic
+  samples to evaluate detection errors before rollout.
+- Local-only describes model routing. It provides no operating-system
+  isolation. Arbitrary tools, MCP, transcription, image generation, public
+  knowledge processing and embeddings require separate controls. Title
+  generation uses its own local routing check. The visible text and file
+  names in a share do not include an inspection of binary attachments.
+- Replacement is heuristic. Compaction or eviction can lose the information
+  needed to restore an old placeholder. Users should keep real credentials
+  out of chat and use managed connections for authenticated operations.
 
-## Known limits
-
-- Detection is heuristic. Add a value to the allowlist when a legitimate
-  value is masked; use the task result, not the placeholder count, to judge
-  whether masking is too aggressive.
-- A task that must inspect a secret itself (for example, “why was this token
-  rejected”) cannot work while the value is masked; allowlist that value or
-  turn masking off for the task.
-- A provider-held response (`previous_response_id`) combined with a runner
-  restart can lose the placeholder registry for older text; the reply then
-  shows the placeholder instead of the value.
-- After a restart or history compaction, an unlabeled historical value
-  depends on the original, detectable text still being in the request
-  when the registry no longer holds it.
-- Memory extraction and summaries may rewrite a placeholder; it then stays
-  visible rather than being restored.
-- Local/self-hosted providers are masked too. A per-provider switch is
-  planned with the next phase.
-
-## Tests
+## Focused checks
 
 ```bash
-pnpm --filter @linksense/shared exec vitest run tests/privacy-masking-rules.test.ts
-pnpm --filter @linksense/runner exec vitest run test/privacy-masking.test.ts test/model-gateway-privacy-masking.test.ts
-pnpm --filter @linksense/api exec vitest run test/privacy-masking-settings.test.ts test/privacy-masking-routes.test.ts
-pnpm --filter @linksense/web exec vitest run src/features/privacy-masking/privacy-masking-settings.test.tsx
+pnpm --filter @linksense/shared test
+pnpm --filter @linksense/runner exec vitest run test/privacy-masking.test.ts test/model-gateway-privacy-masking.test.ts test/model-gateway.test.ts test/model-gateway-claude.test.ts
+pnpm --filter @linksense/api exec vitest run test/sensitive-data.service.test.ts test/sensitive-data-settings.test.ts test/privacy-masking-settings.test.ts test/privacy-masking-activity.test.ts test/conversation-sharing.test.ts test/web-search-settings.test.ts test/audit.routes.test.ts
+pnpm --filter @linksense/web exec vitest run src/features/privacy-masking src/features/sensitive-data src/features/conversations/conversation-share src/pages/admin-audit.test.tsx src/i18n.test.ts
 ```

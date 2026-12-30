@@ -7,7 +7,7 @@ export const modelGatewayMessages = {
     context_length_exceeded:
       "模型返回了上下文超限错误。请缩短输入、新建任务或选择上下文更长的模型。",
     sensitive_data_protection_blocked:
-      "本地模型暂时无法继续处理，任务已停止。请确认本地模型可用后继续。",
+      "当前无法按隐私保护规则处理此请求。请检查本地模型是否可用，或联系管理员。",
     model_provider_error:
       "模型渠道请求失败。请联系管理员检查模型渠道和执行服务日志，确认原因后再继续任务。",
     model_provider_authentication_failed:
@@ -29,9 +29,9 @@ export const modelGatewayMessages = {
     request_body_too_large:
       "本次请求的内容过大，未发送给模型。请减少文字或图片后再试。",
     privacy_masking_unavailable:
-      "隐私脱敏暂时不可用，请求未发送。请联系管理员检查执行服务日志后再继续。",
+      "隐私保护检查暂时无法完成，请求未发送。请稍后重试或联系管理员。",
     privacy_masking_blocked:
-      "隐私脱敏策略拦截了本次请求，因为其中包含当前策略不允许发送的值。请调整内容或设置后再继续。",
+      "隐私保护规则已拦截此请求。请移除受保护的内容，或联系管理员。",
   },
   "en-US": {
     model_request_context_exceeded:
@@ -39,7 +39,7 @@ export const modelGatewayMessages = {
     context_length_exceeded:
       "The model reported that its context limit was exceeded. Shorten your input, start a new task, or choose a model with a larger context window.",
     sensitive_data_protection_blocked:
-      "The task stopped because a local model could not continue. Check that a local model is available before continuing.",
+      "This request could not be processed under the privacy rules. Check local model availability or contact an administrator.",
     model_provider_error:
       "The model provider request failed. Ask an administrator to check the provider and execution logs before continuing the task.",
     model_provider_authentication_failed:
@@ -61,9 +61,9 @@ export const modelGatewayMessages = {
     request_body_too_large:
       "The request was too large to send to the model. Try again with less text or fewer images.",
     privacy_masking_unavailable:
-      "Privacy masking is temporarily unavailable, so the request was not sent. Ask an administrator to check the execution service logs before continuing.",
+      "The privacy check could not finish. Your request was held back. Try again later or contact an administrator.",
     privacy_masking_blocked:
-      "Privacy masking blocked this request because it contains a value the current policy does not allow. Adjust the content or settings before continuing.",
+      "Privacy rules blocked this request. Remove the protected content or contact an administrator.",
   },
   "es-ES": {
     model_request_context_exceeded:
@@ -71,7 +71,7 @@ export const modelGatewayMessages = {
     context_length_exceeded:
       "El modelo indicó que se superó su límite de contexto. Acorta el mensaje, inicia una tarea nueva o elige un modelo con más contexto.",
     sensitive_data_protection_blocked:
-      "La tarea se detuvo porque el modelo local no pudo continuar. Comprueba que haya un modelo local disponible.",
+      "No se pudo procesar la solicitud con las reglas de privacidad. Comprueba el modelo local o contacta con el administrador.",
     model_provider_error:
       "Falló la solicitud al proveedor del modelo. Pide a un administrador que revise el proveedor y los registros de ejecución antes de continuar la tarea.",
     model_provider_authentication_failed:
@@ -93,9 +93,9 @@ export const modelGatewayMessages = {
     request_body_too_large:
       "La solicitud era demasiado grande para enviarla al modelo. Inténtalo de nuevo con menos texto o imágenes.",
     privacy_masking_unavailable:
-      "El enmascaramiento de privacidad no está disponible temporalmente, por lo que la solicitud no se envió. Pide a un administrador que revise los registros del servicio de ejecución antes de continuar.",
+      "No se pudo completar la comprobación de privacidad. No se envió la solicitud. Inténtalo más tarde o contacta con el administrador.",
     privacy_masking_blocked:
-      "El enmascaramiento de privacidad bloqueó esta solicitud porque contiene un valor que la política actual no permite. Ajusta el contenido o la configuración antes de continuar.",
+      "Las reglas de privacidad bloquearon la solicitud. Retira el contenido protegido o contacta con el administrador.",
   },
   "pt-BR": {
     model_request_context_exceeded:
@@ -103,7 +103,7 @@ export const modelGatewayMessages = {
     context_length_exceeded:
       "O modelo informou que o limite de contexto foi excedido. Encurte a mensagem, inicie uma nova tarefa ou escolha um modelo com mais contexto.",
     sensitive_data_protection_blocked:
-      "A tarefa foi interrompida porque o modelo local não conseguiu continuar. Verifique se há um modelo local disponível.",
+      "Não foi possível processar a solicitação com as regras de privacidade. Verifique o modelo local ou fale com o administrador.",
     model_provider_error:
       "A solicitação ao provedor do modelo falhou. Peça a um administrador para verificar o provedor e os logs de execução antes de continuar a tarefa.",
     model_provider_authentication_failed:
@@ -125,9 +125,9 @@ export const modelGatewayMessages = {
     request_body_too_large:
       "A solicitação era grande demais para ser enviada ao modelo. Tente novamente com menos texto ou imagens.",
     privacy_masking_unavailable:
-      "O mascaramento de privacidade está temporariamente indisponível, então a solicitação não foi enviada. Peça a um administrador para verificar os logs do serviço de execução antes de continuar.",
+      "Não foi possível concluir a verificação de privacidade. A solicitação não foi enviada. Tente mais tarde ou fale com o administrador.",
     privacy_masking_blocked:
-      "O mascaramento de privacidade bloqueou esta solicitação porque ela contém um valor que a política atual não permite. Ajuste o conteúdo ou as configurações antes de continuar.",
+      "As regras de privacidade bloquearam a solicitação. Remova o conteúdo protegido ou fale com o administrador.",
   },
   "fr-FR": {
     model_request_context_exceeded:
@@ -135,7 +135,7 @@ export const modelGatewayMessages = {
     context_length_exceeded:
       "Le modèle signale un dépassement de sa limite de contexte. Raccourcissez votre message, démarrez une nouvelle tâche ou choisissez un modèle offrant plus de contexte.",
     sensitive_data_protection_blocked:
-      "La tâche s’est arrêtée car le modèle local ne pouvait pas continuer. Vérifiez qu’un modèle local est disponible.",
+      "Les règles de confidentialité empêchent le traitement de cette demande. Vérifiez le modèle local ou contactez un administrateur.",
     model_provider_error:
       "La requête au fournisseur du modèle a échoué. Demandez à un administrateur de vérifier le fournisseur et les journaux d’exécution avant de poursuivre la tâche.",
     model_provider_authentication_failed:
@@ -157,9 +157,9 @@ export const modelGatewayMessages = {
     request_body_too_large:
       "La demande était trop volumineuse pour être envoyée au modèle. Réessayez avec moins de texte ou d’images.",
     privacy_masking_unavailable:
-      "Le masquage de confidentialité est temporairement indisponible ; la requête n’a pas été envoyée. Demandez à un administrateur de consulter les journaux du service d’exécution avant de continuer.",
+      "Le contrôle de confidentialité a échoué. La demande n’a pas été envoyée. Réessayez plus tard ou contactez un administrateur.",
     privacy_masking_blocked:
-      "Le masquage de confidentialité a bloqué cette requête car elle contient une valeur que la politique actuelle n’autorise pas. Modifiez le contenu ou les paramètres avant de continuer.",
+      "Les règles de confidentialité ont bloqué cette demande. Retirez le contenu protégé ou contactez un administrateur.",
   },
   "ja-JP": {
     model_request_context_exceeded:
@@ -167,7 +167,7 @@ export const modelGatewayMessages = {
     context_length_exceeded:
       "モデルからコンテキストの上限を超えたとの応答がありました。入力を短くするか、新しいタスクを開始するか、上限の大きいモデルを選択してください。",
     sensitive_data_protection_blocked:
-      "ローカルモデルで続行できなかったため、タスクが停止しました。利用可能なローカルモデルを確認してください。",
+      "保護ルールに従って処理できませんでした。ローカルモデルの状態を確認するか、管理者に連絡してください。",
     model_provider_error:
       "モデルプロバイダーへのリクエストに失敗しました。タスクを続ける前に、管理者にプロバイダーと実行ログの確認を依頼してください。",
     model_provider_authentication_failed:
@@ -189,8 +189,8 @@ export const modelGatewayMessages = {
     request_body_too_large:
       "リクエストのサイズが大きすぎるため、モデルに送信できませんでした。文章を短くするか画像を減らしてから、もう一度お試しください。",
     privacy_masking_unavailable:
-      "プライバシーマスキングを一時的に利用できないため、リクエストは送信されませんでした。続行する前に管理者へ実行サービスログの確認を依頼してください。",
+      "保護の確認が完了せず、リクエストは送信されませんでした。後でもう一度試すか管理者に連絡してください。",
     privacy_masking_blocked:
-      "プライバシーマスキングがこのリクエストをブロックしました。現在のポリシーで送信できない値が含まれています。内容または設定を調整してから続行してください。",
+      "保護ルールにより送信をブロックしました。保護対象の内容を削除するか、管理者に連絡してください。",
   },
 } satisfies Record<Locale, Record<ModelGatewayFailureCode, string>>

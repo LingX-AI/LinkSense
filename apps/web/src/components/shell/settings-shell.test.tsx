@@ -194,9 +194,9 @@ describe("SettingsShell administrator navigation", () => {
 
   it.each([
     ["个人", "个性化", "lucide-sparkles"],
-    ["个人", "安全", "lucide-shield-check"],
-    ["个人", "敏感数据处理", "lucide-lock-keyhole"],
-    ["管理", "敏感数据处理", "lucide-lock-keyhole"],
+    ["个人", "账号安全", "lucide-shield-check"],
+    ["个人", "数据安全", "lucide-lock-keyhole"],
+    ["管理", "数据安全", "lucide-lock-keyhole"],
   ])("renders the icon for %s / %s", (group, name, iconClass) => {
     render(
       <MemoryRouter initialEntries={["/settings/general"]}>
@@ -208,6 +208,28 @@ describe("SettingsShell administrator navigation", () => {
 
     expect(link.querySelector("svg")).toHaveClass(iconClass)
   })
+
+  it.each(["数据安全", "隐私"])(
+    "finds both data security pages under their own groups for %s",
+    async (term) => {
+      const user = userEvent.setup()
+      render(
+        <MemoryRouter initialEntries={["/admin/sensitive-data"]}>
+          <SettingsShell />
+        </MemoryRouter>
+      )
+      await user.type(screen.getByRole("textbox", { name: "搜索设置" }), term)
+      const link = (name: string) =>
+        within(screen.getByRole("navigation", { name })).getByRole("link", {
+          name: "数据安全",
+        })
+      expect(link("管理")).toHaveAttribute("aria-current", "page")
+      expect(link("个人")).not.toHaveAttribute("aria-current")
+      await user.click(link("个人"))
+      expect(link("个人")).toHaveAttribute("aria-current", "page")
+      expect(link("管理")).not.toHaveAttribute("aria-current")
+    }
+  )
 
   it("keeps the return link and search outside the scrolling navigation", () => {
     render(
@@ -656,6 +678,9 @@ describe("SettingsShell administrator navigation", () => {
             name: i18n.t("settings.search"),
           })
         ).toBeVisible()
+        expect(
+          within(drawer).getByRole("link", { name: i18n.t("settings.security") })
+        ).toHaveAttribute("href", "/settings/security")
         expect(
           within(drawer).getByRole("button", { name: i18n.t("common.close") })
         ).toBeVisible()

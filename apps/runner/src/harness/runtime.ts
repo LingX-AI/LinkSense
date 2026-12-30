@@ -726,6 +726,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         input.modelProvider.baseUrl, input.modelProvider.protocolMode,
         input.modelProvider.modelContextWindow, input.modelProvider.pricing,
         input.modelProvider.privacyMasking?.revision ?? null,
+        ...(input.modelProvider.privacyMasking?.policy_revision === undefined ? [] : [{ protectionRevision: input.modelProvider.privacyMasking.policy_revision }]),
         input.attachments, input.selectedKnowledgeBases ?? [],
         ...(input.applicationInstructions === undefined ? [] : [input.applicationInstructions]),
         ...(input.capabilityRuntime ? [input.capabilityRuntime.capabilityGeneration,
