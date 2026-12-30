@@ -29,6 +29,7 @@ type ImageGenerationItem = Extract<NativeCodexItem, { type: "mcpToolCall" }>
 
 export function ConversationGeneratedImages({
   items,
+  pendingGeneration = false,
   registeredFileIds,
   finalMessage,
   turnId,
@@ -41,6 +42,7 @@ export function ConversationGeneratedImages({
   downloadingFileId,
 }: Readonly<{
   items: readonly ImageGenerationItem[]
+  pendingGeneration?: boolean
   registeredFileIds?: readonly string[]
   finalMessage?: ConversationMessage
   turnId: string
@@ -75,7 +77,8 @@ export function ConversationGeneratedImages({
   })
   const generationActive = running && turnStatus === "running"
   const generating =
-    generationActive && items.some((item) => item.status === "inProgress")
+    generationActive &&
+    (pendingGeneration || items.some((item) => item.status === "inProgress"))
   // Artifact details refresh independently of the ordered tool events.
   const awaitingFiles = generationActive && fileIds.length > files.length
   const loadingImages = generating || awaitingFiles
