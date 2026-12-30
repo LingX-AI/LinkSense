@@ -24,6 +24,7 @@ import {
   appendLiveActivity,
   mapLegacyConversationActivity,
 } from "@/features/conversations/legacy-conversation-activity"
+import { appendStreamingMessageDelta } from "@/features/conversations/streaming-messages"
 import { downloadApiFile } from "@/api/client"
 import {
   AssistantMarkdown,
@@ -5208,6 +5209,148 @@ describe("conversation turn responses", () => {
     expect(summary).not.toHaveTextContent("echo")
   })
 
+  it("keeps the count and waiting row in place as quick harness commands finish", () => {
+    vi.useFakeTimers()
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    let activities: NonNullable<Conversation["activities"]> = []
+    function command(index: number, phase: "started" | "completed") {
+      activities = appendLiveActivity(activities, {
+        id: `${index}-${phase}`,
+        type: `conversation.tool.${phase}`,
+        turn_id: turn.id,
+        sequence_no: index * 2 + Number(phase === "completed"),
+        created_at: "2026-07-11T08:00:01.000Z",
+        payload: {
+          item_id: `harness-tool:${index}`,
+          tool_activity: "command",
+          ...(phase === "started"
+            ? {
+                tool_preview: {
+                  type: "commandExecution",
+                  command: `echo ${index}`,
+                  commandActions: [],
+                },
+              }
+            : { tool_outcome: "completed" }),
+        },
+      })
+    }
+    const thread = () => (
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          messages: completedConversation.messages!.slice(0, 1),
+          turns: [turn],
+          running_turn: turn,
+          activities,
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    for (let i = 1; i <= 23; i++) command(i, "completed")
+    const { rerender } = render(thread())
+    const counter = screen.getByText("已运行 23 条命令")
+    expect(counter.closest(".native-activity-summary")).toHaveClass(
+      "tabular-nums"
+    )
+    const waiting = screen.getByText("正在思考")
+    const panel = screen.getByTestId("turn-summary-turn-1")
+    for (const [i, duration] of [[24, 13], [25, 80], [26, 439]] as const) {
+      act(() => vi.advanceTimersByTime(1_500))
+      command(i, "started")
+      rerender(thread())
+      act(() => vi.advanceTimersByTime(duration))
+      expect(counter).toHaveTextContent(`已运行 ${i - 1} 条命令`)
+      expect(counter.closest(".shimmer")).toBeNull()
+      expect(screen.getByText("正在思考")).toBe(waiting)
+      expect(panel.querySelectorAll(".shimmer")).toHaveLength(1)
+
+      command(i, "completed")
+      rerender(thread())
+      expect(screen.getByText(`已运行 ${i} 条命令`)).toBe(counter)
+      expect(screen.getByText("正在思考")).toBe(waiting)
+    }
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.getByText("正在思考")).toBe(waiting)
+    expect(screen.queryByText("正在运行一个命令")).toBeNull()
+  })
+
+  it("keeps the open group and uses the waiting line for a longer native command", () => {
+    vi.useFakeTimers()
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const events = [1, 2].map((sequence) =>
+      nativeLifecycleEvent({
+        id: `event-${sequence}`,
+        itemId: `command-${sequence}`,
+        sequence,
+        method: "item/completed",
+        status: "completed",
+        command: `echo ${sequence}`,
+      })
+    )
+    const thread = () => (
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          messages: completedConversation.messages!.slice(0, 1),
+          turns: [turn],
+          running_turn: turn,
+          events: [...events],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    const { rerender } = render(thread())
+    const toggle = screen.getByRole("button", {
+      name: "展开“已运行 2 条命令”的详情",
+    })
+    fireEvent.click(toggle)
+    const list = screen.getByRole("list", { name: "命令详情" })
+    const status = screen.getByText("正在思考").closest(".shimmer")
+    events.push(
+      nativeLifecycleEvent({
+        id: "start-3",
+        itemId: "command-3",
+        sequence: 3,
+        method: "item/started",
+        status: "inProgress",
+        command: "pnpm test",
+      })
+    )
+    rerender(thread())
+    expect(list).toHaveTextContent("正在运行 pnpm test")
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(toggle).toHaveTextContent("已运行 2 条命令")
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("正在运行一个命令").closest(".shimmer")).toBe(status)
+    expect(status).toHaveTextContent("pnpm test")
+    expect(screen.queryByText("正在思考")).toBeNull()
+    events.push(
+      nativeLifecycleEvent({
+        id: "finish-3",
+        itemId: "command-3",
+        sequence: 4,
+        method: "item/completed",
+        status: "completed",
+        command: "pnpm test",
+      })
+    )
+    rerender(thread())
+    expect(toggle).toHaveTextContent("已运行 3 条命令")
+    expect(screen.getByRole("list", { name: "命令详情" })).toBe(list)
+    expect(list).toHaveTextContent("已运行 pnpm test")
+    expect(screen.getByText("正在思考").closest(".shimmer")).toBe(status)
+    expect(status).not.toHaveTextContent("pnpm test")
+  })
+
   it("shows only the active command while the 21-call group retains prior results and stays expandable", async () => {
     const turn = {
       id: "turn-1",
@@ -6941,6 +7084,270 @@ describe("conversation turn responses", () => {
     expect(within(summary).getByText("已开始工作")).toBeVisible()
     expect(within(summary).queryByText("未找到")).toBeNull()
     expect(within(summary).getByText("正在思考", { exact: true })).toBeVisible()
+  })
+
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "shows one thinking row below a quiet %s draft and removes it as soon as text resumes",
+    (ai_harness) => {
+      vi.useFakeTimers()
+      const turn = {
+        ...completedConversation.turns![0]!,
+        status: "running" as const,
+        completed_at: null,
+      }
+      const itemId = turn.id + ":2"
+      const delta = (sequence: number, text: string) => ({
+        itemId,
+        turnId: turn.id,
+        phase: "final_answer" as const,
+        sequence,
+        createdAt: "2026-07-11T08:00:10.000Z",
+        delta: text,
+      })
+      const draft = appendStreamingMessageDelta({}, delta(4, "图表已修好。"))
+      const conversation: Conversation = {
+        ...completedConversation,
+        ai_harness,
+        messages: [completedConversation.messages![0]!, ...Object.values(draft)],
+        turns: [turn],
+        running_turn: turn,
+        events: [
+          {
+            id: "previous-reasoning",
+            type: "conversation.harness.activity",
+            turn_id: turn.id,
+            sequence_no: 3,
+            created_at: "2026-07-11T08:00:09.000Z",
+            payload: {
+              schema_version: 1,
+              index: 3,
+              kind: "reasoning",
+              item_id: "reasoning-1",
+              streaming: false,
+              text: "Check the charts.",
+            },
+          },
+        ],
+      }
+      const thread = (data: Conversation) => (
+        <ConversationThread
+          conversation={data}
+          showReasoning
+          onDownload={vi.fn()}
+        />
+      )
+      const { rerender, container } = render(thread(conversation))
+      const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+      expect(screen.queryByText("正在思考")).toBeNull()
+      advance(800)
+      const next = appendStreamingMessageDelta(draft, delta(5, "现在汇总报告。"))
+      const updated = {
+        ...conversation,
+        messages: [completedConversation.messages![0]!, ...Object.values(next)],
+      }
+      rerender(thread(updated))
+      advance(800)
+      expect(screen.queryByText("正在思考")).toBeNull()
+      // Snapshot refreshes without new text must not postpone feedback.
+      rerender(
+        thread({
+          ...updated,
+          messages: updated.messages.map((message) => ({ ...message })),
+        })
+      )
+      advance(200)
+      const indicator = screen.getByText("正在思考")
+      const text = screen.getByText("图表已修好。现在汇总报告。")
+      expect(indicator).toBeVisible()
+      expect(
+        text.compareDocumentPosition(indicator) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(indicator.closest(".shimmer")).toBeVisible()
+      expect(screen.getByText("Check the charts.")).not.toHaveClass("shimmer")
+      expect(
+        container.querySelectorAll(".turn-thinking-activity")
+      ).toHaveLength(1)
+
+      const resumed = appendStreamingMessageDelta(next, delta(6, "继续。"))
+      rerender(
+        thread({
+          ...conversation,
+          messages: [completedConversation.messages![0]!, ...Object.values(resumed)],
+        })
+      )
+      expect(screen.queryByText("正在思考")).toBeNull()
+      expect(screen.getByText("图表已修好。现在汇总报告。继续。")).toBeVisible()
+      advance(1_000)
+      expect(screen.getByText("正在思考")).toBeVisible()
+      rerender(
+        thread({
+          ...conversation,
+          messages: [
+            completedConversation.messages![0]!,
+            { ...resumed[itemId]!, streaming: false },
+          ],
+        })
+      )
+      advance(2_000)
+      expect(screen.queryByText("正在思考")).toBeNull()
+    }
+  )
+
+  it("hands off a quiet commentary stream to the next tool without a stale thinking row", () => {
+    vi.useFakeTimers()
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const conversation: Conversation = {
+      ...completedConversation,
+      messages: [
+        completedConversation.messages![0]!,
+        {
+          id: "progress",
+          turn_id: turn.id,
+          role: "assistant",
+          phase: "commentary",
+          streaming: true,
+          content: "现在汇总报告。",
+          event_sequence_no: 1,
+        },
+      ],
+      turns: [turn],
+      running_turn: turn,
+    }
+    const { rerender } = render(
+      <ConversationThread conversation={conversation} onDownload={vi.fn()} />
+    )
+    act(() => vi.advanceTimersByTime(1_000))
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    expect(summary).toHaveTextContent(/现在汇总报告。.*正在思考/)
+    rerender(
+      <ConversationThread
+        conversation={{
+          ...conversation,
+          events: [
+            nativeLifecycleEvent({
+              id: "next-command",
+              sequence: 2,
+              method: "item/started",
+              status: "inProgress",
+            }),
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    expect(screen.getByText("正在运行一个命令")).toBeVisible()
+    rerender(
+      <ConversationThread
+        conversation={{
+          ...conversation,
+          events: [
+            nativeLifecycleEvent({
+              id: "command-finished",
+              sequence: 3,
+              method: "item/completed",
+              status: "completed",
+            }),
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    expect(summary).toHaveTextContent(/运行了一个命令.*正在思考/)
+    expect(summary.querySelectorAll(".shimmer")).toHaveLength(1)
+  })
+
+  it("cancels quiet draft feedback for a blocking request, retry, interruption, or terminal turn", () => {
+    vi.useFakeTimers()
+    const now = "2026-07-11T08:00:03.000Z"
+    const turn = {
+      id: "turn-1",
+      status: "running" as const,
+      started_at: now,
+    }
+    const conversation: Conversation = {
+      ...completedConversation,
+      turns: [turn],
+      running_turn: turn,
+      messages: [
+        completedConversation.messages![0]!,
+        {
+          ...completedConversation.messages![1]!,
+          phase: "final_answer",
+          streaming: true,
+        },
+      ],
+    }
+    const thread = (data: Conversation, retrying = false) => (
+      <ConversationThread
+        conversation={data}
+        codexRetryNotice={retrying ? { turnId: turn.id, count: null } : undefined}
+        onDownload={vi.fn()}
+      />
+    )
+    const { rerender } = render(thread(conversation))
+    act(() => vi.advanceTimersByTime(500))
+    rerender(
+      thread({
+        ...conversation,
+        user_input_requests: [
+          {
+            id: "request-1",
+            conversation_id: conversation.id,
+            turn_id: turn.id,
+            item_id: "form-1",
+            kind: "form",
+            server_name: "linksense_core",
+            message: "请确认标题",
+            requested_schema: {
+              type: "object",
+              properties: { title: { type: "string", title: "标题" } },
+              required: ["title"],
+            },
+            ui_hints: {},
+            response_semantics: { kind: "input" },
+            waiting_policy: null,
+            response_source: null,
+            response_content: null,
+            status: "pending",
+            auto_resolve_at: null,
+            resolved_at: null,
+            resolved_action: null,
+            created_at: now,
+            updated_at: now,
+          },
+        ],
+      })
+    )
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    rerender(thread(conversation))
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(screen.getByText("正在思考")).toBeVisible()
+    rerender(thread(conversation, true))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    const stopping = { ...turn, interrupt_requested_at: now }
+    rerender(
+      thread({ ...conversation, turns: [stopping], running_turn: stopping })
+    )
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    for (const status of ["completed", "interrupted", "failed"] as const) {
+      rerender(
+        thread({
+          ...conversation,
+          turns: [{ ...turn, status, completed_at: now }],
+          running_turn: null,
+        })
+      )
+      act(() => vi.advanceTimersByTime(2_000))
+      expect(screen.queryByText("正在思考")).toBeNull()
+    }
   })
 
   it("does not flash thinking after the final answer is already visible", () => {
