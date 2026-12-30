@@ -23,6 +23,7 @@ export type NativeActivityIconKind =
   | "git"
   | "image"
   | "image-generation"
+  | "integration"
   | "knowledge"
   | "mail"
   | "map"
@@ -223,6 +224,8 @@ function resolveSingleItemIcon(
   item: ActivityDisplayItem
 ): NativeActivityIconKind {
   switch (item.type) {
+    case "capabilityUse":
+      return "integration"
     case "commandExecution":
       return resolveCommandIcon(item) ?? "terminal"
     case "fileChange":
@@ -261,6 +264,9 @@ export function resolveNativeActivityIconKind(
   activityItems: readonly ActivityDisplayItem[] = []
 ): NativeActivityIconKind {
   if (activityItems.length === 0) return resolveSingleItemIcon(item)
+  if (activityItems.some((entry) => entry.type === "capabilityUse")) {
+    return "integration"
+  }
 
   const commands = activityItems.filter(
     (

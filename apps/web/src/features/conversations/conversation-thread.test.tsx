@@ -4864,7 +4864,7 @@ describe("conversation turn responses", () => {
     render(<ConversationThread conversation={{...completedConversation, activities}} onDownload={vi.fn()} />)
     await userEvent.click(screen.getByRole("button", {name: "展开中间过程"}))
     const summary = screen.getByTestId("turn-summary-turn-1")
-    const title = "编辑了一个文件 读取文件 运行了多个命令 已搜索网页"
+    const title = "编辑了一个文件 读取文件 已运行 2 条命令 已搜索网页"
     expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(1)
     expect(summary.querySelector('[data-native-activity-icon="file-edit"]')).not.toBeNull()
     const toggle = within(summary).getByRole("button", {name: "展开“" + title + "”的详情"})
@@ -5096,7 +5096,7 @@ describe("conversation turn responses", () => {
         onDownload={vi.fn()}
       />
     )
-    expect(screen.getByText("运行了多个命令")).toBeVisible()
+    expect(screen.getByText("已运行 2 条命令")).toBeVisible()
     fireEvent.click(
       screen.getByRole("button", { name: "展开“运行了一个命令”的详情" })
     )
@@ -8433,12 +8433,13 @@ describe("conversation turn responses", () => {
     expect(onActivityDisclosureToggle).toHaveBeenCalledTimes(1)
 
     expect(within(summary).getByText("开始下一阶段")).toBeVisible()
-    expect(within(summary).getAllByText("运行了多个命令")).toHaveLength(2)
+    expect(within(summary).getByText("已运行 3 条命令")).toBeVisible()
+    expect(within(summary).getByText("已运行 2 条命令")).toBeVisible()
     expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(2)
     expect(within(summary).queryByText("pnpm test")).toBeNull()
 
     const commandGroupTriggers = within(summary).getAllByRole("button", {
-      name: "展开“运行了多个命令”的详情",
+      name: /展开“已运行 [23] 条命令”的详情/,
     })
     expect(commandGroupTriggers).toHaveLength(2)
     await interaction.click(commandGroupTriggers[0]!)
@@ -8725,7 +8726,7 @@ describe("conversation turn responses", () => {
     )
 
     const semanticSummary =
-      "已加载工具 编辑了多个文件 读取文件 运行了多个命令 已搜索网页"
+      "已加载 2 个工具 已编辑 2 个文件 读取文件 已搜索文件 1 次 已列出文件 1 次 已运行 2 条命令 已搜索网页"
     expect(within(summary).getByText(semanticSummary)).toBeVisible()
     expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(1)
 

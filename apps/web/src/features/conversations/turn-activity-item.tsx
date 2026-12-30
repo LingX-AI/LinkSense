@@ -131,9 +131,6 @@ export function TurnActivityItem({
       <WrenchIcon className="size-3.5" aria-hidden="true" />
     ),
   }
-  const imageFileId =
-    first?.item.type === "imageView" ? first.item.fileId : undefined
-
   if (!label) return null
   return (
     <ConversationActivityItem
@@ -150,9 +147,6 @@ export function TurnActivityItem({
       capabilityName={
         source.kind === "legacy" ? source.capabilityName : undefined
       }
-      detailClassName={
-        model?.commands.length ? "native-command-activity-details" : undefined
-      }
     >
       {model && (
         <NativeActivityDetails
@@ -161,12 +155,6 @@ export function TurnActivityItem({
           turnId={turnId}
           onDownload={onDownload}
           downloadingFileId={downloadingFileId}
-          imageFileId={imageFileId}
-          imageFile={
-            imageFileId
-              ? artifactFilesById?.get(imageFileId.toLowerCase())
-              : undefined
-          }
           loadArtifactPreview={loadArtifactPreview}
           onPreviewImage={onPreviewImage}
         />

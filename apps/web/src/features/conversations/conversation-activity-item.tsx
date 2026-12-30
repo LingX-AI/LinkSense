@@ -21,7 +21,6 @@ export function ConversationActivityItem({
   open,
   onOpenChange,
   className,
-  detailClassName,
   capabilityName,
   children,
 }: {
@@ -31,7 +30,6 @@ export function ConversationActivityItem({
   open?: boolean
   onOpenChange?: (open: boolean) => void
   className?: string
-  detailClassName?: string
   capabilityName?: string
   children?: ReactNode
 }) {
@@ -118,9 +116,7 @@ export function ConversationActivityItem({
         </Marker>
       </CollapsibleTrigger>
       {canExpand && (
-        <CollapsibleContent
-          className={cn("native-activity-details", detailClassName)}
-        >
+        <CollapsibleContent className="native-activity-details">
           <div className="native-activity-details-inner pl-[22px]">
             {children}
           </div>
