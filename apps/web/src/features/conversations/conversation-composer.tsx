@@ -841,7 +841,7 @@ export const ConversationComposer = forwardRef<
     () => findConversationSlashCommandTrigger(value),
     [value]
   )
-  const fullSlashMenu = !textOnly && capabilitiesAvailable
+  const fullSlashMenu = !textOnly
   const slashTaskStartDisabled = !taskCommandsAvailable || taskStartDisabled
   // Unmatched commands must still submit as ordinary text on other Agents.
   const taskSlashMenu =
@@ -1853,7 +1853,9 @@ export const ConversationComposer = forwardRef<
         <ConversationSlashCommandMenu
           ref={commandMenuRef}
           scope={fullSlashMenu ? "all" : taskSlashMenu ? "tasks" : "compact"}
-          pluginsAvailable={!planMode}
+          capabilityScope={
+            !capabilitiesAvailable ? "none" : planMode ? "skills" : "all"
+          }
           panel={slashPanel ?? "root"}
           query={slashPanel === null ? (slashTrigger?.query ?? "") : ""}
           capabilities={capabilities}

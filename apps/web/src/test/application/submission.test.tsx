@@ -1,8 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import {
+  localConversationDraftStorageKey,
   readLocalConversationDraft,
   writeLocalConversationDraft,
 } from "@/features/conversations/conversation-local-draft"
@@ -86,6 +87,110 @@ function mockPendingConfirmation({
 
 describe("LinkSense application", () => {
   setupApplicationTests()
+
+  it.each(["codex", "pi"] as const)(
+    "restores a %s priority outside the first page of capabilities from a v1 draft",
+    async (aiHarness) => {
+      const skillId = "70000000-0000-4000-8000-000000000001"
+      const pluginId = "70000000-0000-4000-8000-000000000002"
+      window.localStorage.setItem(
+        localConversationDraftStorageKey("user-1", "c1"),
+        JSON.stringify({
+          version: 1,
+          input: "整理报告",
+          capability_ids: [skillId, pluginId],
+          knowledge_base_ids: [],
+        })
+      )
+      const { requests } = installApiMock({
+        capabilitiesOverride: Array.from({ length: 200 }, (_, index) => ({
+          ...capabilities[1],
+          id: `newer-${index}`,
+          name: `Newer Skill ${index}`,
+        })),
+        conversationOverride: {
+          ai_harness: aiHarness,
+          execution_status: "completed",
+          running_turn: null,
+          turns: [{ id: "turn-1", status: "completed" }],
+        },
+      })
+      const baseFetch = window.fetch
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        if (path.endsWith(`/capabilities/${skillId}`))
+          return Promise.resolve(
+            json({ success: true, data: { ...capabilities[1], id: skillId } })
+          )
+        if (path.endsWith(`/capabilities/${pluginId}`))
+          return Promise.resolve(
+            json({
+              success: true,
+              data: {
+                ...capabilities[0],
+                id: pluginId,
+                preference_status: "disabled",
+              },
+            })
+          )
+        return baseFetch(input, init)
+      })
+      renderApp()
+      expect(
+        await screen.findByRole("button", { name: "移除 报告写作" })
+      ).toBeVisible()
+      expect(screen.queryByText("业务数据")).toBeNull()
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "发送" }))
+      await waitFor(() =>
+        expect(
+          requests.find(
+            ({ method, path }) =>
+              method === "POST" && path === "/api/v1/conversations/c1/turns"
+          )?.body
+        ).toMatchObject({ priority_capability_ids: [skillId] })
+      )
+    }
+  )
+
+  it("keeps restored priorities pending when the catalog fails and recovers on retry", async () => {
+    writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
+      input: "整理报告",
+      capabilityIds: ["s1"],
+      knowledgeBaseIds: [],
+    })
+    installApiMock({
+      conversationOverride: {
+        execution_status: "completed",
+        running_turn: null,
+        turns: [{ id: "turn-1", status: "completed" }],
+      },
+    })
+    const baseFetch = window.fetch
+    let unavailable = true
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), window.location.origin).pathname
+      if (unavailable && path.endsWith("/capabilities"))
+        return Promise.resolve(
+          json({ success: false, error_code: "INTERNAL_ERROR" }, 503)
+        )
+      return baseFetch(input, init)
+    })
+    renderApp()
+    expect(
+      await screen.findByText("暂时无法加载可用插件或 Skill，请重试。")
+    ).toBeVisible()
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+    unavailable = false
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "添加内容" }))
+    expect(
+      await screen.findByRole("button", { name: "移除 报告写作" })
+    ).toBeVisible()
+    expect(screen.getByRole("button", { name: "发送" })).toBeEnabled()
+  })
 
   it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
     "lets a %s conversation prioritize a plugin and a Skill together",

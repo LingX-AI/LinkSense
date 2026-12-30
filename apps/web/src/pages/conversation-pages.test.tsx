@@ -1226,13 +1226,14 @@ describe("existing task actions", () => {
     catalogWindow?: number | null
     otherCatalogWindow?: number
     catalogResponse?: Promise<Response>
-    fixedApplication?: boolean
+    fixedApplication?: boolean | "interactive"
   } = {}) {
     let currentProjectId: string | null = projectId
     const application = fixedApplication
       ? {
           id: "50000000-0000-4000-8000-000000000001",
           name: "Fixed model application",
+          ...(fixedApplication === "interactive" ? { kind: "interactive" } : {}),
         }
       : undefined
     const turn = {
@@ -1376,6 +1377,10 @@ describe("existing task actions", () => {
       <MemoryRouter initialEntries={[initialPath]}>
         <QueryClientProvider client={queryClient}>
           <Routes>
+            <Route
+              path="/applications/:applicationId/run/:conversationId"
+              element={<ConversationPage />}
+            />
             <Route
               path="/conversations/:conversationId"
               element={<ConversationPage />}
@@ -1633,6 +1638,35 @@ describe("existing task actions", () => {
           )
         ).not.toBeInTheDocument()
       }
+    }
+  )
+
+  it.each(["codex", "pi"] as const)(
+    "keeps personal capabilities out of %s interactive application runs",
+    async (harness) => {
+      renderExistingTask({
+        harness,
+        fixedApplication: "interactive",
+        initialPath: `/applications/50000000-0000-4000-8000-000000000001/run/${id}`,
+      })
+      const user = userEvent.setup()
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      await user.click(screen.getByRole("button", { name: "添加内容" }))
+      expect(screen.getByRole("option", { name: "本地文件" })).toBeVisible()
+      expect(screen.queryByRole("option", { name: /插件|Skill/ })).toBeNull()
+      await user.keyboard("{Escape}")
+      await user.type(input, "$")
+      expect(screen.queryByLabelText("Skill 选择菜单")).toBeNull()
+      await user.clear(input)
+      await user.type(input, "/")
+      expect(
+        screen.queryByRole("option", { name: /插件列表|Skill 列表/ })
+      ).toBeNull()
+      expect(
+        vi.mocked(window.fetch).mock.calls.some(([url]) =>
+          String(url).includes("/api/v1/capabilities")
+        )
+      ).toBe(false)
     }
   )
 

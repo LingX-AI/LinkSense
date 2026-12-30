@@ -71,7 +71,7 @@ type SlashCapabilityOption = Readonly<{
 type ConversationSlashCommandMenuProps = Readonly<{
   panel: ConversationSlashCommandView
   scope?: "all" | "tasks" | "compact"
-  pluginsAvailable?: boolean
+  capabilityScope?: "all" | "skills" | "none"
   query: string
   capabilities: CapabilitySummary[]
   capabilitiesLoading?: boolean
@@ -959,7 +959,7 @@ export const ConversationSlashCommandMenu = forwardRef<
   {
     panel,
     scope = "all",
-    pluginsAvailable = true,
+    capabilityScope = "all",
     query,
     capabilities,
     capabilitiesLoading,
@@ -1079,7 +1079,8 @@ export const ConversationSlashCommandMenu = forwardRef<
   )
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language)
   const visibleRootCommands = rootCommands.filter((command) => {
-    if (!pluginsAvailable && command.id === "plugins") return false
+    if (capabilityScope !== "all" && command.id === "plugins") return false
+    if (capabilityScope === "none" && command.id === "skills") return false
     if (knowledgeBasesUnsupported && command.id === "knowledge-bases")
       return false
     if (scope === "compact" && command.id !== "compact") return false
