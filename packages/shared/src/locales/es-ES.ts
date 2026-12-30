@@ -26,6 +26,7 @@ export const errorMessages = {
   WEB_SEARCH_RATE_LIMITED: "Demasiadas solicitudes de búsqueda. Inténtalo más tarde.",
   WEB_SEARCH_RESPONSE_INVALID: "El servicio devolvió resultados no válidos. Contacta con el administrador.",
   WEB_SEARCH_TIMEOUT: "La búsqueda agotó el tiempo de espera. Inténtalo más tarde.",
+  DATA_PROTECTION_BLOCKED: "La configuración de seguridad de los datos de tu organización bloqueó esta acción. Revisa el contenido y tus permisos o contacta con un administrador.",
   PRIVACY_MASKING_SETTINGS_UNAVAILABLE: "La configuración de enmascaramiento de privacidad no está disponible temporalmente. Para evitar enviar contenido sin enmascarar, inténtalo más tarde o contacta con un administrador.",
 
   CONNECTION_CLIENT_SECRET_REQUIRED: "Introduce el secreto de la aplicación. Si cambias el ID, también debes introducir el secreto de la nueva aplicación.",
@@ -501,6 +502,9 @@ export const auditMessages = {
     "system_initialization_rejected": "Inicialización del sistema rechazada",
     "system_initialized": "Sistema inicializado",
     "usage_exported": "Análisis de uso exportado",
+    privacy_masking_settings_updated: "Reglas de protección personal actualizadas",
+    conversation_share_revoked: "Enlace compartido de la tarea revocado",
+    data_protection_decided: "Política de protección de datos aplicada",
     "sensitive_data_settings_updated": "Ajustes de tratamiento de datos sensibles actualizados",
     "voice_transcription_settings_updated": "Ajustes de transcripción de voz actualizados",
     "user_admin_self_change_rejected": "Cambio del propio administrador rechazado",
@@ -531,6 +535,7 @@ export const auditMessages = {
   },
   "targetTypes": {
     organization_memory: "Memoria de la organización",
+    user_privacy_masking: "Reglas de protección personal",
     "web_search": "Configuración de búsqueda web",
     connection_provider: "Conector",
     connection: "Conexión personal",

@@ -19,7 +19,7 @@ export type MaskContext = "plain" | "embedded-json";
 export type PrivacyMaskHit = {
   kind: PrivacyMaskingKind;
   placeholder: string;
-  action: PrivacyMaskingAction;
+  action: PrivacyMaskingAction | "local";
   length: number;
   rule_ids?: string[];
   related_kinds?: PrivacyMaskingKind[];
@@ -30,7 +30,7 @@ type Span = {
   end: number;
   kind: PrivacyMaskingKind;
   value: string;
-  action?: PrivacyMaskingAction;
+  action?: PrivacyMaskingAction | "local";
   ruleId?: string;
 };
 
@@ -192,6 +192,7 @@ export class PrivacyMasker {
   private valueChars = 0;
   private readonly cache = new Map<string, CacheEntry>();
   private cacheChars = 0;
+  private readonly organization?: PrivacyMasker;
   private readonly wordPattern: RegExp | null;
   private readonly wordAlternatives: RegExp[];
   private readonly allow: ReadonlySet<string>;
@@ -199,6 +200,18 @@ export class PrivacyMasker {
   private readonly advancedRules: AdvancedDetector[] = [];
 
   constructor(private readonly config: PrivacyMaskingRuntime) {
+    const policy = config.organization;
+    if (policy) {
+      // Collect spans independently on the original text. The personal allowlist
+      // must never remove a mandatory match, including a partially overlapping one.
+      this.organization = new PrivacyMasker({
+        revision: config.revision, placeholder_key: config.placeholder_key,
+        secrets: false, personal: false, kinds: {}, allow: [], actions: {},
+        words: policy.words, words_any_case: true, words_whole: false,
+        personal_rules: policy.personal_rules, phone_region: policy.phone_region,
+        custom_rules: policy.custom_rules,
+      });
+    }
     const words = [...new Set(config.words.map((word) => word.trim()))].filter(
       (word) => word.length > 0,
     );
@@ -260,7 +273,7 @@ export class PrivacyMasker {
   }
 
   get hasAdvancedRules(): boolean {
-    return this.advancedRules.length > 0;
+    return this.advancedRules.length > 0 || !!this.organization?.hasAdvancedRules;
   }
 
   get hasRegisteredValues(): boolean {
@@ -402,8 +415,19 @@ export class PrivacyMasker {
     field?: string,
     known: Span[] = [],
   ): CacheEntry {
+    const spans = this.collectSpans(text, deadline, field);
+    if (this.organization && this.config.organization) {
+      for (const span of this.organization.collectSpans(text, deadline, field)) {
+        span.action ??= this.config.organization.word_action;
+        spans.push(span);
+      }
+    }
+    return this.maskSpans(text, [...spans, ...known]);
+  }
+
+  private collectSpans(text: string, deadline: number, field?: string): Span[] {
     const spans: Span[] = [];
-    if (this.config.secrets) {
+    if (this.config.secrets || this.config.organization) {
       const lower = text.toLowerCase();
       for (const rule of privacyRules) {
         collectRuleSpans(text, lower, rule, spans);
@@ -441,8 +465,15 @@ export class PrivacyMasker {
       }
     }
 
-    spans.push(...known);
-    return this.maskSpans(text, spans);
+    return spans.filter((span) => {
+      if (this.config.organization && !span.action && span.kind !== "TERM") {
+        const personalBlock = this.config.secrets && this.actions[span.kind] === "block" &&
+          !this.allow.has(span.value);
+        span.action = personalBlock ? "block" : this.config.organization.credentials;
+        return true;
+      }
+      return !this.allow.has(span.value);
+    });
   }
 
   private findNonExemptWordAt(text: string, start: number): string | undefined {
@@ -460,7 +491,6 @@ export class PrivacyMasker {
     const masks: Span[] = [];
     const hits: PrivacyMaskHit[] = [];
     for (const span of spans) {
-      if (this.allow.has(span.value)) continue;
       const action = span.action ?? this.actions[span.kind] ?? "mask";
       if (action === "mask") {
         masks.push(span);

@@ -68,6 +68,14 @@ export const errorCatalog = {
   WEB_SEARCH_RATE_LIMITED: { message_key: "errors.webSearch.rateLimited", http_status: 429, messages: { "zh-CN": "搜索请求过于频繁，请稍后重试。", "en-US": "Too many search requests. Try again later." } },
   WEB_SEARCH_RESPONSE_INVALID: { message_key: "errors.webSearch.responseInvalid", http_status: 502, messages: { "zh-CN": "搜索服务返回的结果无法使用，请联系管理员。", "en-US": "The search service returned unusable results. Contact an administrator." } },
   WEB_SEARCH_TIMEOUT: { message_key: "errors.webSearch.timeout", http_status: 504, messages: { "zh-CN": "搜索超时，请稍后重试。", "en-US": "The search timed out. Try again later." } },
+  DATA_PROTECTION_BLOCKED: {
+    message_key: "errors.privacyMasking.blocked",
+    http_status: 403,
+    messages: {
+      "zh-CN": "组织的数据安全设置阻止了此操作。请检查发送内容和相关权限，或联系管理员。",
+      "en-US": "Your organization’s data security settings blocked this action. Check the content and your permissions or contact an administrator.",
+    },
+  },
   PRIVACY_MASKING_SETTINGS_UNAVAILABLE: {
     message_key: "errors.privacyMasking.unavailable",
     http_status: 503,
