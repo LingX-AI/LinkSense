@@ -875,6 +875,17 @@ describe("conversation voice input", () => {
     expect(screen.getByRole("option", { name: /MCP 状态/ })).toBeVisible()
   })
 
+  it("omits the plugin command in Plan while keeping Skill guidance", async () => {
+    const interaction = userEvent.setup()
+    renderStatefulComposer({ planMode: true })
+    await interaction.type(
+      screen.getByRole("textbox", { name: "任务输入框" }),
+      "/"
+    )
+    expect(screen.queryByRole("option", { name: /插件列表/ })).toBeNull()
+    expect(screen.getByRole("option", { name: /Skill 列表/ })).toBeVisible()
+  })
+
   it("opens the Add menu when @ is entered after a text boundary", async () => {
     const interaction = userEvent.setup()
     const onRetryCapabilities = vi.fn()

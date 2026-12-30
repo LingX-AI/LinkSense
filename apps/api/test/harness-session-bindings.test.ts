@@ -35,6 +35,8 @@ type ConversationRow = {
 };
 type TurnRow = {
   id: string;
+  taskKind: string;
+  collaborationMode: string;
   conversationId: string;
   submittedBy: string;
   status: string;
@@ -51,6 +53,8 @@ type TurnRow = {
 };
 type IntentRow = {
   projectionTurnId: string;
+  taskKind: string;
+  collaborationMode: string;
   ownerId: string;
   conversationId: string;
   runtimeGeneration: string;
@@ -260,6 +264,7 @@ class FakePrisma {
 
   addTurn(overrides: Partial<TurnRow> = {}): TurnRow {
     const row: TurnRow = {
+      taskKind: "turn", collaborationMode: "plan",
       id: TURN_ONE,
       conversationId: CONVERSATION_ID,
       submittedBy: OWNER_ID,
@@ -282,6 +287,7 @@ class FakePrisma {
 
   addIntent(overrides: Partial<IntentRow> = {}): IntentRow {
     const row: IntentRow = {
+      taskKind: "turn", collaborationMode: "plan",
       projectionTurnId: TURN_ONE,
       ownerId: OWNER_ID,
       conversationId: CONVERSATION_ID,
@@ -1243,6 +1249,7 @@ describe("HarnessSessionBindingService.recover", () => {
     expect(resolveHarnessSessionRecoveryRuntime).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ id: CONVERSATION_ID, ownerId: OWNER_ID }),
       {
+        taskKind: "turn", collaborationMode: "plan",
         model: input.model, reasoningEffort: input.reasoningEffort,
         capabilityGeneration: "a".repeat(64), capabilitiesJson: [],
         mcpGeneration: "b".repeat(64), mcpServersJson: [],
@@ -1275,14 +1282,16 @@ describe("HarnessSessionBindingService.recover", () => {
     await expectAppError(() => changed.service.recover(input), "CONFLICT");
   });
 
-  it("withholds the runtime when the business turn settles during resolution", async () => {
-    const { db, runtime, service, resolveHarnessSessionRecoveryRuntime } = await activeBinding();
-    resolveHarnessSessionRecoveryRuntime.mockImplementationOnce(async () => {
-      db.addTurn({ status: "failed" });
-      return runtime;
-    });
-    await expectAppError(() => service.recover(input), "CONFLICT");
-  });
+  it.each([{ status: "failed" }, { collaborationMode: "default" }, { taskKind: "compact" }])(
+    "withholds credentials when the authorized turn changes during resolution (%o)", async (change) => {
+      const { db, runtime, service, resolveHarnessSessionRecoveryRuntime } = await activeBinding();
+      resolveHarnessSessionRecoveryRuntime.mockImplementationOnce(async () => {
+        db.addTurn(change);
+        return runtime;
+      });
+      await expectAppError(() => service.recover(input), "CONFLICT");
+    },
+  );
 });
 
 describe("HarnessSessionBindingService.attach", () => {

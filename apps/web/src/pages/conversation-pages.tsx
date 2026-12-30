@@ -72,6 +72,8 @@ import {
   builtInCapabilityId,
   coreMcpServerKey,
   legacyLocalBrowserToolName,
+  priorityCapabilityIdsSchema,
+  uuidSchema,
   webSitePublicationMutationToolNames,
   type ConversationCollaborationMode,
   type ConversationUserInputResponse,
@@ -94,7 +96,10 @@ import {
   type ConversationInterruptTarget,
 } from "@/features/conversations/conversation-interrupt"
 import { useConversationPrewarm } from "@/features/conversations/use-conversation-prewarm"
-import { withRequiredConversationCapabilities } from "@/features/conversations/conversation-capability-selection"
+import {
+  canSelectConversationCapability,
+  withRequiredConversationCapabilities,
+} from "@/features/conversations/conversation-capability-selection"
 import { useConversationArchiveNotification } from "@/features/conversations/use-conversation-archive-notification"
 import {
   archivedConversationClearResultSchema,
@@ -380,6 +385,7 @@ const artifactPreviewLinkSchema = z.object({
   expires_at: z.string().datetime({ offset: true }),
 })
 const reconnectingConversationRefetchIntervalMs = 1_500
+const availableCapabilityPageSize = 200
 const newConversationPlaceholderId = "new"
 const emptyTaskReferences: { id: string; title: string }[] = []
 const goalClearResultSchema = z.strictObject({ cleared: z.boolean() })
@@ -634,7 +640,7 @@ function isMeaningfulComposerUploadFile(file: File) {
   return !isMeaninglessTemporaryUploadPath(webkitRelativePath || file.name)
 }
 
-function isDefinitiveKnowledgeBaseSelectionError(error: unknown) {
+function isDefinitiveSelectionError(error: unknown) {
   return (
     error instanceof ApiError &&
     (error.status === 403 || error.status === 404 || error.status === 410)
@@ -1080,7 +1086,6 @@ export function ConversationPage({
     : (conversationQuery.data?.ai_harness ?? DEFAULT_AI_HARNESS)
   const harnessCapabilities = aiHarnessCapabilities(activeHarness)
   const { nativeAppServer } = harnessCapabilities
-  const turnCapabilityIds = nativeAppServer ? selectedCapabilityIds : []
   const [visibleMessageIds, setVisibleMessageIds] = useState<string[]>([])
   const handleVisibleMessageChange = useCallback((ids: string[]) => {
     setVisibleMessageIds((previous) =>
@@ -1187,17 +1192,50 @@ export function ConversationPage({
   const canSelectConversationModel =
     !isApplicationConversation || applicationAllowsUserModelSelection
 
+  const capabilitiesAvailable =
+    (isNew || conversationQuery.isSuccess) &&
+    !isApplicationConversation &&
+    (nativeAppServer ||
+      (!embedded &&
+        !development &&
+        !sideChatReference &&
+        !conversationQuery.data?.application_development_role))
   const capabilityQuery = useQuery({
-    queryKey: ["capabilities", "available"],
+    queryKey: ["capabilities", "available", user?.id],
     queryFn: ({ signal }) =>
       apiRequest("/capabilities", {
         schema: paginatedSchema(capabilitySummarySchema),
-        query: { view: "available" },
+        query: { view: "available", limit: availableCapabilityPageSize },
         signal,
       }),
-    enabled:
-      isNew ||
-      (conversationQuery.isSuccess && !isManagedApplicationConversation),
+    enabled: capabilitiesAvailable,
+  })
+  // The list has a hard limit and no cursor. Older draft selections can
+  // move beyond the first page as other packages are updated.
+  const missingCapabilityIds = useMemo(() => {
+    const page = capabilityQuery.data?.items
+    if (
+      !capabilitiesAvailable ||
+      !page ||
+      page.length < availableCapabilityPageSize ||
+      !selectedCapabilityIds.length
+    )
+      return []
+    const listed = new Set(page.map(({ id }) => id))
+    const ids = selectedCapabilityIds.filter(
+      (id) => !listed.has(id) && uuidSchema.safeParse(id).success
+    )
+    return priorityCapabilityIdsSchema.safeParse(ids).data ?? []
+  }, [capabilitiesAvailable, capabilityQuery.data, selectedCapabilityIds])
+  const selectedCapabilityQueries = useQueries({
+    queries: missingCapabilityIds.map((id) => ({
+      queryKey: ["capabilities", "available", user?.id, id],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        apiRequest(`/capabilities/${id}`, {
+          schema: capabilitySummarySchema,
+          signal,
+        }),
+    })),
   })
 
   const modelPreferenceScope = isNew ? "new" : conversationId
@@ -1382,7 +1420,7 @@ export function ConversationPage({
       if (
         !knowledgeEnabled ||
         (detailQuery?.isError &&
-          isDefinitiveKnowledgeBaseSelectionError(detailQuery.error))
+          isDefinitiveSelectionError(detailQuery.error))
       ) {
         statuses[knowledgeBaseId] = "unavailable"
         continue
@@ -1629,6 +1667,64 @@ export function ConversationPage({
       ? newTaskCollaborationMode
       : (conversation?.collaboration_mode ?? "default")
   const planMode = collaborationMode === "plan"
+  const availableCapabilities = useMemo(() => {
+    if (!capabilitiesAvailable) return []
+    const page =
+      capabilityQuery.data?.items ?? conversation?.available_capabilities ?? []
+    if (!selectedCapabilityQueries.length) return page
+    const extras = selectedCapabilityQueries.flatMap(
+      ({ data, isError }, index) =>
+        !isError &&
+        data?.is_owner &&
+        data.id === missingCapabilityIds[index] &&
+        data.status === "active" &&
+        !data.personally_disabled &&
+        canSelectConversationCapability(data)
+          ? [data]
+          : []
+    )
+    return [...page, ...extras]
+  }, [
+    capabilitiesAvailable,
+    capabilityQuery.data,
+    conversation?.available_capabilities,
+    missingCapabilityIds,
+    selectedCapabilityQueries,
+  ])
+  const composerCapabilities = planMode
+    ? availableCapabilities.filter(({ type }) => type === "skill")
+    : availableCapabilities
+  // Drafts can outlive a permission change or a switch to Plan mode.
+  const turnCapabilityIds = capabilitiesAvailable
+    ? selectedCapabilityIds.filter(
+        (id) =>
+          requiredCapabilityIds.some((requiredId) => requiredId === id) ||
+          composerCapabilities.some(
+            (capability) =>
+              capability.id === id &&
+              capability.status === "active" &&
+              !capability.personally_disabled &&
+              canSelectConversationCapability(capability)
+          )
+      )
+    : []
+  const requiresCapabilityList =
+    capabilitiesAvailable &&
+    selectedCapabilityIds.length > requiredCapabilityIds.length &&
+    !capabilityQuery.data &&
+    !conversation?.available_capabilities
+  const capabilityVerificationFailed =
+    (requiresCapabilityList && capabilityQuery.isError) ||
+    selectedCapabilityQueries.some(
+      (query) => query.isError && !isDefinitiveSelectionError(query.error)
+    )
+  const capabilityDetailsLoading = selectedCapabilityQueries.some(
+    (query) => query.isPending
+  )
+  const capabilitySelectionPending =
+    (requiresCapabilityList && capabilityQuery.isPending) ||
+    capabilityDetailsLoading ||
+    capabilityVerificationFailed
   const goalMode =
     goalModeAvailable &&
     goalModeState.conversationId === conversationId &&
@@ -2650,6 +2746,16 @@ export function ConversationPage({
         }
 
         const payload = event.payload as Record<string, unknown>
+        if (
+          event.type === "conversation.capability.attached" &&
+          payload.priority_requested === true &&
+          (payload.status === "failed" || payload.status === "disabled")
+        ) {
+          notify.warning(
+            t("conversation.pendingBlockCodes.priority_capability_unavailable"),
+            { id: `priority-capability-unavailable-${event.turn_id ?? event.id}` }
+          )
+        }
         if (event.type === "conversation.title.updated") {
           const title = typeof payload.title === "string" ? payload.title : null
           if (
@@ -3813,11 +3919,7 @@ export function ConversationPage({
         (await stableOperationId(turnSubmitOperationRef, operation))
       assertConversationCreationSessionCurrent(creationOrigin)
       const selectedCapabilities = new Map(
-        (
-          capabilityQuery.data?.items ??
-          conversation?.available_capabilities ??
-          []
-        ).map((capability) => [capability.id, capability])
+        availableCapabilities.map((capability) => [capability.id, capability])
       )
       setPendingTurnSubmission((current) => {
         const optimisticSubmission =
@@ -4290,11 +4392,7 @@ export function ConversationPage({
       })
       assertConversationCreationSessionCurrent(creationOrigin)
       const selectedCapabilities = new Map(
-        (
-          capabilityQuery.data?.items ??
-          conversation?.available_capabilities ??
-          []
-        ).map((capability) => [capability.id, capability])
+        availableCapabilities.map((capability) => [capability.id, capability])
       )
       setPendingTurnSubmission({
         conversationId: id,
@@ -4751,7 +4849,11 @@ export function ConversationPage({
     )
       return
     const submit: ApplicationAnnotationSubmit = async (input) => {
-      if (officeQuestionPending || knowledgeBaseSelectionPending)
+      if (
+        officeQuestionPending ||
+        knowledgeBaseSelectionPending ||
+        capabilitySelectionPending
+      )
         throw new Error("annotation_submission_busy")
       await submitOfficeQuestion(input)
     }
@@ -4768,6 +4870,7 @@ export function ConversationPage({
     isNew,
     officeQuestionPending,
     knowledgeBaseSelectionPending,
+    capabilitySelectionPending,
     submitOfficeQuestion,
   ])
 
@@ -5744,6 +5847,7 @@ export function ConversationPage({
   const submitComposer = (input: string, continuationKey?: string) => {
     if (
       defaultAgentSelectionRequired ||
+      capabilitySelectionPending ||
       applicationSubmissionSending ||
       applicationInteractionBlocked
     )
@@ -5804,11 +5908,7 @@ export function ConversationPage({
       const optimisticConversationId =
         conversationId ?? newConversationPlaceholderId
       const selectedCapabilities = new Map(
-        (
-          capabilityQuery.data?.items ??
-          conversation?.available_capabilities ??
-          []
-        ).map((capability) => [capability.id, capability])
+        availableCapabilities.map((capability) => [capability.id, capability])
       )
       const optimisticSubmission: PendingTurnSubmission = {
         conversationId: optimisticConversationId,
@@ -5887,7 +5987,7 @@ export function ConversationPage({
     if (runningMessageAction === "steer") {
       notify.info(
         t(
-          nativeAppServer
+          nativeAppServer || submission.capabilityIds.length > 0
             ? "conversation.steerFallbackQueued"
             : "conversation.steerTextOnlyQueued"
         ),
@@ -6276,10 +6376,6 @@ export function ConversationPage({
     !pendingOfficeQuestionProjected
       ? [...persistedPendingRequests, pendingOfficeQuestion.request]
       : persistedPendingRequests
-  const availableCapabilities =
-    capabilityQuery.data?.items ??
-    displayConversation.available_capabilities ??
-    []
   const openRenameDialog = () => {
     setRenameValue(displayConversation.title || t("conversation.untitled"))
     setRenameOpen(true)
@@ -7250,6 +7346,7 @@ export function ConversationPage({
           !displayGoal &&
           !displayGoalSynchronizing &&
           !attachmentOperationPending &&
+          !capabilitySelectionPending &&
           !sendMutation.isPending &&
           !sideChatReference &&
           attachments.length === 0 &&
@@ -7518,7 +7615,7 @@ export function ConversationPage({
           <ConversationDraftComposer
             ref={composerRef}
             textOnly={!nativeAppServer}
-            capabilitiesAvailable={nativeAppServer}
+            capabilitiesAvailable={capabilitiesAvailable}
             taskCommandsAvailable={
               (nativeAppServer || !embedded) &&
               defaultAgentSelected &&
@@ -7556,11 +7653,29 @@ export function ConversationPage({
             draft={composerValue}
             interactionBlocked={applicationInteractionBlocked}
             unavailableMessage={applicationUnavailableMessage}
-            submissionBlocked={defaultAgentSelectionRequired}
-            capabilities={availableCapabilities}
-            capabilitiesLoading={capabilityQuery.isLoading}
-            capabilitiesError={capabilityQuery.isError}
-            onRetryCapabilities={() => void capabilityQuery.refetch()}
+            submissionBlocked={
+              defaultAgentSelectionRequired || capabilitySelectionPending
+            }
+            submissionBlockedMessage={
+              capabilityVerificationFailed
+                ? t("conversation.capabilityUnavailable")
+                : undefined
+            }
+            capabilities={composerCapabilities}
+            capabilitiesLoading={
+              capabilityQuery.isLoading || capabilityDetailsLoading
+            }
+            capabilitiesError={
+              capabilityQuery.isError || capabilityVerificationFailed
+            }
+            onRetryCapabilities={() => {
+              if (!capabilitiesAvailable) return
+              void capabilityQuery.refetch()
+              for (const query of selectedCapabilityQueries) {
+                if (query.isError && !isDefinitiveSelectionError(query.error))
+                  void query.refetch()
+              }
+            }}
             selectedIds={turnCapabilityIds}
             requiredIds={nativeAppServer ? requiredCapabilityIds : undefined}
             onSelectedIdsChange={setSelectedCapabilityIds}

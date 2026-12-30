@@ -30,6 +30,7 @@ import type {
   CoreMcpToolModule,
 } from "./core-service-module.js"
 import { harnessPlanModules } from "../harness/plan-tools.js"
+import { capabilityCoreMcpModule } from "./core-services/capability-service.js"
 
 const collaborationModeSchema = z.enum(["default", "plan"])
 
@@ -102,7 +103,11 @@ export function createCoreMcpRegistry(
   const organizationMemoryEnabled = environment.LINKSENSE_ORGANIZATION_MEMORY_ENABLED === "true"
   const definitions = (mode === "plan" && harness
     ? harnessPlanModules
-    : [...coreMcpModuleRegistry, ...(input.extraModules ?? [])]
+    : [
+        ...coreMcpModuleRegistry,
+        ...(harness && environment.LINKSENSE_CAPABILITY_TOKEN ? [capabilityCoreMcpModule] : []),
+        ...(input.extraModules ?? []),
+      ]
   ).filter((definition) =>
     definition.modes.includes(mode) &&
     (organizationMemoryEnabled ||

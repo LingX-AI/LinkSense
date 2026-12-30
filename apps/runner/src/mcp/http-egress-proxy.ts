@@ -64,6 +64,18 @@ const RESERVED_INJECTED_HEADERS = new Set([
   "upgrade",
 ])
 
+export function validateMcpHeader(name: string, value: string, primaryAuth = false): void {
+  const normalized = name.toLowerCase()
+  if (
+    !headerNameSchema.safeParse(name).success ||
+    !value.trim() ||
+    !headerValueSchema.safeParse(value).success ||
+    (RESERVED_INJECTED_HEADERS.has(normalized) && !(primaryAuth && normalized === "authorization"))
+  ) {
+    throw new UserMcpProxyRequestError("DESTINATION_FORBIDDEN")
+  }
+}
+
 function isMcpRoutingHeader(name: string): boolean {
   return (
     name === "mcp-method" ||
@@ -78,7 +90,7 @@ export async function proxyUserMcpHttpRequest(
   request: FastifyRequest,
   reply: FastifyReply
 ): Promise<void> {
-  const url = validateTargetUrl(target.url)
+  const url = validateMcpTargetUrl(target.url)
   const headers: Record<string, string> = {}
   const routingHeaders = Object.keys(request.headers).filter(isMcpRoutingHeader)
   // Legacy credentials may use these names. Reserve the whole group only
@@ -108,11 +120,8 @@ export async function proxyUserMcpHttpRequest(
   const injectedNames = new Set<string>()
   for (const header of target.requestHeaders ?? []) {
     const normalizedName = header.name.toLowerCase()
+    validateMcpHeader(header.name, header.value)
     if (
-      !headerNameSchema.safeParse(header.name).success ||
-      header.value.length === 0 ||
-      !headerValueSchema.safeParse(header.value).success ||
-      RESERVED_INJECTED_HEADERS.has(normalizedName) ||
       conflictsWithRouting(normalizedName) ||
       normalizedName === primaryAuthHeader ||
       injectedNames.has(normalizedName)
@@ -212,7 +221,7 @@ function isInitializeRequest(value: unknown): boolean {
   )
 }
 
-function validateTargetUrl(value: string): URL {
+export function validateMcpTargetUrl(value: string): URL {
   let url: URL
   try {
     url = new URL(value)

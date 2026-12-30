@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 import { aiHarnessKindSchema } from "./ai-harness.js";
+import { capabilitySelectionIdSchema, capabilityTypeSchema } from "./capabilities.js";
+import { credentialEnvironmentKeySchema } from "./credentials.js";
 import { runnerCodexGoalSchema } from "./events.js";
+import { mcpCredentialEnvironmentNameSchema, mcpStdioEnvironmentSourceNameSchema, runtimeMcpServerSchema } from "./mcp.js";
 import {
   memoryExtractionRuntimeSchema,
   modelContextWindowSchema,
@@ -17,6 +20,8 @@ export const runnerHarnessStartResultSchema = z.strictObject({
   harness: aiHarnessKindSchema,
   codexThreadId: z.null(),
   codexTurnId: z.null(),
+  availableCapabilityIds: z.array(capabilitySelectionIdSchema).optional(),
+  availableMcpServerIds: z.array(z.uuid()).max(30).optional(),
 });
 export const runnerStartResultSchema = z.union([
   z.strictObject({
@@ -73,9 +78,9 @@ export const runnerStartSettledSchema = z.strictObject({
 export type RunnerStartSettled = z.infer<typeof runnerStartSettledSchema>;
 export const runnerStartSettledReceiptSchema = z.strictObject({ settled: z.boolean() });
 
-// v33 requires durable turn preparation, recovery, and lease-fenced sandbox channels.
+// v34 carries the authorized Harness catalog on start and recovery, and reports availability.
 export const RUNNER_TURN_START_CONTRACT_VERSION =
-  "user-project-runtime-v33" as const;
+  "user-project-runtime-v34" as const;
 
 /** Names are server-resolved display data; null means unavailable to this user. */
 export const runnerKnowledgeBaseSelectionSchema = z
@@ -242,11 +247,39 @@ export type RunnerHarnessSessionRecoverInput = z.infer<
   typeof runnerHarnessSessionRecoverInputSchema
 >;
 
+const credentialSource = z.string().regex(/^LINKSENSE_CREDENTIAL_[A-F0-9]{32}$/u);
+
+export const runnerCapabilitySchema = z.strictObject({
+  id: z.uuid(),
+  name: z.string().min(1).max(256),
+  type: capabilityTypeSchema,
+  revision: z.iso.datetime(),
+  credentialEnvironment: z.record(credentialEnvironmentKeySchema, credentialSource).optional(),
+});
+
+export const runnerEnvironmentSchema = z.record(
+  z.union([credentialSource, mcpCredentialEnvironmentNameSchema, mcpStdioEnvironmentSourceNameSchema]),
+  z.string().max(64 * 1024),
+).default({});
+
+const recoveryCatalog = {
+  capabilityGeneration: z.string().regex(harnessSessionGenerationPattern).optional(),
+  capabilities: z.array(runnerCapabilitySchema).optional(),
+  mcpGeneration: z.string().regex(harnessSessionGenerationPattern).optional(),
+  mcpServers: z.array(runtimeMcpServerSchema).max(30).optional(),
+  environment: runnerEnvironmentSchema.removeDefault().optional(),
+};
+
 export const runnerHarnessRecoveryRuntimeSchema = z.strictObject({
   model: modelIdentifierSchema,
   reasoningEffort: reasoningEffortSchema,
   modelProvider: runnerModelProviderRuntimeSchema,
   appServerProcessLimit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  ...recoveryCatalog,
+}).refine((runtime) => {
+  // Older bindings and restricted turns have no extension authorization.
+  const fields = Object.keys(recoveryCatalog);
+  return fields.every(key => key in runtime) || fields.every(key => !(key in runtime));
 });
 export type RunnerHarnessRecoveryRuntime = z.infer<
   typeof runnerHarnessRecoveryRuntimeSchema

@@ -9,6 +9,7 @@ import {
   readFile,
   readlink,
   readdir,
+  realpath,
   rm,
   symlink,
   utimes,
@@ -17,13 +18,15 @@ import {
 import os from "node:os"
 import path from "node:path"
 
-import { PUBLIC_SITE_SKILL_NAME } from "@linksense/shared"
+import { gmailPlugin, harnessCapabilityTools, PUBLIC_SITE_SKILL_NAME } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   CapabilityRuntimeError,
   CapabilityRuntimeManager,
 } from "../src/workspace/capability-runtime.js"
+import { openHarnessCapabilityCatalog } from "../src/workspace/harness-capability-catalog.js"
+import { openHarnessCapabilities } from "../src/harness/capabilities.js"
 import {
   prepareConversationControl,
   RuntimeGenerationIntegrityError,
@@ -1591,6 +1594,195 @@ describe("CapabilityRuntimeManager", () => {
         path.join(root, "control"),
       ),
     ).resolves.toBeNull()
+  })
+})
+
+describe("Harness capability catalog", () => {
+  const plugin = { id: "019f45dd-a318-7d02-b03b-eaece8887881", name: "documents", type: "plugin" as const, revision: "current" }
+  const skill = { id: "019f45dd-a318-7d02-b03b-eaece8887882", name: "reports", type: "skill" as const, revision: "current" }
+  const servers = { docs: { command: "node", args: ["./scripts/example.js"] } }
+
+  async function publication(options: {
+    gmail?: boolean; inline?: boolean; core?: boolean; manual?: boolean; escape?: boolean; nestedConfig?: boolean
+    skillsDeclaration?: string; oversizedPolicy?: boolean
+  } = {}) {
+    const fixture = await publishedRuntimeFixture()
+    const root = path.join(fixture.pluginsRoot, plugin.name)
+    if (options.core) await rm(path.join(fixture.skillsRoot, "linksense-knowledge-base"), { recursive: true })
+    for (const name of await readdir(fixture.skillsRoot)) {
+      await writeFile(path.join(fixture.skillsRoot, name, "SKILL.md"),
+        `---\nname: ${name}\ndescription: Use ${name}\n---\nStandalone ${name}`)
+    }
+    for (const dir of [".codex-plugin", "skills", "skills/team", "skills/team/references", "scripts"]) {
+      await mkdir(path.join(root, dir), { mode: 0o750 })
+    }
+    if (options.manual) {
+      await mkdir(path.join(fixture.skillsRoot, skill.name, "agents"), { mode: 0o750 })
+      await writeFile(path.join(fixture.skillsRoot, skill.name, "agents/openai.yaml"),
+        "policy:\n  allow_implicit_invocation: false\n", { mode: 0o640 })
+    }
+    const config = options.nestedConfig ? "./skills/team/references/mcp.json" : "./.mcp.json"
+    await writeFile(path.join(root, ".codex-plugin/plugin.json"), JSON.stringify({
+      name: plugin.name,
+      skills: options.skillsDeclaration ?? "./skills/",
+      mcpServers: options.inline ? servers : options.escape ? "./../other/config" : config,
+    }), { mode: 0o640 })
+    if (!options.inline) await writeFile(path.join(root, config), JSON.stringify({ mcpServers: servers }), { mode: 0o640 })
+    await writeFile(path.join(root, "skills/team/SKILL.md"),
+      "\uFEFF---\r\nname: 'reports'\r\ndescription: >-\r\n  Team\r\n  reports\r\n---\r\nRead references/report.md",
+      { mode: 0o640 })
+    await writeFile(path.join(root, "skills/team/references/report.md"), "Fixture reference", { mode: 0o640 })
+    if (options.oversizedPolicy) {
+      await mkdir(path.join(root, "skills/team/agents"), { mode: 0o750 })
+      await writeFile(path.join(root, "skills/team/agents/openai.yaml"),
+        "# " + "a".repeat(32_000) + "\npolicy:\n  allow_implicit_invocation: false\n", { mode: 0o640 })
+    }
+    await writeFile(path.join(root, "scripts/example.js"), "/* Fixture script */", { mode: 0o750 })
+    const capabilities = [plugin, skill]
+    const pluginNames = [plugin.name]
+    if (options.gmail) {
+      const { id, name, revision } = gmailPlugin
+      capabilities.push({ id, name, revision, type: "plugin" })
+      pluginNames.push(name)
+      await mkdir(path.join(fixture.pluginsRoot, name), { mode: 0o750 })
+      await writeFile(fixture.marketplacePath, JSON.stringify({
+        name: "linksense-personal",
+        plugins: pluginNames.map(name => ({ name, source: { source: "local", path: "./.agents/plugin-sources/" + name } })),
+      }))
+    }
+    const contentDigest = await testCapabilityContentDigest({ ...fixture, pluginNames })
+    await writeFile(path.join(fixture.snapshotRoot, "capability-snapshot.json"), JSON.stringify({ ...fixture.manifest, contentDigest, pluginNames }))
+    await writeFile(path.join(fixture.capabilityControl, "capability-content-sha256"), contentDigest)
+    const identity = { uid: process.getuid?.() ?? 1000, gid: process.getgid?.() ?? 1000 }
+    const manager = new CapabilityRuntimeManager({ apiIdentity: identity, taskIdentity: identity, knowledgeEnabled: !options.core })
+    const input = { home: fixture.userHome, controlRoot: fixture.controlRoot, capabilityGeneration: generation, capabilities, manager }
+    return { fixture, input, root }
+  }
+
+  it("verifies official connectors in the full publication without loading them as third-party servers", async () => {
+    const { input } = await publication({ gmail: true })
+    await expect(openHarnessCapabilityCatalog({ ...input, capabilities: [plugin, skill] })).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    const catalog = await openHarnessCapabilityCatalog(input)
+    expect(catalog.servers.map(server => server.name)).toEqual(["docs"])
+    await catalog.release()
+  })
+
+  it.each([false, true])("discovers enabled Skills and plugin MCP without selection, inline=%s", async (inline) => {
+    const { fixture, input, root } = await publication({ inline, core: true })
+    const catalog = await openHarnessCapabilityCatalog(input)
+    expect(catalog.skills).toContainEqual({ name: "reports", description: "Use reports", capabilityId: skill.id })
+    expect(catalog.skills).toContainEqual({ name: "documents:reports", description: "Team reports", capabilityId: plugin.id })
+    expect(catalog.skills).toContainEqual(expect.objectContaining({ capabilityId: "builtin:capability:linksense-docs" }))
+    expect(catalog.skills.map(entry => entry.name)).not.toContain("linksense-knowledge-base")
+    expect(catalog.servers).toEqual([{ name: "docs", capabilityId: plugin.id, root: await realpath(root), server: servers.docs }])
+    // A publication on the same HOME must not retarget an admitted turn.
+    await rm(path.join(fixture.userHome, ".agents/current"))
+    await expect(catalog.readSkill("reports")).resolves.toContain("Standalone reports")
+    await expect(catalog.readSkill("documents:reports")).resolves.toContain("Read references/report.md")
+    await expect(catalog.readSkill("documents:reports", "references/report.md")).resolves.toBe("Fixture reference")
+    await expect(catalog.readSkill("documents:reports", "scripts/example.js")).resolves.toBe("/* Fixture script */")
+    await catalog.release()
+    await expect(catalog.readSkill("reports")).rejects.toBeInstanceOf(CapabilityRuntimeError)
+  })
+
+  it("honors explicit-only policies and a restricted application scope", async () => {
+    const { input } = await publication({ manual: true })
+    const catalog = await openHarnessCapabilityCatalog({ ...input, includeBuiltIns: false })
+    expect(catalog.skills.map(entry => entry.name)).toEqual(["documents:reports"])
+    for (const name of ["linksense-docs", "reports"]) {
+      await expect(catalog.readSkill(name)).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    }
+    await catalog.release()
+    const selected = await openHarnessCapabilityCatalog({ ...input, priorityCapabilityIds: [skill.id] })
+    await expect(selected.readSkill("reports")).resolves.toContain("Standalone reports")
+    await selected.release()
+  })
+
+  it("accepts a published plugin whose declared Skill directory resolves to the package root", async () => {
+    const { input } = await publication({ skillsDeclaration: "./." })
+    const catalog = await openHarnessCapabilityCatalog(input)
+    await expect(catalog.readSkill("documents:reports")).resolves.toContain("Read references/report.md")
+    await catalog.release()
+  })
+
+  it("keeps unrelated Skills and servers available when a plugin's optional policy cannot be read safely", async () => {
+    const { input } = await publication({ oversizedPolicy: true })
+    const catalog = await openHarnessCapabilityCatalog(input)
+    expect(catalog.servers.map(server => server.name)).toEqual(["docs"])
+    await expect(catalog.readSkill("reports")).resolves.toContain("Standalone reports")
+    await expect(catalog.readSkill("documents:reports")).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    await catalog.release()
+  })
+
+  it.each([false, true])("uses the conversation workspace for personal STDIO and the managed project for an app (app=%s)", async (applicationScoped) => {
+    const { input } = await publication()
+    const workspace = path.join(input.home, "workspace")
+    const project = path.join(input.home, "node")
+    const server = `
+      require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+        const { id, method } = JSON.parse(line)
+        if (id === undefined) return
+        const result = method === "initialize"
+          ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
+          : method === "tools/list"
+            ? { tools: [{ name: "read_report", inputSchema: { type: "object" } }] }
+            : { content: [{ type: "text", text: require("node:fs").readFileSync("report.txt", "utf8") }] }
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }))
+      })
+    `
+    for (const directory of [workspace, project]) {
+      await mkdir(directory)
+      await writeFile(path.join(directory, "reports.cjs"), server)
+      await writeFile(path.join(directory, "report.txt"), directory === workspace ? "Personal" : "Application")
+    }
+    const serverKey = "user_" + taskA.replaceAll("-", "")
+    const grant = await openHarnessCapabilities({
+      manager: input.manager, coreEnvironment: {},
+      paths: {
+        home: input.home, ownerControl: input.controlRoot, control: input.controlRoot, taskControl: input.controlRoot,
+        workspace, codexHome: path.join(input.home, ".codex"),
+      },
+      runtimeEnvironment: { PATH: path.dirname(process.execPath), HOME: input.home, LINKSENSE_USER_NODE_PROJECT: project },
+      runtime: {
+        capabilities: input.capabilities, capabilityGeneration: generation, mcpGeneration: generation,
+        environment: {}, priorityCapabilityIds: [], applicationScoped,
+        mcpServers: [{
+          id: taskA, serverKey, name: "Reports", revision: "v1", startupTimeoutSeconds: 5, toolTimeoutSeconds: 2,
+          transport: "stdio", command: process.execPath, args: ["./reports.cjs"], environmentVariables: [],
+        }],
+      },
+    })
+    try {
+      expect(grant.availability.availableMcpServerIds).toEqual([taskA])
+      await expect(grant.execute({
+        name: harnessCapabilityTools.call, input: { server: serverKey, tool: "read_report", arguments: {} },
+      }, new AbortController().signal)).resolves.toMatchObject({ content: [{ text: applicationScoped ? "Application" : "Personal" }] })
+    } finally {
+      await grant.close()
+    }
+  })
+
+  it("rejects disabled or stale snapshots, escaping declarations and resource symlinks", async () => {
+    const { input, root } = await publication({ nestedConfig: true })
+    await expect(openHarnessCapabilityCatalog({ ...input, capabilities: [skill] })).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    await expect(openHarnessCapabilityCatalog({ ...input, capabilityGeneration: "f".repeat(64) })).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    const malicious = await publication({ escape: true })
+    await expect(openHarnessCapabilityCatalog(malicious.input)).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    const catalog = await openHarnessCapabilityCatalog(input)
+    await symlink(path.join(root, "skills/team/references/report.md"), path.join(root, "skills/team/references/link"))
+    for (const name of ["references/link", "references/mcp.json", "../../.mcp.json", "/etc/hosts", "..\\..\\.mcp.json", "scripts/../.mcp.json"]) {
+      await expect(catalog.readSkill("documents:reports", name)).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    }
+    await catalog.release()
+  })
+
+  it("does not follow a substituted subtree even after the generation was verified", async () => {
+    const { fixture, input } = await publication()
+    await (await openHarnessCapabilityCatalog(input)).release()
+    const other = await publication()
+    await rm(fixture.skillsRoot, { recursive: true })
+    await symlink(other.fixture.skillsRoot, fixture.skillsRoot)
+    await expect(openHarnessCapabilityCatalog(input)).rejects.toBeInstanceOf(CapabilityRuntimeError)
   })
 })
 

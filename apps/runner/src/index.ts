@@ -419,6 +419,11 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   // Pi and DSH runtimes authorize their own turns' core tool requests; the
   // array is filled below once the runtimes exist and read on every request.
   const additionalCoreToolAuthorizers: CoreToolTurnAuthorizer[] = []
+  const capabilityRuntimeManager = new CapabilityRuntimeManager({
+    ...(isHostWorker ? { apiIdentity: currentProcessIdentity, taskIdentity: currentProcessIdentity } : {}),
+    managedBrowserEnabled,
+    knowledgeEnabled: config.LINKSENSE_EDITION !== "core",
+  })
   const pool = new AppServerProcessPool({
     command: config.CODEX_BIN,
     processLimit: config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
@@ -427,15 +432,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     globalFeatureOverrides,
     workspaceManager,
     modelGateway,
-    capabilityRuntimeManager: new CapabilityRuntimeManager(
-      isHostWorker
-        ? {
-            apiIdentity: currentProcessIdentity,
-            taskIdentity: currentProcessIdentity,
-            managedBrowserEnabled,
-          }
-        : { managedBrowserEnabled },
-    ),
+    capabilityRuntimeManager,
     eventSink,
     logger,
     mcpCommand: process.execPath,
@@ -502,6 +499,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
         config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS,
       ),
       reserveProcessSlot: (limit) => pool.reserveHarnessProcessSlot(limit),
+      capabilityRuntimeManager,
       workspaceManager,
       runtimeEnvironmentForOwner: async (ownerId) =>
         (await ensureUserRuntime(ownerId)).environment,

@@ -53,7 +53,7 @@ import {
 import type { LinkSenseRedis } from "../../adapters/redis.js";
 import { lockOwnedProject } from "../projects/repository.js";
 import { assertProjectTasksIdle } from "../projects/runtime-state.js";
-import { AppError } from "../../lib/errors.js";
+import { AppError, RecoveryCatalogChangedError } from "../../lib/errors.js";
 import { translateBackend } from "../../lib/i18n.js";
 import { normalizeLocale } from "../../lib/locale.js";
 import { truncateConversationTitle } from "../../lib/conversation-title.js";
@@ -113,6 +113,7 @@ import {
   reasoningEffortSchema,
   runnerHarnessRecoveryRuntimeSchema,
   type RunnerHarnessRecoveryRuntime,
+  runtimeMcpCredentialSources,
   runtimeMcpServerSchema,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
@@ -280,6 +281,7 @@ export interface ConversationPreflight {
     capabilities: PersistedTurnCapability[];
     mcpServers?: RuntimeMcpServer[];
     applicationId?: string;
+    publishedCapabilities?: PublishedCapability[];
   }): Promise<{
     environment?: Record<string, string>;
   }>;
@@ -328,6 +330,21 @@ function projectRunnerCapabilities(
       ...(credentialEnvironment ? { credentialEnvironment } : {}),
     }),
   );
+}
+
+function runnerCatalog(
+  capabilities: PersistedTurnCapability[],
+  mcpServers: RuntimeMcpServer[],
+  environment: Record<string, string>,
+): Pick<RunnerStartInput, "capabilities" | "mcpServers" | "environment"> {
+  // Forward only credential slots referenced by this exact authorization.
+  const sources = new Set(capabilities.flatMap(capability => Object.values(capability.credentialEnvironment ?? {})));
+  for (const source of mcpServers.flatMap(runtimeMcpCredentialSources)) sources.add(source);
+  return {
+    capabilities: projectRunnerCapabilities(capabilities),
+    mcpServers,
+    environment: Object.fromEntries(Object.entries(environment).filter(([name]) => sources.has(name))),
+  };
 }
 
 export interface RuntimeCleanupScheduler {
@@ -571,6 +588,7 @@ const turnStartIntentRegenerationSchema = z.strictObject({
   codexThreadId: z.string().min(1),
   codexTurnId: z.string().min(1),
 });
+const taskKindSchema = z.enum(["turn", "goal", "compact"]);
 const turnStartIntentSchema = z.strictObject({
   aiHarness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
   projectionTurnId: z.uuid(),
@@ -607,8 +625,7 @@ const turnStartIntentSchema = z.strictObject({
     .transform((value) => value ?? null),
   developmentInstructions: z.string().min(1).max(20_000).nullable(),
   inputText: z.string(),
-  taskKind: z
-    .enum(["turn", "goal", "compact"])
+  taskKind: taskKindSchema
     .nullish()
     .transform((value) => value ?? "turn"),
   collaborationMode: conversationCollaborationModeSchema
@@ -719,6 +736,8 @@ export type PersistedTurnCapability = z.infer<
 >;
 const persistedTurnRecoveryStateSchema = z.strictObject({
   conversationId: z.uuid().optional(),
+  collaborationMode: conversationCollaborationModeSchema.optional(),
+  taskKind: taskKindSchema.optional(),
   capabilityGeneration: z.string().regex(/^[a-f0-9]{64}$/u),
   capabilitiesJson: z.array(persistedTurnCapabilitySchema),
   mcpGeneration: z
@@ -735,6 +754,8 @@ const persistedTurnRecoveryStateSchema = z.strictObject({
 });
 type PersistedTurnRecoveryInput = {
   conversationId?: unknown;
+  collaborationMode?: unknown;
+  taskKind?: unknown;
   capabilityGeneration: unknown;
   capabilitiesJson: unknown;
   mcpGeneration?: unknown;
@@ -1230,7 +1251,7 @@ export class ConversationService {
   async resolveHarnessSessionRecoveryRuntime(
     conversation: Pick<Conversation,
       "id" | "ownerId" | "applicationId" | "applicationChannel" |
-      "applicationVersionId" | "interactiveApplicationPackageId"
+      "applicationVersionId" | "interactiveApplicationPackageId" | "workspaceRelPath"
     >,
     persistedState: PersistedTurnRecoveryInput,
     harness: AiHarnessKind,
@@ -1240,30 +1261,18 @@ export class ConversationService {
       throw new AppError("CONFLICT");
     }
     const {
-      capabilitiesJson, mcpServersJson, model, reasoningEffort,
+      capabilitiesJson, capabilityGeneration, mcpServersJson, mcpGeneration, model, reasoningEffort,
+      taskKind, collaborationMode,
     } = parsed.data;
-    const { id, ownerId, applicationId } = conversation;
+    const { id, ownerId } = conversation;
     return this.withActiveUserRuntimeLease(ownerId, async () => {
-      if (applicationId) {
-        const application = await this.applicationRuntimeForConversation(
-          ownerId, applicationId, conversation.applicationChannel,
-        );
-        if (
-          !application ||
-          application.applicationVersionId === null ||
-          application.applicationVersionId !== conversation.applicationVersionId ||
-          application.interactivePackageId !== conversation.interactiveApplicationPackageId
-        ) {
-          throw new AppError("CONFLICT");
-        }
-      }
-
-      await this.preflight.resolveStartIntentRecovery({
+      const application = await this.authorizeRecoveryCatalog(conversation, capabilitiesJson, mcpServersJson);
+      const { environment } = await this.preflight.resolveStartIntentRecovery({
         userId: ownerId,
         conversationId: id,
         capabilities: capabilitiesJson,
         mcpServers: mcpServersJson,
-        ...(applicationId ? { applicationId } : {}),
+        ...application,
       });
       const modelRuntime = await this.modelRuntimeForSelection(
         ownerId, id, model, reasoningEffort, "persisted", harness,
@@ -1277,10 +1286,44 @@ export class ConversationService {
       const runtime = runnerHarnessRecoveryRuntimeSchema.safeParse({
         model, reasoningEffort, modelProvider,
         appServerProcessLimit: concurrency.runner_app_server_process_limit,
+        ...(collaborationMode === "default" && (taskKind === "turn" || taskKind === "goal") ? {
+          capabilityGeneration, mcpGeneration,
+          ...runnerCatalog(capabilitiesJson, mcpServersJson, environment ?? {}),
+        } : {}),
       });
       if (!runtime.success) throw new AppError("RUNNER_UNAVAILABLE");
       return runtime.data;
     });
+  }
+
+  private async authorizeRecoveryCatalog(
+    conversation: Pick<Conversation,
+      "ownerId" | "applicationId" | "applicationChannel" | "applicationVersionId" | "interactiveApplicationPackageId" | "workspaceRelPath"
+    >,
+    capabilities: PersistedTurnCapability[],
+    mcpServers: RuntimeMcpServer[],
+  ): Promise<{ applicationId?: string; publishedCapabilities?: PublishedCapability[] }> {
+    const { ownerId, applicationId } = conversation;
+    const application = await this.applicationRuntimeForConversation(ownerId, applicationId, conversation.applicationChannel);
+    if (
+      capabilities.some(capability =>
+        (capability.sourceOwnerId ?? ownerId) !== (application?.applicationOwnerId ?? ownerId)
+      ) ||
+      (application && (
+        !runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath).serviceSessionId ||
+        application.applicationVersionId === null ||
+        application.applicationVersionId !== conversation.applicationVersionId ||
+        application.interactivePackageId !== conversation.interactiveApplicationPackageId ||
+        capabilities.some(capability => !application.publishedCapabilities.some(snapshot =>
+          snapshot.id === capability.id && snapshot.type === capability.type &&
+          snapshot.name === capability.name && snapshot.revision === capability.revision
+        )) ||
+        mcpServers.some(({ id }) => !application.mcpServerIds.includes(id))
+      ))
+    ) throw new RecoveryCatalogChangedError();
+    return application
+      ? { applicationId: application.applicationId, publishedCapabilities: application.publishedCapabilities }
+      : {};
   }
 
   async resolveRecoveryRuntime(
@@ -1723,6 +1766,9 @@ export class ConversationService {
           runtimeGeneration: true,
           applicationId: true,
           applicationChannel: true,
+          applicationVersionId: true,
+          interactiveApplicationPackageId: true,
+          workspaceRelPath: true,
         },
       }),
       executionPrincipalStatus(this.prisma, intent.ownerId),
@@ -1757,15 +1803,16 @@ export class ConversationService {
     >;
     let modelRuntime: ResolvedModelRuntime;
     try {
+      const application = await this.authorizeRecoveryCatalog(
+        { ...conversation, ownerId: intent.ownerId }, intent.capabilitiesJson, intent.mcpServersJson,
+      );
       const resolved = await Promise.all([
         this.preflight.resolveStartIntentRecovery({
           userId: intent.ownerId,
           conversationId: intent.conversationId,
           capabilities: intent.capabilitiesJson,
           mcpServers: intent.mcpServersJson,
-          ...(intent.applicationId
-            ? { applicationId: intent.applicationId }
-            : {}),
+          ...application,
         }),
         this.modelRuntimeForIntent(intent),
       ]);
@@ -1785,8 +1832,7 @@ export class ConversationService {
     return this.runner.acceptStartTurn(
       buildRunnerStartInputFromIntent(
         intent,
-        conversation.codexThreadId,
-        intent.capabilitiesJson,
+        intent.applicationId ? runtimePlacementForWorkspace(intent.ownerId, conversation.workspaceRelPath).serviceSessionId : undefined,
         recovery.environment ?? {},
         modelRuntime,
         modelTransitionSource,
@@ -6945,6 +6991,15 @@ export class ConversationService {
     intent: TurnStartIntent,
   ): Promise<StartedRunnerTurn> {
     if (intent.codexThreadId === null && intent.codexTurnId === null) {
+      // A crash between accepting a start and committing the projection must
+      // not turn the full preflight snapshot into a discovery receipt.
+      if (intent.capabilitiesJson.length || intent.mcpServersJson.length || intent.priorityCapabilityIdsJson.length) {
+        const operation = await this.runner.inspectStartOperation(
+          intent.conversationId, intent.projectionTurnId, intent.ownerId,
+        );
+        assertMatchingStartOperation(intent, operation);
+        if (operation?.status === "succeeded" && "harness" in operation.result) return operation.result;
+      }
       return { harness: intent.aiHarness, codexThreadId: null, codexTurnId: null };
     }
     if (intent.aiHarness !== "codex" || !intent.codexThreadId || !intent.codexTurnId) {
@@ -7001,15 +7056,21 @@ export class ConversationService {
     const startedGoal = goalSnapshotForStart(intent, startedTurn);
     const isCompact = intent.taskKind === "compact";
     const projection = await this.prisma.$transaction(async (tx) => {
-      const bound = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM conversations
+      const bound = await tx.$queryRaw<Array<{ id: string; workspaceRelPath: string }>>`
+        SELECT id, workspace_rel_path AS "workspaceRelPath" FROM conversations
         WHERE id = ${intent.conversationId}::uuid
           AND owner_id = ${intent.ownerId}::uuid
           AND runtime_generation = ${intent.runtimeGeneration}::uuid
           AND ai_harness = ${intent.aiHarness}
         FOR NO KEY UPDATE
       `;
-      if (bound.length !== 1) throw new AppError("CONFLICT");
+      if (bound.length !== 1 || !bound[0]) throw new AppError("CONFLICT");
+      // Earlier intents can contain a personal snapshot even though application
+      // instructions had no access to that catalog on an unisolated workspace.
+      const isolated = !intent.applicationId ||
+        !!runtimePlacementForWorkspace(intent.ownerId, bound[0].workspaceRelPath).serviceSessionId;
+      const attachedCapabilities = isCompact || !isolated ? [] : attachedCapabilitiesForStartIntent(intent, startedTurn);
+      const active = attachedCapabilities.filter(item => item.status === "active");
       const claimed = await tx.conversationTurnStartIntent.updateMany({
         where: {
           projectionTurnId: intent.projectionTurnId,
@@ -7055,7 +7116,7 @@ export class ConversationService {
             await recordSelectedSkillUsageActivity(tx, intent, {
               id: existing.id,
               startedAt: existing.startedAt,
-            });
+            }, active);
           }
           return { created: existing, attachedEvents: [] };
         }
@@ -7151,9 +7212,9 @@ export class ConversationService {
             : null,
           knowledgeBaseIdsJson: intent.knowledgeBaseIdsJson,
           capabilityGeneration: intent.capabilityGeneration,
-          capabilitiesJson: intent.capabilitiesJson,
+          capabilitiesJson: isolated ? intent.capabilitiesJson : [],
           mcpGeneration: intent.mcpGeneration,
-          mcpServersJson: intent.mcpServersJson,
+          mcpServersJson: isolated ? intent.mcpServersJson : [],
           model: intent.model,
           reasoningEffort: intent.reasoningEffort,
           startedAt: intent.createdAt,
@@ -7197,7 +7258,7 @@ export class ConversationService {
       }
       await recordTurnStartedActivity(tx, created);
       if (!isCompact) {
-        await recordSelectedSkillUsageActivity(tx, intent, created);
+        await recordSelectedSkillUsageActivity(tx, intent, created, active);
       }
       if (!isCompact && intent.model) {
         await tx.conversation.updateMany({
@@ -7220,9 +7281,6 @@ export class ConversationService {
           ),
         });
       }
-      const attachedCapabilities = isCompact
-        ? []
-        : attachedCapabilitiesForStartIntent(intent);
       const attachedEvents: TurnStartProjectionResult["attachedEvents"] = [];
       const publishRunning = managedGoal || (isCompact && intent.aiHarness === "pi");
       let eventSequence =
@@ -7270,7 +7328,7 @@ export class ConversationService {
               ),
               name: capability.name,
               source_type: capability.sourceType,
-              status: "active",
+              status: capability.status,
             },
             sseEventId: `${intent.conversationId}:${eventSequence}`,
           },
@@ -7490,6 +7548,7 @@ export class ConversationService {
       });
       const credentialUsedAt = new Date();
       for (const receipt of intent.credentialUsageReceiptsJson) {
+        if (!active.some(capability => capability.id === receipt.capabilityId)) continue;
         for (const credentialId of receipt.credentialIds) {
           await tx.credential.updateMany({
             where: { id: credentialId },
@@ -7510,6 +7569,8 @@ export class ConversationService {
         }
       }
       for (const receipt of intent.mcpCredentialUsageReceiptsJson) {
+        if (!isolated || intent.collaborationMode !== "default" || isCompact ||
+            ("harness" in startedTurn && !startedTurn.availableMcpServerIds?.includes(receipt.serverId))) continue;
         await tx.mcpServer.updateMany({
           where: {
             id: receipt.serverId,
@@ -8342,17 +8403,19 @@ export class ConversationService {
         throw new AppError("CONFLICT");
       }
 
+      const placement = runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath);
       let runtime: { runtimeGeneration: string; agentsTemplateVersion: string | null };
       let resolved: Awaited<ReturnType<ConversationPreflight["resolve"]>> | null;
       let modelRuntime: ResolvedModelRuntime;
       try {
-      const placement = runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath);
-      const authorizationPromise = this.preflight.resolve({
-        userId: ownerId,
-        conversationId,
-        priorityCapabilityIds: input.priorityCapabilityIds,
-        ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
-      });
+      const authorizationPromise = applicationRuntime && !placement.serviceSessionId
+        ? Promise.resolve(null)
+        : this.preflight.resolve({
+            userId: ownerId,
+            conversationId,
+            priorityCapabilityIds: input.priorityCapabilityIds,
+            ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
+          });
       // Dynamic Worker creation must happen after the API has atomically
       // published managed/agents. Keeping the dependency in this promise
       // preserves parallel attachment/model checks without racing Subpath.
@@ -8499,7 +8562,7 @@ export class ConversationService {
             environment: resolved.environment ?? {},
             credentialUsageReceipts: resolved.credentialUsageReceipts ?? [],
             mcpCredentialUsageReceipts: resolved.mcpCredentialUsageReceipts ?? [],
-            ...applicationCapabilityScope(applicationRuntime, runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath).serviceSessionId),
+            ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
           }, createIntent)
         : await createIntent();
       const acquired = await this.redis.acquireTurnSlot(
@@ -8616,8 +8679,7 @@ export class ConversationService {
       try {
         const runnerStartInput = buildRunnerStartInputFromIntent(
           startIntent,
-          conversation.codexThreadId,
-          resolved?.capabilities ?? [],
+          placement.serviceSessionId,
           resolved?.environment ?? {},
           modelRuntime,
           modelTransitionSource,
@@ -8637,7 +8699,7 @@ export class ConversationService {
         if (returnWhenAccepted) {
           assertUserRuntimeLeaseCurrent();
           bindTaskLatency({ conversationId, turnId: projectionTurnId });
-          const operation = await measureTaskStage("runner_accept", () => this.runner.acceptStartTurn(runnerStartInput, runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath)));
+          const operation = await measureTaskStage("runner_accept", () => this.runner.acceptStartTurn(runnerStartInput, placement));
           runnerAccepted = true;
           return await this.projectAcceptedStart(startIntent, operation);
         }
@@ -10151,15 +10213,7 @@ function turnInstructionsForIntent(intent: TurnStartIntent): string | null {
 
 function buildRunnerStartInputFromIntent(
   intent: TurnStartIntent,
-  _codexThreadId: string | null,
-  capabilities: Array<{
-    id: string;
-    name: string;
-    type: "plugin" | "skill";
-    revision: string;
-    credentialEnvironment?: Record<string, string> | undefined;
-    description: string | null;
-  }>,
+  serviceSessionId: string | undefined,
   environment: Record<string, string>,
   modelRuntime: ResolvedModelRuntime,
   modelTransitionSource: ResolvedModelTransitionRuntime | null,
@@ -10170,18 +10224,20 @@ function buildRunnerStartInputFromIntent(
   conversationHistory?: string,
 ): RunnerStartInput {
   const runnerContext = buildOfficeAnnotationRunnerContext(intent.inputText);
+  const capabilities = intent.capabilitiesJson;
   const isCompact = intent.taskKind === "compact";
   const instructions = turnInstructionsForIntent(intent);
   const modelProvider = { ...modelRuntime.provider };
   delete modelProvider.memoryExtraction;
-  // Harness runtimes execute LinkSense's core tools and do not receive
-  // Codex-native plugins, personal MCP servers, or their credentials.
-  const harnessScoped = true;
-  const prioritySkills = isCompact
+  // Legacy application workspaces predate service isolation and contain the
+  // user's personal catalog. Never share it with application instructions.
+  const isolated = !intent.applicationId || serviceSessionId !== undefined;
+  const capabilityCatalog = isolated && !isCompact && intent.collaborationMode === "default";
+  const prioritySkills = isCompact || !isolated
     ? []
     : runnerPriorityCapabilities(intent.priorityCapabilityIdsJson, capabilities, "skill");
   const selectedSkillIds = new Set(prioritySkills.map(skill => skill.id));
-  if (harnessScoped && intent.planReviewAction === "implement" && !intent.approvedPlanText) {
+  if (intent.planReviewAction === "implement" && !intent.approvedPlanText) {
     throw new AppError("PLAN_REVIEW_UNAVAILABLE");
   }
   return {
@@ -10198,7 +10254,15 @@ function buildRunnerStartInputFromIntent(
       ? EMPTY_MCP_GENERATION
       : intent.capabilityGeneration,
     mcpGeneration: isCompact ? EMPTY_MCP_GENERATION : intent.mcpGeneration,
-    mcpServers: isCompact || harnessScoped ? [] : intent.mcpServersJson,
+    ...(intent.applicationId ? { applicationScoped: true } : {}),
+    ...(capabilityCatalog
+      ? { capabilityCatalog: true, ...runnerCatalog(capabilities, intent.mcpServersJson, environment) }
+      : {
+          mcpServers: [], environment: {},
+          capabilities: capabilities
+            .filter(({ id, type }) => type === "skill" && selectedSkillIds.has(id))
+            .map(({ id, name, type, revision }) => ({ id, name, type, revision })),
+        }),
     codexThreadId: null,
     ...(intent.regenerationJson
       ? { forkFromCodexTurnId: intent.regenerationJson.codexTurnId }
@@ -10222,7 +10286,7 @@ function buildRunnerStartInputFromIntent(
         : {}),
       ...(!isCompact && intent.planReviewAction === "implement"
         ? { approvedPlanImplementation: true as const,
-            ...(harnessScoped && intent.approvedPlanText ? { approvedPlanText: intent.approvedPlanText } : {}),
+            ...(intent.approvedPlanText ? { approvedPlanText: intent.approvedPlanText } : {}),
           }
         : {}),
       ...(!isCompact && intent.idempotencyKey?.startsWith("automation:")
@@ -10249,7 +10313,7 @@ function buildRunnerStartInputFromIntent(
                 ]
               : [],
           ),
-      priorityPlugins: isCompact || harnessScoped
+      priorityPlugins: !capabilityCatalog
         ? []
         : runnerPriorityCapabilities(
             intent.priorityCapabilityIdsJson,
@@ -10258,12 +10322,6 @@ function buildRunnerStartInputFromIntent(
           ),
       prioritySkills,
     },
-    // Runner validates custom Skill selections against this authorized catalog.
-    // Built-ins are resolved separately from their stable IDs.
-    capabilities: capabilities
-      .filter(({ id, type }) => type === "skill" && selectedSkillIds.has(id))
-      .map(({ id, name, type, revision }) => ({ id, name, type, revision })),
-    environment: isCompact || harnessScoped ? {} : environment,
     model: modelRuntime.model,
     reasoningEffort: modelRuntime.reasoningEffort,
     modelProvider,
@@ -10301,30 +10359,39 @@ function runnerPriorityCapabilities(
   });
 }
 
-function attachedCapabilitiesForStartIntent(intent: TurnStartIntent): Array<{
+function attachedCapabilitiesForStartIntent(intent: TurnStartIntent, result: StartedRunnerTurn): Array<{
   id: string;
   type: "plugin" | "skill";
   name: string;
   sourceType: "local" | "url" | "marketplace" | "clawhub" | "builtin";
+  status: "active" | "disabled" | "failed";
 }> {
-  const attached: ReturnType<typeof attachedCapabilitiesForStartIntent> =
-    intent.capabilitiesJson.map((capability) => ({
-      id: capability.id,
-      type: capability.type,
-      name: capability.name,
-      sourceType: capability.sourceType,
-    }));
-  const attachedIds = new Set(attached.map((capability) => capability.id));
-  for (const id of intent.priorityCapabilityIdsJson) {
+  const attached: ReturnType<typeof attachedCapabilitiesForStartIntent> = [];
+  const requested = new Set(intent.priorityCapabilityIdsJson);
+  const available = "harness" in result && result.availableCapabilityIds
+    ? new Set(result.availableCapabilityIds)
+    : undefined;
+  for (const { id, name, type, sourceType } of intent.capabilitiesJson) {
+    // Older Harness receipts only establish selected Skill guidance.
+    const guidance = type === "skill" && requested.has(id);
+    const active = intent.collaborationMode === "plan"
+      ? guidance && (available?.has(id) ?? true)
+      : !("harness" in result) || (available?.has(id) ?? guidance);
+    if (!active && !requested.has(id)) continue;
+    attached.push({ id, name, type, sourceType,
+      status: active ? "active" : intent.collaborationMode === "plan" ? "disabled" : "failed",
+    });
+  }
+  for (const id of requested) {
     const builtIn = builtInCapabilityDefinitionForId(id);
-    if (!builtIn || attachedIds.has(id)) continue;
+    if (!builtIn) continue;
     attached.push({
       id,
       type: builtIn.type,
       name: builtIn.slug,
       sourceType: "builtin",
+      status: available && !available.has(id) ? "failed" : "active",
     });
-    attachedIds.add(id);
   }
   return attached;
 }
@@ -10707,8 +10774,9 @@ async function recordSelectedSkillUsageActivity(
     id: string;
     startedAt: Date;
   },
+  active: ReturnType<typeof attachedCapabilitiesForStartIntent>,
 ) {
-  const selectedSkills = selectedSkillsForStartIntent(intent);
+  const selectedSkills = active.filter(({ type, id }) => type === "skill" && intent.priorityCapabilityIdsJson.includes(id));
   if (selectedSkills.length === 0) return;
 
   await tx.usageActivityRecord.createMany({
@@ -10724,33 +10792,6 @@ async function recordSelectedSkillUsageActivity(
     })),
     skipDuplicates: true,
   });
-}
-
-function selectedSkillsForStartIntent(
-  intent: TurnStartIntent,
-): Array<{ id: string; name: string }> {
-  const capabilityById = new Map(
-    intent.capabilitiesJson.map((capability) => [capability.id, capability]),
-  );
-  const selected: Array<{ id: string; name: string }> = [];
-  const seen = new Set<string>();
-
-  for (const id of intent.priorityCapabilityIdsJson) {
-    if (seen.has(id)) continue;
-    const capability = capabilityById.get(id);
-    if (capability?.type === "skill") {
-      selected.push({ id, name: capability.name });
-      seen.add(id);
-      continue;
-    }
-    const builtIn = builtInCapabilityDefinitionForId(id);
-    if (builtIn?.type === "skill") {
-      selected.push({ id, name: builtIn.slug });
-      seen.add(id);
-    }
-  }
-
-  return selected;
 }
 
 function skillUsageSourceId(turnId: string, skillId: string): string {

@@ -14,6 +14,7 @@ import {
   capabilitySnapshotIdSchema,
   capabilitySnapshotSchema,
   type CapabilitySnapshot,
+  isBuiltInCapabilityEnabled,
   isWindowsHostDevelopment,
   linksenseRuntimeIdentity,
   PUBLIC_SITE_SKILL_NAME,
@@ -27,7 +28,7 @@ export type CapabilityRuntimeInput = {
   name: string
   type: "plugin" | "skill"
   revision: string
-  credentialEnvironment?: Record<string, string>
+  credentialEnvironment?: Record<string, string> | undefined
 }
 
 export type PreparedCapabilityRuntime = {
@@ -107,6 +108,7 @@ export class CapabilityRuntimeManager {
     taskIdentity?: RuntimeIdentity
     onFullVerification?: () => void
     managedBrowserEnabled?: boolean
+    knowledgeEnabled?: boolean
   }) {
     this.#onFullVerification = options?.onFullVerification
     this.#apiIdentity = options?.apiIdentity ?? {
@@ -117,10 +119,16 @@ export class CapabilityRuntimeManager {
       uid: linksenseRuntimeIdentity.taskUid,
       gid: linksenseRuntimeIdentity.sharedGid,
     }
-    this.#enabledBuiltInSkillNames =
-      options?.managedBrowserEnabled === false
-        ? builtInSkillNames.filter((name) => name !== "linksense-browser")
-        : builtInSkillNames
+    this.#enabledBuiltInSkillNames = builtInSkillNames.filter((name) =>
+      isBuiltInCapabilityEnabled(name, options ?? {}),
+    )
+  }
+
+  builtInSkillsFor(occupied: ReadonlySet<string>): Map<string, BuiltInSkillName> {
+    return new Map(this.#enabledBuiltInSkillNames.map((name) => [
+      name === PUBLIC_SITE_SKILL_NAME ? publicSiteRuntimeSkillName(occupied) : name,
+      name,
+    ]))
   }
 
   pathsFor(
@@ -461,9 +469,7 @@ export class CapabilityRuntimeManager {
     authorizedSkillNames: ReadonlySet<string>,
   ): Promise<void> {
     const expected = [
-      ...this.#enabledBuiltInSkillNames.map((name) =>
-        name === PUBLIC_SITE_SKILL_NAME ? publicSiteRuntimeSkillName(authorizedSkillNames) : name,
-      ),
+      ...this.builtInSkillsFor(authorizedSkillNames).keys(),
       ...authorizedSkillNames,
     ].sort()
     const published = (await readdir(skillsRoot)).sort()

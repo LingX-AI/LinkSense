@@ -44,7 +44,8 @@ const inferenceSchema = z.object({
   })),
 });
 
-it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cancellation, Plan, Goal and steering", { timeout: 60_000 }, async () => {
+// Thirteen sequential Pi turns share this budget. Keep the 10s checks on each transition.
+it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cancellation, Plan, Goal and steering", { timeout: 150_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-worker-test-"));
   const logger = pino({ enabled: false });
   const ownerId = randomUUID();

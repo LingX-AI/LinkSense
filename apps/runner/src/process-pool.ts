@@ -1,6 +1,7 @@
 import { setTimeout as waitForFormPoll } from "node:timers/promises";
 import { runBrowserPanel } from "./browser/panel-client.js";
 import { BrowserPanelError } from "./browser/session-control.js";
+import { canonicalValue } from "./canonical-value.js";
 import type { LinkSenseEdition, WebSearchRequest } from "@linksense/shared";
 import { WebSearchRequestError } from "./web-search-error.js";
 import {
@@ -81,6 +82,7 @@ import {
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   RUNNER_EVENT_BATCH_TARGET_BYTES,
   runnerTextDeltaBatchKey,
+  runtimeMcpCredentialSources,
   isRunnerTextDeltaEvent,
   skillCreatorArchivePathSchema,
   skillManagementRequestSchema,
@@ -7617,18 +7619,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
         Object.values(capability.credentialEnvironment ?? {}),
       ),
     );
-    const personalMcpCredentialSources = new Set(
-      servers.flatMap((server) =>
-        server.transport === "stdio"
-          ? server.environmentVariables.map(({ source }) => source)
-          : server.credential
-            ? [
-                server.credential.source,
-                ...(server.requestHeaders ?? []).map(({ source }) => source),
-              ]
-            : (server.requestHeaders ?? []).map(({ source }) => source),
-      ),
-    );
+    const personalMcpCredentialSources = new Set(servers.flatMap(runtimeMcpCredentialSources));
     const childEnvironment = Object.fromEntries(
       Object.entries(input.environment).filter(
         ([name]) =>
@@ -8768,18 +8759,6 @@ function hashCanonicalValue(value: unknown): string {
   return createHash("sha256")
     .update(JSON.stringify(canonicalValue(value)), "utf8")
     .digest("hex");
-}
-
-function canonicalValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, nested]) => [key, canonicalValue(nested)]),
-    );
-  }
-  return value;
 }
 
 function assertStartOperationMatches(

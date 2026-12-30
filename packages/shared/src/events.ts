@@ -620,6 +620,11 @@ export type RunnerHarnessUsage = z.infer<typeof runnerHarnessUsageSchema>;
 
 export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
   runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("conversation.capability.used"),
+    visibility: z.literal("user_collapsed"),
+    payload: z.strictObject({ ...runnerSchemaVersionShape, capability_id: uuidSchema }),
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.harness.activity"),
     visibility: z.literal("user_collapsed"),
     payload: harnessActivitySchema,

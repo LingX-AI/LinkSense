@@ -22,9 +22,9 @@ import { ApplicationDistributionRepository } from "../../src/modules/application
 import { assertApplicationRuntimeCurrent } from "../../src/modules/applications/runtime-version.js";
 import { AuditService } from "../../src/modules/audit/service.js";
 import { serviceWorkspaceRelativePath } from "../../src/lib/user-runtime-paths.js";
-import { convertApplicationInstallations, installationMigrationName } from "../../src/operations/application-installation-conversion.js";
+import { convertApplicationInstallations } from "../../src/operations/application-installation-conversion.js";
 import { convertApplicationEnvironments } from "../../src/operations/application-environment-conversion.js";
-import { assertRuntimeLayoutReady } from "../../src/operations/runtime-layout-readiness.js";
+import { assertRuntimeLayoutReady, installationMigrationName } from "../../src/operations/runtime-layout-readiness.js";
 import { verifyExternalRuntimeUpdates } from "./application-external-runtime-scenarios.js";
 
 // Every database, Redis key and file below is disposable. Never load application .env.
@@ -38,7 +38,7 @@ let redis: LinkSenseRedis | undefined;
 let otherRedis: LinkSenseRedis | undefined;
 try {
   const name = `linksense-installation-test-${randomUUID()}`, password = randomUUID();
-  await docker("run", "--rm", "--label", "com.linksense.test.disposable=true", "-d", "--name", name, "-p", "127.0.0.1::5432", "-e", "POSTGRES_DB=installation_test", "-e", `POSTGRES_PASSWORD=${password}`, "postgres:16-alpine"); names.push(name);
+  await docker("run", "--rm", "--label", "com.linksense.test.disposable=true", "-d", "--name", name, "-p", "127.0.0.1::5432", "-e", "POSTGRES_DB=installation_test", "-e", `POSTGRES_PASSWORD=${password}`, "postgres:16-alpine", "-c", "timezone=Asia/Shanghai"); names.push(name);
   const port = Number((await docker("port", name, "5432")).split(":").at(-1));
   for (let n = 0; ; n++) { try { await docker("exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"); break; } catch (error) { if (n >= 50) throw error; await delay(100); } }
   const databaseUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/installation_test`;
@@ -58,12 +58,28 @@ try {
   await prisma.application.update({ where: { id: legacy.id }, data: { publishedVersionId: legacyVersionId } });
   const userDataRoot = join(root, "users"), capabilityRoot = join(userDataRoot, ".capabilities");
   const oldWorkspace = `${creator.id}/home/workspace`;
-  const legacyTask = await prisma.conversation.create({ data: { ownerId: creator.id, applicationId: legacy.id, title: "Legacy task", workspaceRelPath: oldWorkspace, runtimeGeneration: randomUUID(), titleSource: "manual", archiveStatus: "active", applicationNameSnapshot: "Fixture application" } });
+  // Seed only columns that existed before the installation and harness migrations.
+  const historicalTask = async (
+    ownerId: string, applicationId: string, name: string, title: string, packageId?: string,
+  ) => {
+    const task = { id: randomUUID(), workspaceRelPath: `${ownerId}/home/workspace` };
+    await prisma.$executeRaw`INSERT INTO conversations
+      (id, owner_id, title, title_source, archive_status, workspace_rel_path, runtime_generation,
+       application_id, application_name_snapshot, interactive_application_package_id, created_at, updated_at)
+      VALUES (${task.id}::uuid, ${ownerId}::uuid, ${title}, 'manual', 'active', ${task.workspaceRelPath},
+        ${randomUUID()}::uuid, ${applicationId}::uuid, ${name}, ${packageId ?? null}::uuid, ${new Date()}, ${new Date()})`;
+    return task;
+  };
+  const legacyTask = await historicalTask(creator.id, legacy.id, "Fixture application", "Legacy task");
   await mkdir(join(userDataRoot, oldWorkspace), { recursive: true });
   await mkdir(join(userDataRoot, creator.id, "home/.codex/sessions"), { recursive: true });
   await writeFile(join(userDataRoot, oldWorkspace, "keep.txt"), "User work retained");
   await writeFile(join(userDataRoot, creator.id, "home/.codex/auth.json"), '{"fixture":"existing-login"}');
-  const legacyConsumer = await prisma.conversation.create({ data: { ownerId: recipient.id, applicationId: legacy.id, title: "Existing service use", workspaceRelPath: `${recipient.id}/home/workspace`, runtimeGeneration: randomUUID(), titleSource: "manual", archiveStatus: "active", applicationNameSnapshot: legacy.name } });
+  const legacyConsumer = await historicalTask(recipient.id, legacy.id, legacy.name, "Existing service use");
+  // Database defaults can land on an exact millisecond, even outside UTC.
+  await prisma.$executeRaw`UPDATE conversations
+    SET created_at = date_trunc('milliseconds', CURRENT_TIMESTAMP)
+    WHERE id = ${legacyConsumer.id}::uuid`;
   await mkdir(join(userDataRoot, legacyConsumer.workspaceRelPath), { recursive: true });
   await writeFile(join(userDataRoot, legacyConsumer.workspaceRelPath, "service-work.txt"), "Service user data");
   await prisma.applicationGrant.create({ data: { applicationId: legacy.id, granteeType: "user", userId: recipient.id, usageModes: ["service"], status: "active", grantedBy: creator.id } });
@@ -82,12 +98,27 @@ try {
     }
     await prisma.interactiveApplicationPackage.update({ where: { id: page.id }, data: { expandedBytes: [...historicalObjects.entries()].filter(([key]) => key.startsWith(page.id)).reduce((sum, [, data]) => sum + data.length, 0) } });
   }
-  const oldTest = await prisma.conversation.create({ data: { ownerId: creator.id, applicationId: legacyPreview.id, interactiveApplicationPackageId: oldPages[0]!.id, title: "Used test", workspaceRelPath: oldWorkspace, runtimeGeneration: randomUUID(), titleSource: "manual", archiveStatus: "active", applicationNameSnapshot: legacyPreview.name } });
-  await prisma.conversationTurn.create({ data: { conversationId: oldTest.id, sequenceNo: 1, submittedBy: creator.id, submitMode: "normal", capabilityGeneration: "a".repeat(64), capabilitiesJson: [], startedAt: new Date(), completedAt: new Date(), status: "completed", codexThreadId: randomUUID(), codexTurnId: randomUUID() } });
+  const oldTest = await historicalTask(creator.id, legacyPreview.id, legacyPreview.name, "Used test", oldPages[0]!.id);
+  await prisma.$executeRaw`UPDATE applications SET created_at = date_trunc('milliseconds', CURRENT_TIMESTAMP)
+    WHERE id = ${legacyPreview.id}::uuid`;
+  await prisma.$executeRaw`UPDATE applications SET created_at = date_trunc('milliseconds', CURRENT_TIMESTAMP) + INTERVAL '1 microsecond'
+    WHERE id = ${legacy.id}::uuid`;
+  await prisma.$executeRaw`INSERT INTO conversation_turns
+    (id, conversation_id, sequence_no, submitted_by, submit_mode, capability_generation, capabilities_json,
+     started_at, completed_at, status, codex_thread_id, codex_turn_id, updated_at)
+    VALUES (${randomUUID()}::uuid, ${oldTest.id}::uuid, 1, ${creator.id}::uuid, 'normal', ${"a".repeat(64)}, '[]'::jsonb,
+      CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'completed', ${randomUUID()}, ${randomUUID()}, CURRENT_TIMESTAMP)`;
   await prisma.application.update({ where: { id: legacyPreview.id }, data: { interactivePackageId: oldPages[1]!.id } });
   const unusedPreview = await prisma.application.create({ data: { ownerId: creator.id, name: "Never tested", instructions: "Preview only", developmentOnly: true } });
   await migrate(migrations);
+  // Fast migrations can seed the owner's installation in the same millisecond they finish.
+  await prisma.$executeRaw`UPDATE application_runtime_installations i
+    SET updated_at = m.finished_at - INTERVAL '1 microsecond'
+    FROM _prisma_migrations m WHERE m.migration_name = ${installationMigrationName}
+      AND m.finished_at IS NOT NULL AND m.rolled_back_at IS NULL
+      AND i.owner_id = ${creator.id}::uuid AND i.application_id = ${legacy.id}::uuid`;
   await assert.rejects(assertRuntimeLayoutReady(prisma, userDataRoot), /MIGRATION_APPLICATION_ENVIRONMENT_REQUIRED/);
+  assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: false }), { owners: 1, consumers: 1, debug: 1, applied: false });
   await convertApplicationEnvironments({ prisma, userDataRoot, outputRoot: join(root, "environment-backup"), apply: true });
   assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: true }), { owners: 1, consumers: 1, debug: 1, applied: true });
   assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: true }), { owners: 0, consumers: 0, debug: 0, applied: true });
@@ -129,6 +160,9 @@ try {
   const application = await prisma.application.create({ data: { ownerId: creator.id, name: "Reports", description: "Published description", instructions: "Instructions one" } });
   await prisma.applicationCapability.create({ data: { applicationId: application.id, capabilityId: skillId, capabilityNameSnapshot: "task-skill", capabilityTypeSnapshot: "skill", selectionOrder: 0 } });
   await assert.rejects(app.resolveRuntime(creator.id, application.id), { code: "APPLICATION_INSTALLATION_REQUIRED" });
+  // A restart after the upgrade must not publish a new draft or repeat the offline conversion.
+  await assertRuntimeLayoutReady(prisma, userDataRoot);
+  assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: false }), { owners: 0, consumers: 0, debug: 0, applied: false });
   const v1 = await app.publish(owner, application.id, { version_number: "1.0.0", usage_instructions: "Guide one" }); assert(v1.version_id);
   for (const invalid of ["1.0.0", "0.9.0", "1.0", "1.1.0+build.2"]) await assert.rejects(app.publish(owner, application.id, { version_number: invalid, usage_instructions: "" }));
   await app.share(owner, application.id, { version_number: "1.0.0", usage_instructions: "", target: { grantee_type: "user", user_id: recipient.id, usage_modes: ["service", "install"] } }, {});
@@ -229,6 +263,8 @@ try {
   await app.installService(user, application.id, "direct", v3.version_id, {});
   assert.equal((await app.resolveRuntime(recipient.id, application.id)).capabilityIds.length, 0);
   await assert.rejects(app.prepareDebugRuntime(recipient.id, preview.id, nextPreview.interactive_package!.id).then(() => app.resolvePreviewRuntime(recipient.id, preview.id)), { code: "APPLICATION_NOT_FOUND" });
+  await assertRuntimeLayoutReady(prisma, userDataRoot);
+  assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: false }), { owners: 0, consumers: 0, debug: 0, applied: false });
   console.log("PASS isolated debug snapshots, concurrent same-snapshot tests, formal publication during debug, failed update protection and removed skills");
 } finally {
   await otherRedis?.close(); await redis?.close(); await db?.$disconnect();

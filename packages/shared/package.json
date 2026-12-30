@@ -7,6 +7,11 @@
   "main": "./dist/index.js",
   "types": "./src/index.ts",
   "exports": {
+    "./skill-manifest": {
+      "types": "./src/skill-manifest.ts",
+      "development": "./src/skill-manifest.ts",
+      "import": "./dist/skill-manifest.js"
+    },
     "./artifact-delivery": {
       "types": "./src/artifact-delivery.ts",
       "development": "./src/artifact-delivery.ts",
@@ -60,6 +65,7 @@
     "pino": "^10.4.0",
     "re2js": "2.11.0",
     "semver": "7.8.6",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
