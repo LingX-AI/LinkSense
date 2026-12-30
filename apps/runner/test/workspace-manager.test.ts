@@ -18,7 +18,7 @@ import {
 import os from "node:os"
 import path from "node:path"
 
-import { gmailPlugin, harnessCapabilityTools, PUBLIC_SITE_SKILL_NAME } from "@linksense/shared"
+import { gmailPlugin, harnessCapabilityTools, linksenseRuntimeIdentity, PUBLIC_SITE_SKILL_NAME } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -1716,8 +1716,12 @@ describe("Harness capability catalog", () => {
 
   it.each([false, true])("uses the conversation workspace for personal STDIO and the managed project for an app (app=%s)", async (applicationScoped) => {
     const { input } = await publication()
-    const workspace = path.join(input.home, "workspace")
-    const project = path.join(input.home, "node")
+    const processIdentity = process.platform === "linux" && process.getuid?.() === 0
+      ? { uid: linksenseRuntimeIdentity.taskUid, gid: linksenseRuntimeIdentity.sharedGid }
+      : undefined
+    // The privileged suite runs as root. Keep task files outside its private publication tree.
+    const workspace = await tempRoot()
+    const project = await tempRoot()
     const server = `
       require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
         const { id, method } = JSON.parse(line)
@@ -1726,18 +1730,26 @@ describe("Harness capability catalog", () => {
           ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
           : method === "tools/list"
             ? { tools: [{ name: "read_report", inputSchema: { type: "object" } }] }
-            : { content: [{ type: "text", text: require("node:fs").readFileSync("report.txt", "utf8") }] }
+            : {
+                content: [{ type: "text", text: require("node:fs").readFileSync("report.txt", "utf8") }],
+                structuredContent: { uid: process.getuid?.() ?? null, gid: process.getgid?.() ?? null },
+              }
         console.log(JSON.stringify({ jsonrpc: "2.0", id, result }))
       })
     `
     for (const directory of [workspace, project]) {
-      await mkdir(directory)
-      await writeFile(path.join(directory, "reports.cjs"), server)
-      await writeFile(path.join(directory, "report.txt"), directory === workspace ? "Personal" : "Application")
+      const script = path.join(directory, "reports.cjs")
+      const report = path.join(directory, "report.txt")
+      await writeFile(script, server)
+      await writeFile(report, directory === workspace ? "Personal" : "Application")
+      if (processIdentity) {
+        for (const entry of [script, report, directory]) await chown(entry, processIdentity.uid, processIdentity.gid)
+      }
     }
     const serverKey = "user_" + taskA.replaceAll("-", "")
     const grant = await openHarnessCapabilities({
       manager: input.manager, coreEnvironment: {},
+      ...(processIdentity ? { processIdentity } : {}),
       paths: {
         home: input.home, ownerControl: input.controlRoot, control: input.controlRoot, taskControl: input.controlRoot,
         workspace, codexHome: path.join(input.home, ".codex"),
@@ -1756,7 +1768,10 @@ describe("Harness capability catalog", () => {
       expect(grant.availability.availableMcpServerIds).toEqual([taskA])
       await expect(grant.execute({
         name: harnessCapabilityTools.call, input: { server: serverKey, tool: "read_report", arguments: {} },
-      }, new AbortController().signal)).resolves.toMatchObject({ content: [{ text: applicationScoped ? "Application" : "Personal" }] })
+      }, new AbortController().signal)).resolves.toMatchObject({
+        content: [{ text: applicationScoped ? "Application" : "Personal" }],
+        structuredContent: processIdentity ?? { uid: process.getuid?.() ?? null, gid: process.getgid?.() ?? null },
+      })
     } finally {
       await grant.close()
     }
