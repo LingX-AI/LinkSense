@@ -209,10 +209,25 @@ test("installer platform jobs distinguish native scripts, distribution container
   const [buildManager] = packaging
   assert.equal(buildManager.if, "matrix.runner == 'macos-15'")
   assert.equal(buildManager["continue-on-error"], undefined)
-  const downloadSeconds = Number(buildManager.run.match(/--max-time (\d+)/u)?.[1])
-  const retrySeconds = Number(buildManager.run.match(/--retry-max-time (\d+)/u)?.[1])
-  assert.ok(downloadSeconds >= 360, "Allow the 46 MB Zig download to finish at 128 KiB/s")
-  assert.ok(retrySeconds + downloadSeconds <= 720, "Leave time for manager builds in the 20-minute job")
+  // Exhaust each mirror's timeout on a simulated clock without downloading Zig.
+  const probe = spawnSync("bash", ["-c", `
+unset SECONDS
+SECONDS=0
+uname() { echo arm64; }
+rm() { :; }
+curl() {
+  while [[ "$1" != --max-time ]]; do shift; done
+  echo "$2"
+  SECONDS=$((SECONDS + $2))
+  return 28
+}
+${buildManager.run.split("tar -xf")[0]}`], { env: { RUNNER_TEMP: "." }, encoding: "utf8", timeout: 5_000 })
+  assert.ifError(probe.error)
+  assert.equal(probe.status, 1, "Fail closed when all downloads time out")
+  const timeouts = probe.stdout.trim().split(/\s+/u).map(Number)
+  assert.ok(timeouts[0] >= 360, "Allow the 46 MB Zig download to finish at 128 KiB/s")
+  assert.ok(timeouts.length > 1 && timeouts.every(seconds => seconds > 0), "Leave time for a fallback mirror")
+  assert.ok(timeouts.reduce((sum, seconds) => sum + seconds, 0) <= 720, "Leave time for manager builds in the 20-minute job")
   assert.match(buildManager.run, /[a-f0-9]{64}.+shasum -a 256 -c -/u)
   assert.ok(buildManager.run.indexOf("shasum") < buildManager.run.indexOf("tar -xf"))
   assert.match(buildManager.run, /node scripts\/installer\/prepare-manager-bootstrap\.mjs/u)
