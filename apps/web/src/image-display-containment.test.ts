@@ -8,7 +8,7 @@ import adminFeedbackPageSource from "@/pages/admin-feedback-page.tsx?raw"
 import { describe, expect, it } from "vitest"
 
 describe("image display containment", () => {
-  it("keeps full image previews complete while allowing thumbnails and avatars to crop", () => {
+  it("keeps full previews and tool images uncropped while allowing thumbnails and avatars to crop", () => {
     expect(appStyles).toMatch(
       /\.image-preview-image\s*\{[^}]*object-fit:\s*contain;/u
     )
@@ -16,7 +16,10 @@ describe("image display containment", () => {
       /\.assistant-markdown\s+img:not\(\.conversation-image-thumbnail-image\):not\(\.image-preview-image\):not\(\s*\[data-diagram-image\]\s*\):where\(:not\(\[data-slot="rich-output"\] \*\)\)\s*\{[^}]*object-fit:\s*contain;/u
     )
     expect(appStyles).toMatch(
-      /\.conversation-image-thumbnail-image,\s*\.native-activity-image-preview-image\s*\{[^}]*object-fit:\s*cover;/u
+      /\.conversation-image-thumbnail-image\s*\{[^}]*object-fit:\s*cover;/u
+    )
+    expect(appStyles).not.toMatch(
+      /\.native-activity-image-preview-image\b[^{}]*\{[^}]*object-fit:\s*cover\b/u
     )
 
     const previewSources = [
