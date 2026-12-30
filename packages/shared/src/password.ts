@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const PASSWORD_MIN_CODE_POINTS = 8;
-export const PASSWORD_MAX_CODE_POINTS = 16;
+export const PASSWORD_MAX_CODE_POINTS = 128;
 export const PASSWORD_POLICY_MESSAGE_KEY =
   "errors.auth.passwordPolicyViolation";
 

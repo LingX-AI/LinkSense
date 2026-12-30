@@ -39,15 +39,20 @@ export class PrismaAuthRepository implements AuthPersistence {
     private readonly telemetry?: Pick<TelemetryService, "initialDecision">,
   ) {}
 
+  async isSystemInitialized(): Promise<boolean> {
+    const settings = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    return readBooleanSetting(settings?.settingsJson, "system_initialized") === true
+  }
+
   async getBootstrapState(): Promise<{ initialized: boolean }> {
-    const [settings, activeAdministrators] = await Promise.all([
-      this.prisma.systemSetting.findUnique({ where: { id: SYSTEM_SETTINGS_ID } }),
+    const [initialized, activeAdministrators] = await Promise.all([
+      this.isSystemInitialized(),
       this.prisma.user.count({ where: { role: "admin", status: "active" } }),
     ])
-    const initialized =
-      readBooleanSetting(settings?.settingsJson, "system_initialized") === true &&
-      activeAdministrators > 0
-    return { initialized }
+    return { initialized: initialized && activeAdministrators > 0 }
   }
 
   async getRegistrationState(): Promise<{ enabled: boolean }> {

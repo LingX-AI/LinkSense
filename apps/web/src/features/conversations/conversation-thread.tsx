@@ -3543,7 +3543,6 @@ type TurnTimelineEntry =
   | {
       id: string
       kind: "native_activity"
-      step?: number
       activity: NativeToolActivity
       sequence?: number
       createdAt?: string
@@ -3552,7 +3551,6 @@ type TurnTimelineEntry =
   | {
       id: string
       kind: "native_tool_group"
-      step?: number
       activities: NativeToolActivity[]
       sequence?: number
       createdAt?: string
@@ -3621,7 +3619,9 @@ function isCollapsibleNativeToolActivity(
     return false
 
   return (
+    entry.activity.item.type === "capabilityUse" ||
     entry.activity.item.type === "commandExecution" ||
+    entry.activity.item.type === "imageView" ||
     entry.activity.item.type === "fileChange" ||
     entry.activity.item.type === "mcpToolCall" ||
     entry.activity.item.type === "toolCall" ||
@@ -3631,10 +3631,8 @@ function isCollapsibleNativeToolActivity(
 }
 
 /**
- * Codex Desktop presents adjacent tool lifecycle items as one semantic
- * activity sentence (for example, "已读取文件 运行了多个命令 已搜索网页").
- * Keep message and reasoning entries as hard boundaries so the summary still
- * describes the exact block of work surrounding the assistant's narration.
+ * Only visible timeline entries separate runs of tools. A new model step
+ * alone has no visual boundary. Viewed images have their own disclosure.
  */
 function groupAdjacentToolActivities(
   entries: TurnTimelineEntry[]
@@ -3650,7 +3648,8 @@ function groupAdjacentToolActivities(
     const previous = grouped.at(-1)
     if (
       previous?.kind === "native_tool_group" &&
-      previous.step === entry.step
+      (previous.activities[0]?.item.type === "imageView") ===
+        (entry.activity.item.type === "imageView")
     ) {
       previous.activities.push(entry.activity)
       continue
@@ -3659,7 +3658,6 @@ function groupAdjacentToolActivities(
     grouped.push({
       id: entry.id,
       kind: "native_tool_group",
-      step: entry.step,
       activities: [entry.activity],
       sequence: entry.sequence,
       createdAt: entry.createdAt,
@@ -3780,7 +3778,7 @@ function TurnSummary({
   activityCollapseAvailable: boolean
   onActivityOpenChange: (open: boolean) => void
   nativeActivityOpen: (itemId: string) => boolean
-  onNativeActivityOpenChange: (itemId: string, open: boolean) => void
+  onNativeActivityOpenChange: (itemIds: string[], open: boolean) => void
   visibleActivities: ConversationActivity[]
   nativeActivities: NativeLifecycleEntry[]
   contextEvents: ConversationEvent[]
@@ -3955,14 +3953,20 @@ function TurnSummary({
   const timeline = groupAdjacentNativeSubAgentActivities(
     groupAdjacentToolActivities(
       [
-        ...reasoningActivities.map((activity): TurnTimelineEntry => ({
-          id: `reasoning-${turn.id}-${activity.itemId}`,
-          kind: "reasoning",
-          activity,
-          sequence: activity.sequence,
-          createdAt: activity.createdAt,
-          fallbackOrder: fallbackOrder++,
-        })),
+        ...reasoningActivities
+          .filter(
+            (activity) =>
+              showReasoning &&
+              (activity.content.trim() || (running && activity.running))
+          )
+          .map((activity): TurnTimelineEntry => ({
+            id: `reasoning-${turn.id}-${activity.itemId}`,
+            kind: "reasoning",
+            activity,
+            sequence: activity.sequence,
+            createdAt: activity.createdAt,
+            fallbackOrder: fallbackOrder++,
+          })),
         ...visibleIntermediateMessages.map((message): TurnTimelineEntry => ({
           id: getConversationMessageRenderKey(message),
           kind: "message",
@@ -3993,11 +3997,32 @@ function TurnSummary({
             createdAt: activity.created_at,
             fallbackOrder: fallbackOrder++,
           }
+          if (
+            activity.capability_name &&
+            (activity.type === "plugin_use" ||
+              activity.type === "skill_use" ||
+              activity.type === "capability_use")
+          ) {
+            return {
+              ...entry,
+              kind: "native_activity",
+              activity: {
+                method: "item/completed",
+                item: {
+                  type: "capabilityUse",
+                  id: entry.id,
+                  name: formatFirstPartyCapabilityName(
+                    activity.capability_name,
+                    productName
+                  ),
+                },
+              },
+            }
+          }
           return isHarnessTool(activity)
             ? {
                 ...entry,
                 kind: "native_activity",
-                step: activity.tool_step,
                 activity: harnessToolActivity(activity, running, recoveredArtifacts.has(activity.id)),
               }
             : { ...entry, kind: "legacy_activity", activity }
@@ -4042,12 +4067,8 @@ function TurnSummary({
     Boolean(usedCapabilities?.length) ||
     Boolean(plan?.total) ||
     Boolean(retryLabel) ||
-    // Reasoning only fills the panel when the reader asked to see it; otherwise
-    // a reasoning-only turn would offer an expansion that reveals nothing.
     timeline.some(
-      (entry) =>
-        entry.kind !== "reasoning" ||
-        (showReasoning && entry.activity.content.trim().length > 0)
+      (entry) => entry.kind !== "reasoning" || entry.activity.content.trim()
     )
   const canCollapseActivity =
     hasActivityDetails &&
@@ -4064,7 +4085,6 @@ function TurnSummary({
   // The waiting label and reasoning shimmer must follow the same visual tail.
   const lastTimelineEntry = timeline.at(-1)
   const hasVisibleTrailingReasoning =
-    showReasoning &&
     lastTimelineEntry?.kind === "reasoning" &&
     lastTimelineEntry.activity.content.trim().length > 0
   const showThinkingActivity =
@@ -4439,8 +4459,7 @@ function TurnSummary({
               )}
               {displayTimeline.map((entry, index) => {
                 if (entry.kind === "reasoning") {
-                  if (!showReasoning || !entry.activity.content.trim())
-                    return null
+                  if (!entry.activity.content.trim()) return null
                   return (
                     <ReasoningActivity
                       key={entry.id}
@@ -4527,17 +4546,17 @@ function TurnSummary({
                       onPreviewImage={onPreviewImage}
                       onDownload={onDownload}
                       downloadingFileId={downloadingFileId}
-                      open={
-                        firstActivity
-                          ? nativeActivityOpen(firstActivity.item.id)
-                          : false
-                      }
+                      open={entries.some(({ item }) =>
+                        nativeActivityOpen(item.id)
+                      )}
                       onOpenChange={
                         firstActivity
                           ? (open) => {
                               onActivityDisclosureToggle?.()
                               onNativeActivityOpenChange(
-                                firstActivity.item.id,
+                                open
+                                  ? [firstActivity.item.id]
+                                  : entries.map(({ item }) => item.id),
                                 open
                               )
                             }
@@ -5564,7 +5583,7 @@ export function ConversationThread({
         nativeActivityOpen={(itemId) =>
           nativeActivityOpenByKey[nativeActivityKey(itemId)] ?? false
         }
-        onNativeActivityOpenChange={(itemId, open) => {
+        onNativeActivityOpenChange={(itemIds, open) => {
           setTurnActivityOpenByKey((current) =>
             turnActivityKey in current
               ? current
@@ -5577,10 +5596,14 @@ export function ConversationThread({
                 : { ...current, [turnActivityKey]: true }
             )
           }
-          setNativeActivityOpenByKey((current) => ({
-            ...current,
-            [nativeActivityKey(itemId)]: open,
-          }))
+          setNativeActivityOpenByKey((current) => {
+            const next = { ...current }
+            for (const id of itemIds) {
+              if (open) next[nativeActivityKey(id)] = true
+              else delete next[nativeActivityKey(id)]
+            }
+            return next
+          })
         }}
         visibleActivities={visibleTurnActivities}
         nativeActivities={visibleNativeActivities}

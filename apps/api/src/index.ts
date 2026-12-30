@@ -1,4 +1,6 @@
 import { assertRuntimeLayoutReady } from "./operations/runtime-layout-readiness.js";
+import { assertProductionCredentials } from "./operations/production-credentials.js";
+import { PrismaAuthRepository } from "./modules/auth/repository.js";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,7 +53,7 @@ export type ApiLifecycle = {
 
 const STABLE_REASON_CODE = /^[A-Z][A-Z0-9_]{0,119}$/u;
 
-type ApiStartupStage = "connections" | "runtime-layout" | "object-storage" | "bootstrap" | "services";
+type ApiStartupStage = "credentials" | "connections" | "runtime-layout" | "object-storage" | "bootstrap" | "services";
 
 export class ApiStartupError extends Error {
   constructor(readonly stage: ApiStartupStage, cause: unknown) {
@@ -176,9 +178,11 @@ export async function main(): Promise<void> {
     : null;
   let services: AppServices | null = null;
   let lifecycle: ApiLifecycle | null = null;
-  let stage: ApiStartupStage = "connections";
+  let stage: ApiStartupStage = "credentials";
 
   try {
+    await assertProductionCredentials(config, new PrismaAuthRepository(prisma));
+    stage = "connections";
     await Promise.all([
       mkdir(config.userDataRoot, { recursive: true }),
       mkdir(config.capabilityRoot, { recursive: true }),
