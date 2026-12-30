@@ -104,7 +104,9 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 
 v34 的普通回合和目标回合由 API 解析授权，Worker 校验已发布的快照。五种 Agent 都通过 Core MCP 的 `list_capabilities`、`read_capability_skill` 和 `call_capability_tool` 发现和调用当前可用的资源。无需逐个勾选。手选插件会提高目录优先级，手选独立 Skill 会随本轮提供指引。Worker 优先连接手选插件，MCP 发现阶段最多等待 10 秒，超时的服务在本轮显示为不可用。Plan 只保留选中 Skill 的指引。应用只加载绑定的资源，未隔离的历史应用工作区不会获得个人目录。
 
-升级验收时，保留 v33 已安装的资源，在旧会话中发起新回合，分别核对 `conversation.capability.attached` 的优先标记、可用状态和实际读取或调用后的 `conversation.capability.used`。个人 MCP 可用性以 Worker 的 `availableMcpServerIds` 为准。使用相对路径的个人 stdio 命令从任务工作区启动，应用绑定的 stdio 命令使用隔离的运行环境。不要记录上游地址、参数、凭据或工具返回值。
+升级验收时，保留 v33 已安装的资源，在旧会话中发起新回合，分别核对 `conversation.capability.attached` 的优先标记、可用状态和首次成功使用后的 `conversation.capability.used`。个人 MCP 可用性以 Worker 的 `availableMcpServerIds` 为准。发现工具也会使用凭据，核对实际调用时应按回合查找 Worker 的 `harness capability invoked` 日志。该日志只记录回合 ID、资源类型和资源 ID，可以区分读取 Skill、调用插件工具和调用个人 MCP。不要记录上游地址、参数、凭据或工具返回值。
+
+使用相对路径的个人 stdio 命令从任务工作区启动，应用绑定的 stdio 命令使用隔离的运行环境。
 
 恢复运行中的回合时重新校验授权和工具清单。升级前已启动的回合不会中途获得新工具。已发布应用校验安装版本锁定的包，作者更新个人安装不会替换该副本。确认撤权或工具清单发生实质变化时，原回合按失败结算，不会重发用户输入。临时租约冲突仍由 Controller 在后续扫描时重新检查。
 

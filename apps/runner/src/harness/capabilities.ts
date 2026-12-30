@@ -184,15 +184,19 @@ export async function openHarnessCapabilities(input: {
     ])).digest("hex");
     return {
       token: randomBytes(32).toString("base64url"), prompt, availability, capabilityDigest, close,
-      firstUse(request: CapabilityRequest) {
+      recordUse(request: CapabilityRequest) {
+        const server = request.name === harnessCapabilityTools.call
+          ? servers.find(entry => entry.key === request.input.server)
+          : undefined;
         const id = request.name === harnessCapabilityTools.read
           ? catalog.skills.find(skill => skill.name === request.input.name)?.capabilityId
-          : request.name === harnessCapabilityTools.call
-            ? servers.find(server => server.key === request.input.server && server.target.kind !== "personal")?.id
-            : undefined;
-        if (!id || isBuiltInCapabilityId(id) || used.has(id)) return;
-        used.add(id);
-        return id;
+          : server?.id;
+        if (!id || isBuiltInCapabilityId(id)) return;
+        // Personal MCP servers have no attached plugin or Skill event.
+        const resourceKind = server?.target.kind === "personal" ? "mcp" : server?.target.kind ?? "skill";
+        const firstCapabilityUse = resourceKind !== "mcp" && !used.has(id);
+        if (firstCapabilityUse) used.add(id);
+        return { id, resourceKind, firstCapabilityUse };
       },
       async execute(request: CapabilityRequest, requestSignal: AbortSignal): Promise<CallToolResult> {
         const unavailable = failureToolResult({ code: "CAPABILITY_UNAVAILABLE", retryable: false });

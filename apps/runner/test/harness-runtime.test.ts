@@ -2003,6 +2003,7 @@ it.each(capabilityHarnesses.flatMap(harness => [false, true].map(resume => ({ ha
   { timeout: 45_000 }, async ({ harness, resume }) => {
     const { input, workspaceManager, sink, outbox } = await fixture({ harness });
     const logger = pino({ enabled: false });
+    const usage = vi.spyOn(logger, "info");
     const pluginId = randomUUID();
     const source = "LINKSENSE_CREDENTIAL_" + "A".repeat(32);
     const personal = "LINKSENSE_MCP_CREDENTIAL_" + "B".repeat(32);
@@ -2144,6 +2145,12 @@ it.each(capabilityHarnesses.flatMap(harness => [false, true].map(resume => ({ ha
     expect(requests[4]).toContain("PERSONAL_MCP_RESULT");
     expect(readSkill).toHaveBeenCalledOnce();
     expect(calls).toBe(2);
+    const turnId = input.projectionTurnId;
+    expect(usage.mock.calls.filter(([, message]) => message === "harness capability invoked")).toEqual([
+      [{ turnId, resourceKind: "skill", resourceId: pluginId }, "harness capability invoked"],
+      [{ turnId, resourceKind: "plugin", resourceId: pluginId }, "harness capability invoked"],
+      [{ turnId, resourceKind: "mcp", resourceId: serverId }, "harness capability invoked"],
+    ]);
     expect(events.filter(event => "eventType" in event && event.eventType === "conversation.capability.used")).toMatchObject([
       { payload: { capability_id: pluginId } },
     ]);

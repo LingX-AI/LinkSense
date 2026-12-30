@@ -355,7 +355,7 @@ type HarnessRuntimeOptions = {
   runtimeEnvironmentForOwner: (ownerId: string) => Promise<Record<string, string>>;
   modelGateway: ModelGatewayRuntime;
   eventSink: Pick<HttpRunnerEventSink, "publishBatch" | "readHarnessDeliveryState" | "reportStartSettled">;
-  logger: Pick<Logger, "warn" | "error">;
+  logger: Pick<Logger, "info" | "warn" | "error">;
   processIdentity?: ProcessIdentity;
   reserveProcessSlot?: (limit: number) => Promise<() => Promise<void>>;
   /**
@@ -538,14 +538,19 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         !coreToolTokenMatches(turn.capabilities.token, token)) return null;
     const grant = turn.capabilities;
     const result = await grant.execute(request, signal);
-    const id = !result.isError && grant.firstUse(request);
-    if (id) {
+    const usage = !result.isError && grant.recordUse(request);
+    if (usage) {
+      this.options.logger.info({
+        turnId: turn.turnId, resourceKind: usage.resourceKind, resourceId: usage.id,
+      }, "harness capability invoked");
+    }
+    if (usage && usage.firstCapabilityUse) {
       // A reporting failure cannot turn a completed upstream write into a retry.
       await this.options.eventSink.publishBatch(conversationId, [{
         harness: this.options.harness, turnId: turn.turnId, runtimeGeneration: turn.runtimeGeneration,
         ...(bindingLeaseEpoch === undefined ? {} : { bindingLeaseEpoch }),
         eventType: "conversation.capability.used", visibility: "user_collapsed",
-        payload: { schema_version: 1, capability_id: id },
+        payload: { schema_version: 1, capability_id: usage.id },
       }]).catch(() => this.options.logger.warn({ conversationId, turnId: turn.turnId }, "capability usage recording failed"));
     }
     return result;
