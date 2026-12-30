@@ -3392,6 +3392,29 @@ function isVisibleNativeLifecycleEntry(activity: NativeLifecycleEntry) {
   )
 }
 
+// These calls have a completion signal but no file IDs. Codex MCP results
+// already identify their outputs and use the exact IDs instead.
+function hasImageGenerationWithoutFileIds(
+  activities: readonly ConversationActivity[],
+  nativeActivities: readonly NativeLifecycleEntry[]
+) {
+  return (
+    activities.some(
+      (activity) =>
+        activity.type === "tool_completed" &&
+        activity.tool_outcome === "completed" &&
+        isHarnessTool(activity) &&
+        isHarnessImageGeneration(activity)
+    ) ||
+    nativeActivities.some(
+      ({ item, method }) =>
+        method === "item/completed" &&
+        item.type === "imageGeneration" &&
+        item.status === "completed"
+    )
+  )
+}
+
 function earliestTimestamp(values: Array<string | null | undefined>) {
   let earliest: { value: string; timestamp: number } | undefined
   for (const value of values) {
@@ -4927,6 +4950,7 @@ export function ConversationThread({
     message.artifacts?.forEach(indexConversationFile)
   })
   const inlineArtifactIds = new Set<string>()
+  const inlineImagesByMessage = new Map<ConversationMessage, string[]>()
   const activityImageArtifactIds = new Set<string>()
   const generatedImageFileIds = new Set<string>()
   for (const message of messages) {
@@ -4944,9 +4968,14 @@ export function ConversationThread({
         file.turn_id === message.turn_id &&
         isPreviewableConversationImage(file)
       ) {
-        inlineArtifactIds.add(file.id.toLowerCase())
+        const id = file.id.toLowerCase()
+        inlineArtifactIds.add(id)
         if (message.phase === "commentary") {
-          activityImageArtifactIds.add(file.id.toLowerCase())
+          activityImageArtifactIds.add(id)
+        } else if (file.kind === "artifact") {
+          const ids = inlineImagesByMessage.get(message) ?? []
+          ids.push(id)
+          inlineImagesByMessage.set(message, ids)
         }
       }
     }
@@ -5173,6 +5202,22 @@ export function ConversationThread({
   const imageArtifactIdsByTurn = new Map<string, string[]>()
   for (const [turnId, artifacts] of artifactsByTurn) {
     const imageIds: string[] = []
+    // Final-answer embeds were excluded from automatic artifact cards.
+    // Reserve all their IDs before the gallery deduplicates aliases.
+    const finalMessage = finalMessageByTurn.get(turnId)
+    const embeds = finalMessage && inlineImagesByMessage.get(finalMessage)
+    if (
+      embeds &&
+      hasImageGenerationWithoutFileIds(
+        activitiesByTurn.get(turnId) ?? [],
+        nativeLifecycleByTurn.get(turnId) ?? []
+      )
+    ) {
+      for (const id of embeds) {
+        imageIds.push(id)
+        generatedImageFileIds.add(id)
+      }
+    }
     for (const [id, file] of artifacts) {
       if (!isPreviewableConversationImage(file)) continue
       imageIds.push(id)
