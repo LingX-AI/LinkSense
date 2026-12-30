@@ -1,6 +1,10 @@
 # Voluntary deployment statistics
 
-Administrators can opt in during initialization or in **System settings → Privacy and statistics**. Existing deployments remain off. One administrator can claim the invitation, and closing it leaves the deployment off. The setup wizard allows withdrawal before any model is configured. The update checker is independent.
+On new deployments, the initialization form preselects community statistics only when the API advertises `telemetry_available: true`. Administrators can open the statistics and privacy links before submitting and preview the fields in system settings. Uncheck the box before creating the administrator to skip registration. Only a successful initialization with `telemetry_opt_in: true` enables reporting. Missing or false values stay off.
+
+Upgrades preserve existing choices. Deployments without a decision stay off unless an administrator enables reporting. Closing the one-time invitation leaves it off. Administrators can withdraw during model setup or later in **System settings → Privacy and statistics**.
+
+The API scheduler checks locally every minute. Once enabled, the deployment registers on a due check and sends a heartbeat about 24 hours after each successful report. This works with no administrator signed in and is independent of checking for software updates.
 
 See the [service protocol](https://github.com/LingX-AI/linksense-doc/blob/main/docs/statistics/protocol.md) for fields, counting rules and retention. The [dashboard](https://linksense.org/stats/?lang=en) displays participating deployments. It cannot measure all installations or individual users.
 

@@ -80,7 +80,9 @@ network access or changes to the installation.
 
 ## Community statistics
 
-Only an administrator can opt in. The installer does not register installations.
+The installer does not register installations. On new deployments where reporting
+is allowed, the setup form preselects community statistics. Uncheck it before
+creating the administrator account to decline. Upgrades preserve existing choices.
 The release installer records Linux or macOS from the host. Containers launched
 without that information report an unknown host.
 
