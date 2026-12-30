@@ -13,8 +13,11 @@ import { isAutomationToolItem } from "@/features/conversations/automation-tool-a
 
 export type NativeLifecycleMethod = "item/started" | "item/completed"
 
-// Unnamed tools have no MCP identity and must never be emitted as native events.
-export type ActivityDisplayItem = NativeCodexItem | { type: "toolCall"; id: string }
+// These display-only items must never be emitted as native events.
+export type ActivityDisplayItem =
+  | NativeCodexItem
+  | { type: "toolCall"; id: string }
+  | { type: "capabilityUse"; id: string; name: string }
 
 type ToolResultNotice = {
   category: HarnessToolActivity | "workspace"
@@ -61,6 +64,9 @@ type NativeFileChange = {
 
 export type NativeActivityViewModel = {
   result?: ToolResultNotice
+  group?: readonly NativeToolActivity[]
+  commandActivity?: NativeToolActivity
+  viewedImage?: { fileId?: string }
   summary: string | null
   summaryKey: string | null
   summaryValues: Record<string, string | number>
@@ -110,6 +116,16 @@ export function getNativeActivityPreview(
   model: NativeActivityViewModel,
   label: string
 ): string | null {
+  if (model.group) {
+    return joinedNativeValues(
+      model.group.map((activity) =>
+        getNativeActivityPreview(
+          buildNativeActivityViewModel(activity.item, activity.method, activity),
+          label
+        )
+      )
+    )
+  }
   return joinedNativeValues(
     [
       ...model.commands,
@@ -153,21 +169,20 @@ export function isImageGenerationNativeItem(item: ActivityDisplayItem): boolean 
   )
 }
 
-type NativeToolSummaryStats = {
-  loadedTools: number
-  runningLoadedTools: number
-  calledTools: number
-  runningCalledTools: number
-  editedFiles: number
-  runningEditedFiles: number
-  exploredFiles: number
-  runningExploredFiles: number
-  commands: number
-  runningCommands: number
-  webSearches: number
-  runningWebSearches: number
-  dynamicTools: string[]
-}
+// A stable order keeps the header from jumping as calls finish.
+const summaryCategories = [
+  "loadedTools",
+  "calledTools",
+  "editedFiles",
+  "readFiles",
+  "searchFiles",
+  "listFiles",
+  "commands",
+  "webSearch",
+  "imageViews",
+] as const
+
+type SummaryCategory = (typeof summaryCategories)[number]
 
 function nonempty(values: Array<string | null | undefined>) {
   return values
@@ -200,24 +215,6 @@ function durationRow(durationMs: number | null | undefined) {
       ] satisfies NativeActivityDetailRow[])
 }
 
-function emptyNativeToolSummaryStats(): NativeToolSummaryStats {
-  return {
-    loadedTools: 0,
-    runningLoadedTools: 0,
-    calledTools: 0,
-    runningCalledTools: 0,
-    editedFiles: 0,
-    runningEditedFiles: 0,
-    exploredFiles: 0,
-    runningExploredFiles: 0,
-    commands: 0,
-    runningCommands: 0,
-    webSearches: 0,
-    runningWebSearches: 0,
-    dynamicTools: [],
-  }
-}
-
 function normalizeNativeFileChanges(
   item: Extract<NativeCodexItem, { type: "fileChange" }>,
   artifactIdsByChange?: Readonly<Record<string, string>>
@@ -243,163 +240,85 @@ function normalizeNativeFileChanges(
   ]
 }
 
-function collectNativeToolSummaryStats(
-  activities: readonly NativeToolActivity[]
-) {
-  const stats = emptyNativeToolSummaryStats()
-  const editedFileKeys = new Set<string>()
-  const runningEditedFileKeys = new Set<string>()
-  const dynamicToolNames = new Set<string>()
-
-  for (const activity of activities) {
-    const running = activity.method === "item/started"
-    const item = activity.item
-
-    if (item.type === "commandExecution") {
-      const actions = item.commandActions ?? []
-      if (actions.length === 0) {
-        stats.commands += 1
-        if (running) stats.runningCommands += 1
-        continue
-      }
-
-      for (const action of actions) {
-        if (isSkillDefinitionReadAction(action)) {
-          stats.loadedTools += 1
-          if (running) stats.runningLoadedTools += 1
-          continue
-        }
-        if (
-          action.type === "read" ||
-          action.type === "listFiles" ||
-          action.type === "search"
-        ) {
-          stats.exploredFiles += 1
-          if (running) stats.runningExploredFiles += 1
-          continue
-        }
-        if (action.type === "unknown") {
-          stats.commands += 1
-          if (running) stats.runningCommands += 1
-        }
-      }
-      continue
-    }
-
-    if (item.type === "mcpToolCall" || item.type === "toolCall") {
-      if (item.type === "mcpToolCall" && item.server === "node_repl") {
-        stats.commands += 1
-        if (running) stats.runningCommands += 1
-        continue
-      }
-      stats.calledTools += 1
-      if (running) stats.runningCalledTools += 1
-      continue
-    }
-
-    if (item.type === "fileChange") {
-      for (const [index, change] of normalizeNativeFileChanges(
-        item
-      ).entries()) {
-        const key = change.path
-          ? change.path.replaceAll("\\", "/")
-          : `${item.id}\u0000${index}`
-        editedFileKeys.add(key)
-        if (running) runningEditedFileKeys.add(key)
-      }
-      continue
-    }
-
-    if (item.type === "webSearch") {
-      stats.webSearches += 1
-      if (running) stats.runningWebSearches += 1
-      continue
-    }
-
-    if (item.type === "dynamicToolCall") {
-      const name = joinedNativeValues([item.namespace, item.tool])
-      if (name) dynamicToolNames.add(name)
-    }
-  }
-
-  stats.editedFiles = editedFileKeys.size
-  stats.runningEditedFiles = runningEditedFileKeys.size
-  stats.dynamicTools = [...dynamicToolNames]
-
-  return stats
-}
-
-function nativeToolSummaryPart(
-  category:
-    | "loadedTools"
-    | "calledTools"
-    | "editedFiles"
-    | "readFiles"
-    | "commands"
-    | "webSearch",
-  count: number,
-  state: "completed" | "running",
-  leading: boolean
-): NativeActivitySummaryPart {
-  const placement =
-    state === "running" ? "running" : leading ? "leading" : "following"
-  const pluralized = category !== "readFiles" && category !== "webSearch"
-  return {
-    key: pluralized
-      ? `conversation.nativeActivities.summary.${category}.${placement}_${count === 1 ? "one" : "other"}`
-      : `conversation.nativeActivities.summary.${category}.${placement}`,
-    values: { count },
-  }
-}
-
 function buildNativeToolSummaryParts(
   activities: readonly NativeToolActivity[]
 ) {
-  const stats = collectNativeToolSummaryStats(activities)
-  const parts: NativeActivitySummaryPart[] = []
-  const append = (
-    category: Parameters<typeof nativeToolSummaryPart>[0],
-    count: number,
-    runningCount: number
-  ) => {
-    const completedCount = Math.max(0, count - runningCount)
-    if (completedCount > 0) {
-      parts.push(
-        nativeToolSummaryPart(
-          category,
-          completedCount,
-          "completed",
-          parts.length === 0
-        )
-      )
-    }
-    if (runningCount > 0) {
-      parts.push(
-        nativeToolSummaryPart(
-          category,
-          runningCount,
-          "running",
-          parts.length === 0
-        )
-      )
-    }
+  const counts = new Map<SummaryCategory, { completed: number; running: number }>()
+  const editedFiles = new Map<string, boolean>()
+  const capabilities = new Set<string>()
+  const dynamicTools = new Set<string>()
+  function count(category: SummaryCategory, running: boolean) {
+    const totals = counts.get(category) ?? { completed: 0, running: 0 }
+    totals[running ? "running" : "completed"] += 1
+    counts.set(category, totals)
   }
 
-  // Keep the same stable order used by Codex Desktop's collapsed activity
-  // header so the summary does not jump as events complete.
-  append("loadedTools", stats.loadedTools, stats.runningLoadedTools)
-  append("calledTools", stats.calledTools, stats.runningCalledTools)
-  append("editedFiles", stats.editedFiles, stats.runningEditedFiles)
-  append("readFiles", stats.exploredFiles, stats.runningExploredFiles)
-  append("commands", stats.commands, stats.runningCommands)
-  append("webSearch", stats.webSearches, stats.runningWebSearches)
-  for (const tool of stats.dynamicTools) {
+  for (const { item, method } of activities) {
+    const running = method === "item/started"
+    switch (item.type) {
+      case "capabilityUse":
+        capabilities.add(item.name)
+        break
+      case "commandExecution":
+        if (!item.commandActions.length) count("commands", running)
+        for (const action of item.commandActions) {
+          if (isSkillDefinitionReadAction(action)) count("loadedTools", running)
+          else if (action.type === "read") count("readFiles", running)
+          else if (action.type === "search") count("searchFiles", running)
+          else if (action.type === "listFiles") count("listFiles", running)
+          else count("commands", running)
+        }
+        break
+      case "mcpToolCall":
+        count(item.server === "node_repl" ? "commands" : "calledTools", running)
+        break
+      case "toolCall":
+        count("calledTools", running)
+        break
+      case "fileChange":
+        for (const [index, change] of normalizeNativeFileChanges(item).entries()) {
+          const key =
+            change.path?.replaceAll("\\", "/") ?? `${item.id}\u0000${index}`
+          editedFiles.set(key, running || !!editedFiles.get(key))
+        }
+        break
+      case "webSearch":
+        count("webSearch", running)
+        break
+      case "imageView":
+        count("imageViews", running)
+        break
+      case "dynamicToolCall": {
+        const name = joinedNativeValues([item.namespace, item.tool])
+        if (name) dynamicTools.add(name)
+        break
+      }
+    }
+  }
+  for (const running of editedFiles.values()) count("editedFiles", running)
+
+  const parts: NativeActivitySummaryPart[] = Array.from(capabilities, (name) => ({
+    key: "conversation.nativeActivities.summary.usedCapability",
+    values: { name },
+  }))
+  for (const category of summaryCategories) {
+    const totals = counts.get(category)
+    if (!totals) continue
+    for (const state of ["completed", "running"] as const) {
+      const count = totals[state]
+      if (!count) continue
+      const placement =
+        state === "running" ? "running" : parts.length ? "following" : "leading"
+      const key = `conversation.nativeActivities.summary.${category}.${placement}_${count === 1 ? "one" : "other"}`
+      parts.push({ key, values: { count } })
+    }
+  }
+  for (const tool of dynamicTools) {
     parts.push({
       key: "conversation.nativeActivities.summary.dynamicTool",
       values: { tool },
     })
   }
-
   return parts
 }
 
@@ -438,7 +357,12 @@ export function buildNativeActivityViewModel(
     }
   }
 
-  if (item.type === "commandExecution" || item.type === "toolCall") {
+  if (
+    item.type === "commandExecution" ||
+    item.type === "toolCall" ||
+    item.type === "capabilityUse" ||
+    item.type === "imageView"
+  ) {
     summaryParts = buildNativeToolSummaryParts([{ item, method }])
   }
 
@@ -608,20 +532,12 @@ export function buildNativeActivityViewModel(
     }
   }
 
-  if (item.type === "imageView") {
-    summaryKey =
-      method === "item/started"
-        ? "conversation.nativeActivities.imageViewRunning"
-        : "conversation.nativeActivities.imageViewCompleted"
-    if (item.path) {
-      detailRows.push({
-        labelKey: "conversation.nativeActivityDetails.fields.path",
-        kind: "text",
-        value: item.path,
-        code: true,
-      })
-    }
-  }
+  // A viewed image is previewed by file ID only. Its workspace path must
+  // not appear in the live summary, result label or expanded details.
+  const viewedImage =
+    item.type === "imageView" && (item.fileId || method === "item/completed")
+      ? { fileId: item.fileId }
+      : undefined
 
   if (item.type === "reasoning") {
     summary = joinedNativeValues(item.summary ?? [])
@@ -705,6 +621,10 @@ export function buildNativeActivityViewModel(
   }
   return {
     ...(options.result ? { result: options.result } : {}),
+    commandActivity: commands.length
+      ? { item, method, result: options.result }
+      : undefined,
+    viewedImage,
     summary,
     summaryKey,
     summaryValues,
@@ -719,7 +639,8 @@ export function buildNativeActivityViewModel(
       commands.length ||
       fileChanges.length ||
       searchQueries.length ||
-      detailRows.length
+      detailRows.length ||
+      viewedImage
     ),
   }
 }
@@ -733,37 +654,94 @@ export function buildNativeCommandGroupViewModel(
 export function buildNativeToolGroupViewModel(
   activities: NativeToolActivity[]
 ): NativeActivityViewModel {
-  const activityModels = activities.map((activity) =>
-    buildNativeActivityViewModel(activity.item, activity.method, activity)
-  )
+  const first = activities[0]
+  if (activities.length === 1 && first) {
+    const model = buildNativeActivityViewModel(first.item, first.method, first)
+    if (!model.summaryParts.length) {
+      model.summaryParts = buildNativeToolSummaryParts(activities)
+    }
+    return model
+  }
+
+  // Keep the calls intact. The disclosure builds the redacted rows lazily,
+  // so a status or preview cannot become detached from its own call.
   const running = activities.some(
     (activity) => activity.method === "item/started"
   )
 
   return {
-    ...(activities.length === 1 && activities[0]?.result ? { result: activities[0].result } : {}),
+    group: activities,
     summary: null,
     summaryKey: null,
     summaryValues: {},
     summaryParts: buildNativeToolSummaryParts(activities),
     status: running ? "running" : "completed",
-    commands: activityModels.flatMap((model) => model.commands),
-    fileChanges: [
-      ...new Map(
-        activityModels
-          .flatMap((model) => model.fileChanges)
-          .map((change, index) => [
-            change.artifactId
-              ? `\0${change.artifactId}`
-              : (change.path?.replaceAll("\\", "/") ?? `\0${index}`),
-            change,
-          ])
-      ).values(),
-    ],
-    searchQueries: uniqueNonempty(
-      activityModels.flatMap((model) => model.searchQueries)
+    commands: [],
+    fileChanges: [],
+    searchQueries: [],
+    detailRows: [],
+    expandable: activities.some(
+      ({ item, method }) =>
+        item.type !== "imageView" || item.fileId || method === "item/completed"
     ),
-    detailRows: activityModels.flatMap((model) => model.detailRows),
-    expandable: activityModels.some((model) => model.expandable),
   }
+}
+
+function groupResult(activity: NativeToolActivity): ToolResultNotice | undefined {
+  if (activity.result) return activity.result
+  const { item, method } = activity
+  if (method !== "item/completed" || !("status" in item)) return
+  const category =
+    item.type === "commandExecution"
+      ? "command"
+      : item.type === "fileChange"
+        ? "write"
+        : "other"
+  if (item.status === "declined") return { category, state: "denied" }
+  if (item.status === "inProgress") return { category, state: "stopped" }
+  if (
+    item.status === "failed" ||
+    (item.type === "commandExecution" &&
+      item.exitCode != null &&
+      item.exitCode !== 0)
+  ) {
+    return { category, state: "failed" }
+  }
+}
+
+export function buildNativeToolGroupDetails(
+  source: NativeActivityViewModel
+): Array<{ activity: NativeToolActivity; model: NativeActivityViewModel }> {
+  if (source.commandActivity) {
+    const activity = source.commandActivity
+    return [{ activity, model: { ...source, result: groupResult(activity) } }]
+  }
+  if (!source.group) return []
+
+  // Keep the latest edit to each path at its original position, retaining
+  // distinct registered artifacts even when their display paths match.
+  const lastChange = new Map<string, NativeFileChange>()
+  const rows = source.group.map((activity) => {
+    const { item, method } = activity
+    const model = buildNativeActivityViewModel(item, method, {
+      ...activity,
+      result: groupResult(activity),
+    })
+    for (const change of model.fileChanges) {
+      const key = change.artifactId
+        ? `\0${change.artifactId}`
+        : change.path?.replaceAll("\\", "/")
+      if (key) lastChange.set(key, change)
+    }
+    return { activity, model }
+  })
+  const kept = new Set(lastChange.values())
+  return rows.flatMap(({ activity, model }) => {
+    if (!model.fileChanges.length) return [{ activity, model }]
+    const fileChanges = model.fileChanges.filter(
+      (change) => !change.path || kept.has(change)
+    )
+    if (!fileChanges.length && !model.result) return []
+    return [{ activity, model: { ...model, fileChanges } }]
+  })
 }
