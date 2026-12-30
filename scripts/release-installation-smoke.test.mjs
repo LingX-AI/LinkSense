@@ -703,7 +703,7 @@ test("installation HTTPS uses the distribution's available CA bundle and fails c
   await assert.rejects(readSystemCaBundle([directory, rpm]), { code: "EISDIR" })
 })
 
-test("installation accounts use random passwords within the application's 8–16 character policy", () => {
+test("installation accounts use random passwords compatible with previous releases limited to 16 characters", () => {
   const passwords = Array.from({ length: 20 }, verificationPassword)
   assert.equal(new Set(passwords).size, passwords.length)
   for (const password of passwords) {

@@ -1748,9 +1748,9 @@ export const errorCatalog = {
     message_key: "errors.auth.passwordPolicyViolation",
     http_status: 400,
     messages: {
-      "zh-CN": "密码需为 8～16 个字符，至少包含两类字符（大写字母、小写字母、数字、标点或符号）。",
+      "zh-CN": "密码需为 8～128 个字符，至少包含两类字符（大写字母、小写字母、数字、标点或符号）。",
       "en-US":
-        "Use 8–16 characters from at least two groups (uppercase letters, lowercase letters, digits, and punctuation or symbols).",
+        "Use 8–128 characters from at least two groups (uppercase letters, lowercase letters, digits, and punctuation or symbols).",
     },
   },
   PASSWORD_RESET_REQUEST_ACCEPTED: {

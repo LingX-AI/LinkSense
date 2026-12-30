@@ -9,6 +9,7 @@ describe("password schema", () => {
     expect(passwordSchema.safeParse("Abcdef1!").success).toBe(true)
     expect(passwordSchema.safeParse("Abc😀def1!").success).toBe(true)
     expect(passwordSchema.safeParse("Aa1!xxxxxxxxxxxx").success).toBe(true)
+    expect(passwordSchema.safeParse("a".repeat(127) + "😀").success).toBe(true)
   })
 
   it("accepts two or more categories, including digits with symbols", () => {
@@ -29,6 +30,6 @@ describe("password schema", () => {
     expect(passwordSchema.safeParse("abcdefgh").success).toBe(false)
     expect(passwordSchema.safeParse("12345678").success).toBe(false)
     expect(passwordSchema.safeParse("abcdef1").success).toBe(false)
-    expect(passwordSchema.safeParse("Aa1!xxxxxxxxxxxxx").success).toBe(false)
+    expect(passwordSchema.safeParse("a".repeat(128) + "😀").success).toBe(false)
   })
 })

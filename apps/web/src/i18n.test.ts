@@ -1149,6 +1149,7 @@ describe("i18n resources", () => {
         "ja-JP": /2種類以上/u,
       }
       expect(message).toMatch(minimum[locale])
+      expect(message).toContain("128")
       expect(message).not.toMatch(/Unicode|code points?/iu)
       const fallback = i18n.cloneInstance({ forkResourceStore: true })
       fallback.removeResourceBundle(locale, "translation")
