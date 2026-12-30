@@ -26,6 +26,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   WEB_SEARCH_RATE_LIMITED: "検索リクエストが多すぎます。しばらくしてから再試行してください。",
   WEB_SEARCH_RESPONSE_INVALID: "検索結果を利用できません。管理者にお問い合わせください。",
   WEB_SEARCH_TIMEOUT: "検索がタイムアウトしました。しばらくしてから再試行してください。",
+  DATA_PROTECTION_BLOCKED: "組織のデータセキュリティ設定により、この操作はブロックされました。送信内容と権限を確認するか、管理者にお問い合わせください。",
   PRIVACY_MASKING_SETTINGS_UNAVAILABLE: "プライバシーマスキング設定を一時的に読み取れません。マスクされていない内容を送信しないため、しばらくしてから再試行するか管理者に連絡してください。",
 
   CONNECTION_CLIENT_SECRET_REQUIRED: "アプリのシークレットを入力してください。アプリ ID を変更する場合は、新しいアプリのシークレットも必要です。",
@@ -501,6 +502,9 @@ export const auditMessages = {
     system_initialization_rejected: "システムの初期設定を拒否",
     system_initialized: "システムを初期設定",
     usage_exported: "利用状況分析をエクスポート",
+    privacy_masking_settings_updated: "個人の保護ルールを更新",
+    conversation_share_revoked: "タスクの共有リンクを無効化",
+    data_protection_decided: "データ保護ポリシーを適用",
     sensitive_data_settings_updated: "機密データの設定を更新",
     voice_transcription_settings_updated: "音声文字起こしの設定を更新",
     user_admin_self_change_rejected: "管理者による自己変更を拒否",
@@ -531,6 +535,7 @@ export const auditMessages = {
   },
   targetTypes: {
     organization_memory: "組織メモリ",
+    user_privacy_masking: "個人の保護ルール",
     web_search: "ウェブ検索設定",
     connection_provider: "コネクタ",
     connection: "個人用接続",

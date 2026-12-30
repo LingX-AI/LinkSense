@@ -41,7 +41,7 @@ import { privacyMaskingKindLabelKeys } from "./kinds"
 
 import { ruleFieldId, type RuleField, type RuleFieldError } from "./rule-field"
 
-function ModeSelect<Value extends string>({
+export function ModeSelect<Value extends string>({
   id,
   value,
   items,
@@ -85,15 +85,17 @@ function ModeSelect<Value extends string>({
   )
 }
 
+type AdvancedRules = Pick<PrivacyMaskingSettings, "personal_rules" | "phone_region" | "custom_rules">
+
 export function PrivacyMaskingRules({
   settings,
   disabled,
   onChange,
   fieldError,
 }: {
-  settings: PrivacyMaskingSettings
+  settings: AdvancedRules
   disabled: boolean
-  onChange: (patch: Partial<PrivacyMaskingSettings>) => void
+  onChange: (patch: AdvancedRules) => void
   fieldError: RuleFieldError | null
 }) {
   const { t, i18n } = useTranslation()

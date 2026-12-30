@@ -1,3 +1,4 @@
+import { defaultProtectionPolicy } from "@linksense/shared";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -200,8 +201,13 @@ describe("controller and dynamic worker HTTP contracts", () => {
           serviceSessionId ? { serviceSessionId } : {},
         );
 
-        await expect(sink.recordPrivacyMasking(capture)).resolves.toBeUndefined();
-        expect(record).toHaveBeenCalledExactlyOnceWith(legacyApi ? { ...capture, hints: [] } : capture);
+        if (legacyApi) {
+          await expect(sink.recordPrivacyMasking(capture)).rejects.toThrow("400");
+          expect(record).not.toHaveBeenCalled();
+        } else {
+          await expect(sink.recordPrivacyMasking(capture)).resolves.toBeUndefined();
+          expect(record).toHaveBeenCalledExactlyOnceWith(capture);
+        }
         expect(workers.request).not.toHaveBeenCalled();
       } finally {
         await sink?.close();
@@ -238,6 +244,7 @@ describe("controller and dynamic worker HTTP contracts", () => {
 
   it("preserves capability metadata and privacy masking over Fetch", async () => {
     const privacyMasking = {
+      organization: defaultProtectionPolicy, policy_revision: 1,
       revision: 3,
       secrets: true,
       personal: false,

@@ -153,7 +153,7 @@ import type {
   ResolvedModelTransitionRuntime,
   ResolvedModelRuntime,
 } from "../system/model-provider-settings.js";
-import type { PrivacyMaskingSettingsService } from "../privacy-masking/service.js";
+import type { TaskProtectionRuntime } from "@linksense/shared";
 import {
   buildOfficeAnnotationRunnerContext,
   inspectOfficeAnnotationPrompt,
@@ -800,10 +800,9 @@ export class ConversationService {
       "scheduleForUserMessage"
     >,
     private readonly developmentInstructions?: (ownerId: string, conversationId: string, harness: AiHarnessKind) => Promise<string | null>,
-    private readonly privacyMaskingSettings?: Pick<
-      PrivacyMaskingSettingsService,
-      "runtimeForUser"
-    >,
+    private readonly resolveProtection?: (
+      userId: string, conversationId?: string,
+    ) => Promise<TaskProtectionRuntime | undefined>,
     private readonly runnerColdStartBudgetMs = workerColdStartTimeoutMs(DEFAULT_WORKER_READY_TIMEOUT_SECONDS),
     private readonly resolveDefaultAiHarness: () => Promise<AiHarnessKind> = async () => DEFAULT_AI_HARNESS,
   ) {}
@@ -887,6 +886,7 @@ export class ConversationService {
       : await this.modelRuntimeSettings.resolveRuntime(userId, conversationId);
     return this.withPrivacyMasking(
       userId,
+      conversationId,
       await this.withObservedAutoCompaction(userId, conversationId, runtime),
     );
   }
@@ -907,6 +907,7 @@ export class ConversationService {
       : await this.modelRuntimeSettings.resolveRuntimeForSelection(model, reasoningEffort, source);
     return this.withPrivacyMasking(
       userId,
+      conversationId,
       await this.withObservedAutoCompaction(userId, conversationId, runtime),
     );
   }
@@ -1023,11 +1024,10 @@ export class ConversationService {
 
   private async withPrivacyMasking(
     userId: string,
+    conversationId: string | undefined,
     runtime: ResolvedModelRuntime,
   ): Promise<ResolvedModelRuntime> {
-    if (!this.privacyMaskingSettings) return runtime;
-    const privacyMasking =
-      await this.privacyMaskingSettings.runtimeForUser(userId);
+    const privacyMasking = await this.resolveProtection?.(userId, conversationId);
     if (!privacyMasking) return runtime;
     return {
       ...runtime,

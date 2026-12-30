@@ -1,3 +1,7 @@
+import {
+  protectionDecisionSchema,
+  protectionPolicySchema,
+} from "@linksense/shared"
 import { Badge } from "@/components/ui/badge"
 import {
   Dialog,
@@ -43,6 +47,51 @@ export function AuditLogDetailDialog({
   const metadata = Object.entries(record.metadata ?? {}).sort(
     ([left], [right]) => left.localeCompare(right)
   )
+  const decision = record.action === "data_protection_decided"
+  const policyChange = record.action === "sensitive_data_settings_updated"
+  const isLocalPermission = (key: string) =>
+    policyChange &&
+    (key === "local_search_allowed" || key === "local_share_allowed")
+  const metadataLabel = (key: string) => {
+    if (
+      isLocalPermission(key) ||
+      (policyChange && (key === "mode" || key === "revision")) ||
+      (decision &&
+        (Object.hasOwn(protectionDecisionSchema.shape, key) ||
+          ["masked_count", "request_id", "turn_id"].includes(key)))
+    ) {
+      return t(`sensitiveData.${key}`)
+    }
+    return formatPublicTechnicalIdentifier(key)
+  }
+  const displayMetadata = (key: string, value: unknown) => {
+    if (isLocalPermission(key) && typeof value === "boolean")
+      return t(value ? "sensitiveData.allowed" : "sensitiveData.denied")
+    if (
+      policyChange &&
+      key === "mode" &&
+      protectionPolicySchema.shape.mode.safeParse(value).success
+    )
+      return t(`sensitiveData.${String(value)}`)
+    if (decision) {
+      if (
+        key === "action" &&
+        protectionDecisionSchema.shape.action.safeParse(value).success
+      )
+        return t(`sensitiveData.action_${String(value)}`)
+      if (
+        key === "outcome" &&
+        protectionDecisionSchema.shape.outcome.safeParse(value).success
+      )
+        return t(`sensitiveData.outcome_${String(value)}`)
+      if (
+        key === "source" &&
+        protectionDecisionSchema.shape.source.safeParse(value).success
+      )
+        return t(`sensitiveData.${String(value)}`)
+    }
+    return formatMetadataValue(value, emptyValue)
+  }
   const eventItems: DetailItem[] = [
     { label: t("admin.auditId"), value: record.id, technical: true },
     {
@@ -151,10 +200,10 @@ export function AuditLogDetailDialog({
             {metadata.map(([key, value]) => (
               <div key={key} className="min-w-0">
                 <dt className="text-xs break-all text-muted-foreground">
-                  {formatPublicTechnicalIdentifier(key)}
+                  {metadataLabel(key)}
                 </dt>
                 <dd className="mt-1 font-mono text-xs break-all whitespace-pre-wrap">
-                  {formatMetadataValue(value, emptyValue)}
+                  {displayMetadata(key, value)}
                 </dd>
               </div>
             ))}

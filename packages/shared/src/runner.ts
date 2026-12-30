@@ -11,7 +11,7 @@ import {
   reasoningEffortSchema,
 } from "./model-provider.js";
 import { modelTokenPricingSchema } from "./model-pricing.js";
-import { privacyMaskingRuntimeSchema } from "./privacy-masking.js";
+import { taskProtectionRuntimeSchema } from "./privacy-masking.js";
 
 export const runnerHarnessStartResultSchema = z.strictObject({
   harness: aiHarnessKindSchema,
@@ -147,6 +147,7 @@ export const harnessExecutionScopeSchema = z.strictObject({
   modelProviderRevision: z.number().int().positive().optional(),
   readableAttachmentPathsFingerprint: z.string().regex(harnessSessionGenerationPattern).optional(),
   // Null proves that masking was disabled. Older scopes have no evidence.
+  protectionRevision: z.number().int().nonnegative().optional(),
   privacyMaskingRevision: z.number().int().nonnegative().nullable().optional(),
 });
 export type HarnessExecutionScope = z.infer<
@@ -226,7 +227,7 @@ export const runnerModelProviderRuntimeSchema = z.strictObject({
   maxOutputTokens: modelContextWindowSchema.optional(),
   modelAutoCompactTokenLimit: modelContextWindowSchema.optional(),
   supportsImageInput: z.boolean().optional(),
-  privacyMasking: privacyMaskingRuntimeSchema.optional(),
+  privacyMasking: taskProtectionRuntimeSchema.optional(),
 });
 
 export const runnerHarnessSessionRecoverInputSchema =

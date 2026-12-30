@@ -386,6 +386,40 @@ describe("administrator audit metadata", () => {
     expect(screen.queryByText(userAgent)).not.toBeInTheDocument()
   })
 
+  it("shows the local model mode and both permission changes in audit details", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => envelope({
+      items: [{
+        id: "audit-local", action: "sensitive_data_settings_updated", result: "success",
+        created_at: "2026-07-13T02:07:00.000Z",
+        metadata: { mode: "local", local_search_allowed: false, local_share_allowed: true, revision: 4 },
+      }], next_cursor: null,
+    })))
+    const user = userEvent.setup()
+    renderAudit()
+    await user.click(await screen.findByRole("button", { name: "详情" }))
+    const dialog = within(await screen.findByRole("dialog"))
+    expect(dialog.getByText("仅用本地大模型执行任务")).toBeVisible()
+    expect(dialog.getByText("内置网页搜索").nextElementSibling).toHaveTextContent("禁止")
+    expect(dialog.getByText("新建公开分享").nextElementSibling).toHaveTextContent("允许")
+  })
+
+  it("shows the actual protection action and delivery status in the audit details", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => envelope({
+      items: [{
+        id: "audit-decision", action: "data_protection_decided", result: "rejected",
+        created_at: "2026-07-13T02:07:00.000Z",
+        metadata: { source: "search", action: "blocked", outcome: "not_sent", revision: 3, masked_count: 0 },
+      }], next_cursor: null,
+    })))
+    const user = userEvent.setup()
+    renderAudit()
+    await user.click(await screen.findByRole("button", { name: "详情" }))
+    const dialog = await screen.findByRole("dialog")
+    for (const text of ["网页搜索", "已拦截", "未发送", "组织策略版本"]) {
+      expect(within(dialog).getByText(text)).toBeVisible()
+    }
+  })
+
   it("keeps the details action on the right and shows every safe audit field", async () => {
     const userAgent = "Mozilla/5.0 audit-detail-test"
     vi.stubGlobal(

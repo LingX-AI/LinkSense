@@ -2025,18 +2025,23 @@ describe("LinkSense application", () => {
     const settingsNavigationLinks = settingsSidebar.querySelectorAll(
       ".settings-navigation-link"
     )
-    expect(settingsNavigationLinks).toHaveLength(29)
+    expect(settingsNavigationLinks).toHaveLength(28)
+    expect(settingsSidebar.querySelector('a[href="/settings/mask"]')).toBeNull()
     expect(
       within(settingsSidebar).getByRole("link", { name: "默认 Agent" })
     ).toHaveAttribute("href", "/admin/default-agent")
     expect(
       within(settingsSidebar).getByRole("link", { name: "组织记忆" })
     ).toHaveAttribute("href", "/admin/organization-memory")
-    expect(
-      within(settingsSidebar)
-        .getAllByRole("link", { name: "敏感数据处理" })
-        .map((link) => link.getAttribute("href"))
-    ).toEqual(["/settings/sensitive-data", "/admin/sensitive-data"])
+    for (const [name, href] of [
+      ["个人", "/settings/sensitive-data"],
+      ["管理", "/admin/sensitive-data"],
+    ]) {
+      const group = within(settingsSidebar).getByRole("navigation", { name })
+      expect(
+        within(group).getByRole("link", { name: "数据安全" })
+      ).toHaveAttribute("href", href)
+    }
     settingsNavigationLinks.forEach((link) => {
       expect(
         link.querySelectorAll(":scope > span:not([data-design-icon])")

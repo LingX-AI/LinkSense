@@ -132,6 +132,7 @@ function sameExecutionScope(
     stored.sandboxId === incoming.sandboxId &&
     stored.model === incoming.model &&
     stored.modelProviderRevision === incoming.modelProviderRevision &&
+    stored.protectionRevision === incoming.protectionRevision &&
     stored.privacyMaskingRevision === incoming.privacyMaskingRevision &&
     stored.readableAttachmentPathsFingerprint === incoming.readableAttachmentPathsFingerprint;
 }
@@ -304,6 +305,7 @@ export class HarnessSessionBindingService {
       runtime.model !== input.model ||
       runtime.reasoningEffort !== input.reasoningEffort ||
       runtime.modelProvider.revision !== original.scope.modelProviderRevision ||
+      runtime.modelProvider.privacyMasking?.policy_revision !== original.scope.protectionRevision ||
       (runtime.modelProvider.privacyMasking?.revision ?? null) !== original.scope.privacyMaskingRevision
     ) {
       throw new AppError("CONFLICT");

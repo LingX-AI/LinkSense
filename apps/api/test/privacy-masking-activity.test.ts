@@ -44,9 +44,10 @@ function fixture() {
       createdAt: new Date("2026-11-17T08:00:00.000Z"),
     },
   ]);
+  const audit = vi.fn();
   const prisma = {
-    $transaction: async (operations: Promise<unknown>[]) =>
-      Promise.all(operations),
+    auditLog: { create: audit },
+    $transaction: async (run: (tx: PrismaClient) => Promise<void>) => run(prisma),
     userPrivacyMaskingRecord: {
       createMany,
       deleteMany,
@@ -55,6 +56,7 @@ function fixture() {
     },
   } as unknown as PrismaClient;
   return {
+    audit,
     createMany,
     deleteMany,
     aggregate,
@@ -64,6 +66,35 @@ function fixture() {
 }
 
 describe("privacy masking activity", () => {
+  it.each(["unknown", "rejected"] as const)("uses a failed audit outcome for %s delivery", async outcome => {
+    const f = fixture();
+    await f.service.record({ ...capture(), decision: { source: "model", action: "mask", outcome, revision: 8 } });
+    expect(f.audit).toHaveBeenCalledWith({ data: expect.objectContaining({
+      result: "failed", metadataJson: expect.objectContaining({ outcome }),
+    }) });
+  });
+
+  it("links blocked decisions with no replacements to a single redacted admin and user record", async () => {
+    const f = fixture();
+    const decision = { source: "model", action: "blocked", outcome: "not_sent", revision: 8 } as const;
+    const row = { ...capture(), masked_count: 0, decision };
+    await f.service.record(row);
+    expect(f.audit).toHaveBeenCalledWith({ data: expect.objectContaining({
+      result: "rejected",
+      metadataJson: { ...decision, request_id: row.request_id, masked_count: 0 },
+    }) });
+    f.createMany.mockResolvedValueOnce({ count: 0 });
+    await f.service.record(row);
+    expect(f.audit).toHaveBeenCalledTimes(1);
+    expect(f.createMany.mock.calls[0]?.[0].data[0].hints).toEqual({ decision, hints: row.hints });
+    f.findMany.mockResolvedValueOnce([{
+      id: row.request_id, requestId: row.request_id, createdAt: new Date(), model: "model-a",
+      maskedCount: 0, kinds: row.kinds, hints: { decision, hints: row.hints },
+    }]);
+    const result = await f.service.listForUser(userId, { days: 7 });
+    expect(result.records[0]).toMatchObject({ decision, request_id: row.request_id, masked_count: 0 });
+  });
+
   it("stores counts only and prunes expired rows for the same user", async () => {
     const f = fixture();
     await f.service.record(capture());

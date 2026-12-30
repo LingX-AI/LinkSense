@@ -1,3 +1,4 @@
+import { defaultProtectionPolicy } from "@linksense/shared";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
@@ -101,7 +102,7 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
       return Response.json({ data: { accepted_delivery_ids: batch.events.map(({ deliveryId }) => deliveryId) } });
     },
   });
-  const gateway = new ModelGateway({ logger });
+  const gateway = new ModelGateway({ logger, sensitiveDataRelay: async () => ({ action: "forward" }) });
   const forbiddenCodexStart = vi.fn((): never => { throw new Error("Alternative task used Codex"); });
   const pool = new AppServerProcessPool({
     command: "unavailable-in-pi-worker-test",
@@ -170,6 +171,7 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
         revision: 1, baseUrl: `http://127.0.0.1:${address.port}/v1`,
         protocolMode: "native_responses", apiKey: providerKey,
         privacyMasking: {
+          organization: defaultProtectionPolicy, policy_revision: 1,
           revision: 1, secrets: false, personal: false, kinds: {}, words: [privateWord],
           words_any_case: true, words_whole: true, actions: {}, allow: [],
           placeholder_key: "d".repeat(64),

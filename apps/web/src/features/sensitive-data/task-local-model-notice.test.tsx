@@ -25,7 +25,7 @@ const localStatus = {
   model,
   local_models: [model],
 } satisfies SensitiveDataTaskStatus
-const noticeTitle = "检测到当前任务需要处理敏感数据"
+const noticeTitle = "此任务需由本地模型执行"
 const noticeDescription = "已切换到本地模型 Local A"
 const hideNoticeLabel = "以后不再提示"
 const preferenceKey = `linksense.sensitive-data.local-switch-notice.${ownerId}`
@@ -127,7 +127,7 @@ describe("local model switch notification", () => {
       <Task conversationId="task-b" status={idleStatus} active />
     )
     second.rerender(<Task conversationId="task-b" status={localStatus} />)
-    expect(screen.getByRole("status")).toHaveTextContent("敏感 · Local A")
+    expect(screen.getByRole("status")).toHaveTextContent("本地 · Local A")
     expect(
       screen.queryByText(noticeTitle, { selector: "[data-title]" })
     ).not.toBeInTheDocument()
@@ -153,7 +153,7 @@ describe("local model switch notification", () => {
   it("shows the local model without announcing an already switched task when opened", () => {
     const { rerender } = render(<Task status={localStatus} />)
     rerender(<Task status={localStatus} active />)
-    expect(screen.getByRole("status")).toHaveTextContent("敏感 · Local A")
+    expect(screen.getByRole("status")).toHaveTextContent("本地 · Local A")
     expect(
       screen.queryByText(noticeTitle, { selector: "[data-title]" })
     ).not.toBeInTheDocument()

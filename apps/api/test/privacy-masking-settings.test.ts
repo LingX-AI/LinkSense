@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   defaultPrivacyMaskingSettings,
+  defaultProtectionPolicy,
   type PrivacyMaskingSettings,
 } from "@linksense/shared";
 
@@ -82,11 +83,31 @@ function fixture() {
   return {
     database,
     rows,
+    prisma,
     service: new PrivacyMaskingSettingsService(prisma, testConfig()),
   };
 }
 
 describe("privacy masking settings", () => {
+  it.each([
+    { enabled: false },
+    { enabled: true, policy: { ...defaultProtectionPolicy, mode: "classifier" } },
+    { enabled: true, policy: { ...defaultProtectionPolicy, mode: "local" } },
+  ])("rejects a stale preview without reading personal rules when the rule engine is inactive ($enabled)", async configuration => {
+    const { database, prisma } = fixture()
+    const service = new PrivacyMaskingSettingsService(prisma, testConfig(), {
+      read: vi.fn().mockResolvedValue(configuration),
+    })
+    await expect(service.previewForUser(userA, { text: "sample" })).rejects.toMatchObject({ code: "CONFLICT" })
+    expect(database.userPrivacyMaskingSetting.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each(["classifier", "local"] as const)("never reads a personal rule set for a %s runtime", async mode => {
+    const { database, service } = fixture()
+    expect(await service.runtimeForUser(userA, { ...defaultProtectionPolicy, mode }, 1)).toBeUndefined()
+    expect(database.userPrivacyMaskingSetting.findUnique).not.toHaveBeenCalled()
+  })
+
   it("uses defaults and stays off until the user changes something", async () => {
     const f = fixture();
     await expect(f.service.getForUser(userA)).resolves.toEqual({

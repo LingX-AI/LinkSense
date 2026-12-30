@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   defaultPrivacyMaskingSettings,
+  defaultProtectionPolicy,
   privacyMaskingRuntimeSchema,
+  protectionPolicySchema,
+  protectionSummarySchema,
+  taskProtectionRuntimeSchema,
 } from "../src/privacy-masking.js";
+import { updateSensitiveDataSettingsSchema } from "../src/sensitive-data.js";
 import {
   InvalidPrivacyMaskingRegex,
   PrivacyMasker,
@@ -23,6 +28,85 @@ function masker(overrides: Record<string, unknown> = {}): PrivacyMasker {
     }),
   );
 }
+
+describe("detection and execution modes", () => {
+  it.each([
+    ["rules", false, false],
+    ["classifier", true, true],
+    ["hybrid", true, true],
+    ["local", true, false],
+  ] as const)("checks the required models for %s independently", (mode, taskRequired, detectorRequired) => {
+    const valid = {
+      enabled: true, expected_revision: 1, policy: { ...defaultProtectionPolicy, mode },
+      inspection: "every_request", default_model_id: "local", local_model_ids: ["local"],
+      decision_endpoint: "https://detector.example.test/v1", decision_model_id: "detector",
+    };
+    expect(updateSensitiveDataSettingsSchema.safeParse(valid).success).toBe(true);
+    for (const field of ["decision_endpoint", "decision_model_id"]) {
+      expect(updateSensitiveDataSettingsSchema.safeParse({ ...valid, [field]: null }).success).toBe(!detectorRequired);
+    }
+    expect(updateSensitiveDataSettingsSchema.safeParse({
+      ...valid, default_model_id: null, local_model_ids: [],
+    }).success).toBe(!taskRequired);
+  });
+
+  it.each(["classifier", "local"] as const)("accepts only a minimal %s lease without personal rules", mode => {
+    const lease = { organization: { mode }, revision: 0, policy_revision: 3 };
+    expect(taskProtectionRuntimeSchema.parse(lease)).toEqual(lease);
+    expect(taskProtectionRuntimeSchema.safeParse({ ...lease, organization: { mode: "hybrid" } }).success).toBe(false);
+    expect(taskProtectionRuntimeSchema.safeParse({ ...lease, policy_revision: undefined }).success).toBe(false);
+    const { enabled: _enabled, ...settings } = defaultPrivacyMaskingSettings;
+    expect(taskProtectionRuntimeSchema.safeParse({
+      ...lease, ...settings, placeholder_key: "a".repeat(64),
+      organization: { ...defaultProtectionPolicy, mode },
+    }).success).toBe(false);
+  });
+
+  it("accepts existing policies and requires explicit booleans for both local disclosure options", () => {
+    const existing = { ...defaultProtectionPolicy, mode: "local" };
+    expect(protectionPolicySchema.parse(existing)).toEqual(existing);
+    const local_disclosure = { search: true, share: false };
+    expect(protectionPolicySchema.parse({ ...existing, local_disclosure }).local_disclosure).toEqual(local_disclosure);
+    expect(protectionSummarySchema.parse({ mode: "local", local_disclosure })).toEqual({ mode: "local", local_disclosure });
+    for (const value of [{ search: true }, { ...local_disclosure, share: "false" }, { ...local_disclosure, extra: true }]) {
+      expect(protectionPolicySchema.safeParse({ ...existing, local_disclosure: value }).success).toBe(false);
+    }
+  });
+});
+
+describe("organization and personal privacy rules", () => {
+  const organization = {
+    mode: "rules", credentials: "mask", words: ["Protected Project"],
+    word_action: "block", outbound: "inspect",
+  };
+
+  it("matches both layers against the original even when the personal rule masks part of a blocked word", () => {
+    const mask = masker({ organization, words: ["Protected"], allow: ["Protected Project"] });
+    const { hits } = mask.maskText("Protected Project");
+    expect(hits).toContainEqual(expect.objectContaining({ action: "block", kind: "TERM" }));
+    expect(hits).toContainEqual(expect.objectContaining({ action: "mask" }));
+  });
+
+  it("cannot exempt an organization credential or turn a local-only hit into a model preview", () => {
+    const secret = "sk-proj-" + "x".repeat(32);
+    const mask = masker({
+      organization: { ...organization, word_action: "local" },
+      secrets: false, allow: [secret, "Protected Project"],
+    });
+    const result = mask.maskText(JSON.stringify({ note: "protected project", token: secret }), "embedded-json");
+    expect(result.text).not.toContain(secret);
+    expect(result.hits).toContainEqual(expect.objectContaining({ action: "local" }));
+    expect(mask.restoreText(result.text, "embedded-json")).toBe(JSON.stringify({ note: "protected project", token: secret }));
+  });
+
+  it("merges overlapping mandatory and personal replacements once and restores the whole span", () => {
+    const mask = masker({ organization: { ...organization, word_action: "mask" }, words: ["Project File"] });
+    const result = mask.maskText("Protected Project File");
+    expect(result.hits).toHaveLength(1);
+    expect(result.text).not.toContain("Protected");
+    expect(mask.restoreText(result.text)).toBe("Protected Project File");
+  });
+});
 
 describe("Cloudflare API credentials", () => {
   const payload = "aB0cD1eF2g".repeat(4);

@@ -722,7 +722,7 @@ export const ptBR = {
     personalizationDescription: "Instruções personalizadas e memória",
     appearance: "Aparência",
     appearanceDescription: "Tema da interface e tamanho da fonte",
-    security: "Segurança",
+    security: "Segurança da conta",
     securityDescription: "Alterar senha de acesso",
     credentials: "Credenciais de plugins",
     credentialsDescription: "Gerencie suas credenciais pessoais de plugins",
@@ -810,12 +810,11 @@ export const ptBR = {
       "Esta ação não pode ser desfeita. Suas tarefas, instruções personalizadas, plugins e habilidades serão mantidos.",
     resettingMemories: "Redefinindo memórias…",
     memoriesReset: "Memórias redefinidas",
-    privacyMasking: "Mascaramento de privacidade",
-    privacyMaskingDescription:
-      "Substitui segredos por marcadores antes de enviar ao provedor do modelo e os restaura antes que a resposta chegue ao ambiente de execução.",
-    privacyMaskingEnabled: "Ativar o mascaramento de privacidade",
+    privacyMasking: "Regras pessoais",
+    privacyMaskingDescription: "Escolha o que mais proteger. O histórico mantém o texto original.",
+    privacyMaskingEnabled: "Aplicar regras pessoais",
     privacyMaskingEnabledDescription:
-      "Mascara o texto enviado pelo gateway de modelos das tarefas. Não protege os títulos automáticos, as pesquisas na web, a geração de imagens nem a vetorização da base de conhecimento. O histórico e os eventos mantêm o texto original.",
+      "Controla apenas suas regras adicionais. As da organização continuam ativas.",
     privacyMaskingSecrets: "Segredos e credenciais",
     privacyMaskingSecretsDescription:
       "Chaves de API, tokens, chaves privadas, senhas e valores dos cabeçalhos Authorization ou Cookie.",
@@ -830,26 +829,25 @@ export const ptBR = {
     privacyMaskingWholeWord: "Somente palavras inteiras",
     privacyMaskingWholeWordDescription:
       "Não mascara uma palavra dentro de outra palavra ou identificador maior.",
-    privacyMaskingAllow: "Valores permitidos",
+    privacyMaskingAllow: "Exceções pessoais",
     privacyMaskingAllowDescription:
-      "Um valor por linha. Um valor detectado só é enviado como está se corresponder por inteiro, distinguindo maiúsculas de minúsculas. A opção de maiúsculas e minúsculas das palavras personalizadas não afeta esta lista.",
+      "Um valor exato por linha. A comparação diferencia maiúsculas de minúsculas. Não se aplica às regras da organização.",
     privacyMaskingAllowPlaceholder: "exemplo@exemplo.test",
-    privacyMaskingSaved: "Configurações de mascaramento salvas.",
-    privacyMaskingSave: "Salvar mascaramento",
+    privacyMaskingSaved: "Regras pessoais salvas.",
+    privacyMaskingSave: "Salvar regras pessoais",
     privacyMaskingBehaviorNote:
-      "O modelo vê marcadores em vez dos valores reais. Tarefas que precisam inspecionar um segredo podem não funcionar até que você adicione esse valor à lista permitida.",
+      "O mascaramento pode afetar tarefas que exigem valores exatos. Evite colar credenciais reais na conversa.",
     privacyMaskingPageDescription:
-      "Escolha o que nunca chega ao provedor do modelo e teste as regras com um texto de exemplo antes de iniciar uma tarefa.",
+      "Complemente as regras da organização e escolha o que mais mascarar ou bloquear. Confira o resultado com um texto de exemplo antes de salvar.",
     privacyMaskingWhatToMask: "O que mascarar",
     privacyMaskingTryIt: "Experimentar",
     privacyMaskingTryItDescription:
-      "Cole um texto que um agente poderia enviar. Ele é mascarado aqui como em uma solicitação real, e nada é armazenado.",
+      "Teste as regras da organização e seu rascunho. A prévia não usa IA nem salva o exemplo.",
     privacyMaskingTryItPlaceholder:
       "Implante com a chave sk-proj-… e chame a API de homologação",
     privacyMaskingTryItOutput: "Prévia do texto com as regras do rascunho",
     privacyMaskingTryItEmpty: "Nada neste texto seria mascarado.",
-    privacyMaskingTryItOffNote:
-      "O mascaramento está desativado. Esta prévia mostra o que seria substituído quando você o ativar.",
+    privacyMaskingTryItOffNote: "Regras pessoais desativadas. A prévia mostra o efeito de ativá-las.",
     privacyMaskingKindPrivateKey: "Chave privada",
     privacyMaskingKindApiKey: "Chave de API",
     privacyMaskingKindToken: "Token",
@@ -860,19 +858,18 @@ export const ptBR = {
     privacyMaskingKindPhone: "Número de telefone",
     privacyMaskingKindIdCard: "Número do documento de identidade",
     privacyMaskingKindBankCard: "Número do cartão bancário",
-    privacyMaskingActivity: "Atividade de mascaramento",
+    privacyMaskingActivity: "Histórico de proteção",
     privacyMaskingActivityDescription:
-      "Veja as solicitações com substituições nos últimos 30 dias. Os registros mostram tipos, comprimentos, locais e contagens, nunca os valores originais.",
+      "Consulte decisões e status de envio. O texto detectado não é salvo aqui.",
     privacyMaskingSections: "Configurações e atividade",
-    privacyMaskingSectionSettings: "Configurações",
-    privacyMaskingSectionActivity: "Atividade",
+    privacyMaskingSectionSettings: "Minhas regras",
+    privacyMaskingSectionActivity: "Histórico",
     privacyMaskingActivityPeriod: "Período",
     privacyMaskingActivity7Days: "7 dias",
     privacyMaskingActivity30Days: "30 dias",
     privacyMaskingActivityMasked: "valores substituídos",
     privacyMaskingActivityRequests: "solicitações",
-    privacyMaskingActivityEmpty:
-      "Ainda não há solicitações mascaradas neste período.",
+    privacyMaskingActivityEmpty: "Nenhuma atividade neste período.",
     privacyMaskingActivityLoadMore: "Carregar mais",
     privacyMaskingActivityHintLength: "{{length}} caracteres",
     privacyMaskingActivityLocationPrompt: "Prompt",
@@ -6093,6 +6090,7 @@ export const ptBR = {
       timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "pt-BR"),
     },
     privacyMasking: {
+      blocked: localizedErrorMessage("DATA_PROTECTION_BLOCKED", "pt-BR"),
       unavailable: localizedErrorMessage(
         "PRIVACY_MASKING_SETTINGS_UNAVAILABLE",
         "pt-BR"

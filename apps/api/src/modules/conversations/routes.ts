@@ -277,6 +277,25 @@ export const conversationRoutes: FastifyPluginAsync<{
     return reply.send(ok(conversationSourcesSchema.parse(sources), request.id));
   });
 
+  app.get("/:id/shares", async (request, reply) => {
+    const user = (request as AuthenticatedRequest).authUser;
+    const { id } = uuidParamsSchema.parse(request.params);
+    const { offset } = z.strictObject({ offset: z.coerce.number().int().min(0).max(1_000_000).default(0) }).parse(request.query);
+    await services.conversations.assertOwner(user.id, id);
+    return reply.header("cache-control", "no-store").send(ok(
+      await services.conversationShares.list(user.id, id, offset), request.id,
+    ));
+  });
+
+  app.post("/:id/shares/revoke", async (request, reply) => {
+    const user = (request as AuthenticatedRequest).authUser;
+    const { id } = uuidParamsSchema.parse(request.params);
+    const { share_id } = z.strictObject({ share_id: z.uuid() }).parse(request.body);
+    await services.conversations.assertOwner(user.id, id);
+    await services.conversationShares.revoke(user.id, id, share_id);
+    return reply.send(ok({ revoked: true }, request.id));
+  });
+
   app.post("/:id/share", async (request, reply) => {
     const user = (request as AuthenticatedRequest).authUser;
     const { id } = uuidParamsSchema.parse(request.params);

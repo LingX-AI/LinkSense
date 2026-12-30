@@ -9,7 +9,7 @@ import {
 } from "@linksense/shared"
 
 import i18n from "@/i18n"
-import { PrivacyMaskingSettingsPage } from "@/features/privacy-masking/privacy-masking-settings"
+import { ProtectionTabs } from "@/features/privacy-masking/privacy-masking-settings"
 import { privacyMaskingRuleMessages } from "@/features/privacy-masking/rule-messages"
 
 afterEach(() => {
@@ -45,22 +45,15 @@ function renderPage() {
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <PrivacyMaskingSettingsPage />
+      <ProtectionTabs />
     </QueryClientProvider>
   )
 }
 
 describe("privacy masking settings page", () => {
-  it.each([
-    ["zh-CN", /不保护自动标题/u],
-    ["en-US", /does not protect automatic titles/u],
-    ["es-ES", /no protege los títulos automáticos/iu],
-    ["pt-BR", /não protege os títulos automáticos/iu],
-    ["fr-FR", /ne protège pas les titres automatiques/u],
-    ["ja-JP", /自動タイトル.*対象外/u],
-  ] as const)(
+  it.each(["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"] as const)(
     "renders the saved settings in %s",
-    async (language, scope) => {
+    async (language) => {
       await i18n.changeLanguage(language)
       vi.stubGlobal(
         "fetch",
@@ -96,10 +89,13 @@ describe("privacy masking settings page", () => {
       })).toEqual(expect.stringContaining("×3"))
       expect(
         screen.getByRole("heading", {
-          level: 1,
+          level: 2,
           name: i18n.t("settings.privacyMasking"),
         })
       ).toBeInTheDocument()
+      expect(
+        screen.getByText(i18n.t("settings.privacyMaskingPageDescription"))
+      ).toBeVisible()
       expect(
         screen.getByRole("button", {
           name: i18n.t("settings.privacyMaskingSave"),
@@ -110,9 +106,32 @@ describe("privacy masking settings page", () => {
           name: i18n.t("settings.privacyMaskingEnabled"),
         })
       ).toHaveAccessibleDescription(i18n.t("settings.privacyMaskingEnabledDescription"))
-      expect(i18n.t("settings.privacyMaskingEnabledDescription")).toMatch(scope)
+      expect(screen.getByText(i18n.t("settings.privacyMaskingBehaviorNote"))).toBeVisible()
+      expect(screen.queryByRole("switch", { name: i18n.t("settings.privacyMaskingSecrets") })).not.toBeInTheDocument()
     }
   )
+
+  it("shows blocked disclosures with zero replacements and their tracking reference", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const requestId = "30000000-0000-4000-8000-000000000001"
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      isActivityRequest(input) ? envelope({
+        summary: { masked_count: 0, request_count: 1 },
+        records: [{
+          id: "40000000-0000-4000-8000-000000000001", request_id: requestId,
+          decision: { action: "blocked", outcome: "not_sent", revision: 3, source: "share" },
+          masked_count: 0, hints: [], kinds: { EMAIL: 1 }, model: "share", created_at: "2026-11-17T08:00:00.000Z",
+        }],
+        next_before: null,
+      }) : envelope({ revision: 0, settings: defaultPrivacyMaskingSettings })))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(screen.getByRole("tab", { name: "处理记录" }))
+    expect(await screen.findByText("已拦截")).toBeVisible()
+    for (const text of ["公开分享", "未发送", "策略版本 3", requestId]) {
+      expect(screen.getByText(text)).toBeVisible()
+    }
+  })
 
   it("splits configuration and activity into two tabs", async () => {
     await i18n.changeLanguage("en-US")
@@ -138,7 +157,7 @@ describe("privacy masking settings page", () => {
     })
     expect(settingsTab).toHaveAttribute("aria-selected", "true")
     expect(
-      screen.getByRole("switch", {
+      await screen.findByRole("switch", {
         name: i18n.t("settings.privacyMaskingEnabled"),
       })
     ).toBeVisible()
@@ -277,7 +296,10 @@ describe("privacy masking settings page", () => {
       i18n.t("errors.conflict")
     )
     await waitFor(() => expect(words).toHaveValue("Saved in another tab"))
-    await user.type(words, "\nSecond draft")
+    await user.click(words)
+    await user.keyboard("{End}{Enter}Second draft")
+    expect(words).toHaveValue("Saved in another tab\nSecond draft")
+    expect(save).toBeEnabled()
     await user.click(save)
     await waitFor(() => expect(savedRevisions).toEqual([0, 1]))
     await waitFor(() => expect(save).toBeDisabled())

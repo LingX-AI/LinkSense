@@ -42,7 +42,7 @@ import {
   type ModelProviderProtocolMode,
   type ModelProviderSettings,
   type ModelTokenPricing,
-  type PrivacyMaskingRuntime,
+  type TaskProtectionRuntime,
   type ReasoningEffort,
   type UpdateModelAvailability,
   type UpdateModelPreference,
@@ -332,7 +332,7 @@ export type ResolvedModelRuntime = {
     /** An absent declaration preserves the model's previous image behavior. */
     supportsImageInput?: boolean
     memoryExtraction?: MemoryExtractionRuntime
-    privacyMasking?: PrivacyMaskingRuntime
+    privacyMasking?: TaskProtectionRuntime
   }
 }
 

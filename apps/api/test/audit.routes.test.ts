@@ -22,6 +22,29 @@ afterEach(async () => {
 })
 
 describe("administrator audit privacy contracts", () => {
+  it("only exposes boolean local search and sharing permissions in settings metadata", () => {
+    const data = { mode: "local", local_search_allowed: true, local_share_allowed: false }
+    expect(sanitizeAuditMetadata("sensitive_data_settings_updated", data)).toEqual(data)
+    expect(sanitizeAuditMetadata("sensitive_data_settings_updated", { ...data, local_share_allowed: "private" }))
+      .toEqual({ mode: "local", local_search_allowed: true })
+  })
+
+  it("preserves typed protection revisions and counts and rejects raw content", () => {
+    const metadata = {
+      revision: 3, enabled: false, inspection: "every_request", word_count: 5, custom_rule_count: 7,
+      words: "private", decision_endpoint: "private", prompt: "private", allow_count: "private",
+    }
+    expect(sanitizeAuditMetadata("sensitive_data_settings_updated", metadata)).toEqual({
+      revision: 3, enabled: false, inspection: "every_request", word_count: 5, custom_rule_count: 7,
+    })
+    expect(sanitizeAuditMetadata("privacy_masking_settings_updated", metadata)).toEqual({
+      revision: 3, enabled: false, word_count: 5, custom_rule_count: 7,
+    })
+    expect(sanitizeAuditMetadata("data_protection_decided", {
+      revision: 3, source: "model", action: "blocked", outcome: "not_sent", request_id: "private",
+    })).toEqual({ revision: 3, source: "model", action: "blocked", outcome: "not_sent" })
+  })
+
   it("preserves nullable targets in the permanent audit log response", async () => {
     const fixture = await auditFixture()
     const createdAt = new Date("2026-07-11T08:00:00.000Z")
