@@ -86,9 +86,11 @@ export function TaskLocalModelControl({
       await cache.cancelQueries({ queryKey, exact: true })
       cache.setQueryData(queryKey, saved)
       if (saved.status === "local" && saved.next_model) {
-        notify.success(t("sensitiveData.nextTurnLocalModel", {
-          model: saved.next_model.name,
-        }))
+        notify.success(
+          t("sensitiveData.nextTurnLocalModel", {
+            model: saved.next_model.name,
+          })
+        )
       }
     },
     onError: async (error) => {
@@ -114,7 +116,9 @@ export function TaskLocalModelControl({
             variant="secondary"
             size="xs"
             className="max-w-60 min-w-0 shrink rounded-full"
-            aria-label={t("sensitiveData.switchLocalModel", { model: status.model.name })}
+            aria-label={t("sensitiveData.switchLocalModel", {
+              model: status.model.name,
+            })}
             aria-description={description}
             title={description ?? status.model.name}
             disabled={change.isPending}
@@ -137,7 +141,11 @@ export function TaskLocalModelControl({
             onValueChange={(modelId) => {
               if (change.isPending || modelId === selectedId) return
               const model = status.local_models.find(({ id }) => id === modelId)
-              if (model) change.mutate({ model_id: model.id, expected_model_id: selectedId })
+              if (model)
+                change.mutate({
+                  model_id: model.id,
+                  expected_model_id: selectedId,
+                })
             }}
           >
             {status.local_models.map((model) => (
@@ -165,6 +173,16 @@ export function TaskLocalModel({
   active: boolean
   showBadge: boolean
 }) {
+  const { t } = useTranslation()
+  if (status?.status === "blocked") {
+    return (
+      <Alert role="status" className="mx-auto w-fit max-w-full">
+        <AlertDescription>
+          {t(`sensitiveData.${status.reason}`)}
+        </AlertDescription>
+      </Alert>
+    )
+  }
   return (
     <>
       <TaskLocalModelSwitchNotice
@@ -271,6 +289,16 @@ function ChooseLocalModel({
   const id = useId()
   const cache = useQueryClient()
   const [open, setOpen] = useState(true)
+  const [now, setNow] = useState(() => Date.now())
+  const remaining =
+    status.expires_at === undefined
+      ? null
+      : Math.max(0, Math.ceil((status.expires_at - now) / 1000))
+  useEffect(() => {
+    if (!status.expires_at) return
+    const interval = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [status.expires_at])
   const [remember, setRemember] = useState(false)
   const [modelId, setModelId] = useState(
     status.local_models.find(({ id }) => id === status.default_model_id)?.id ??
@@ -326,6 +354,11 @@ function ChooseLocalModel({
             <DialogTitle>{t("sensitiveData.dialogTitle")}</DialogTitle>
             <DialogDescription>
               {t("sensitiveData.dialogDescription")}
+              {remaining !== null && (
+                <span className="block">
+                  {t("sensitiveData.remaining", { seconds: remaining })}
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <form
@@ -333,6 +366,7 @@ function ChooseLocalModel({
               event.preventDefault()
               if (
                 !choice.isPending &&
+                remaining !== 0 &&
                 status.local_models.some(({ id }) => id === modelId)
               )
                 choice.mutate()
@@ -385,6 +419,7 @@ function ChooseLocalModel({
                   type="submit"
                   disabled={
                     choice.isPending ||
+                    remaining === 0 ||
                     !status.local_models.some(({ id }) => id === modelId)
                   }
                 >

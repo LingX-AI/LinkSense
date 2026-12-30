@@ -128,6 +128,107 @@ describe("personal MCP HTTP egress proxy", () => {
     expect(requestMock).not.toHaveBeenCalled()
   })
 
+  it("keeps pre-upgrade custom header names and session handling on legacy requests", async () => {
+    configureResponse(200, {})
+    const request = fakeRequest({ method: "tools/list" })
+    request.headers["mcp-protocol-version"] = "2025-11-25"
+    request.headers["last-event-id"] = "cursor-1"
+    request.headers["mcp-other"] = "untrusted"
+    await proxyUserMcpHttpRequest(
+      {
+        ...target(),
+        auth: { type: "api_key", headerName: "Mcp-Name", value: "legacy-key" },
+        requestHeaders: [{ name: "Mcp-Param-Team", value: "team-a" }],
+      },
+      request,
+      fakeReply()
+    )
+    expect(requestMock.mock.calls[0]?.[1]?.headers).toEqual({
+      accept: "application/json",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-11-25",
+      "mcp-session-id": "client-session",
+      "last-event-id": "cursor-1",
+      "Mcp-Name": "legacy-key",
+      "Mcp-Param-Team": "team-a",
+    })
+  })
+
+  it.each([
+    ["MCP-Protocol-Version", "2025-11-25"],
+    ["Mcp-Session-Id", "client-session"],
+    ["Last-Event-ID", "cursor-1"],
+  ] as const)(
+    "prevents a saved API key from overwriting %s without per-request routing headers",
+    async (headerName, value) => {
+      configureResponse(200, {})
+      const request = fakeRequest({ method: "tools/list" })
+      request.headers[headerName.toLowerCase()] = value
+      await expect(
+        proxyUserMcpHttpRequest(
+          { ...target(), auth: { type: "api_key", headerName, value: "key" } },
+          request,
+          fakeReply()
+        )
+      ).rejects.toMatchObject({ code: "DESTINATION_FORBIDDEN" })
+      expect(requestMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it("rejects invalid routing values before opening an upstream connection", async () => {
+    configureResponse(200, {})
+    const request = fakeRequest({ method: "tools/call" })
+    request.headers["mcp-param-region"] = "west\r\nX-Other: value"
+    await expect(
+      proxyUserMcpHttpRequest(target(), request, fakeReply())
+    ).rejects.toMatchObject({ code: "DESTINATION_FORBIDDEN" })
+    expect(requestMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["MCP-Method", "2026-07-28"],
+    ["Mcp-Name", "2026-07-28"],
+    ["mCp-PaRaM-Region", "2026-07-28"],
+    ["Mcp-Protocol-Version", "2026-07-28"],
+    ["Mcp-Param-Team", "2025-11-25"],
+  ] as const)(
+    "rejects API keys and mapped headers targeting %s on routed requests declaring %s",
+    async (name, version) => {
+      configureResponse(200, {})
+      const request = fakeRequest({ method: "tools/list" })
+      request.headers["mcp-protocol-version"] = version
+      request.headers["mcp-method"] = "tools/list"
+      for (const config of [
+        { auth: { type: "api_key" as const, headerName: name, value: "key" } },
+        { requestHeaders: [{ name, value: "mapped" }] },
+      ]) {
+        await expect(
+          proxyUserMcpHttpRequest({ ...target(), ...config }, request, fakeReply())
+        ).rejects.toMatchObject({ code: "DESTINATION_FORBIDDEN" })
+      }
+      expect(requestMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ["server/discover", undefined],
+    ["tools/list", "2025-11-25"],
+    ["tools/list", "2026-07-28"],
+  ] as const)(
+    "forwards %s routing metadata independently of protocol version %s",
+    async (method, version) => {
+      configureResponse(200, {})
+      const request = fakeRequest({ method })
+      if (version) request.headers["mcp-protocol-version"] = version
+      request.headers["mcp-method"] = method
+      await proxyUserMcpHttpRequest(target(), request, fakeReply())
+      const headers = requestMock.mock.calls[0]?.[1]?.headers
+      expect(headers["mcp-method"]).toBe(method)
+      expect(headers["mcp-protocol-version"]).toBe(version)
+      expect(headers).not.toHaveProperty("mcp-name")
+    }
+  )
+
   it("allows private targets and still rejects upstream redirects", async () => {
     configureResponse(200, { "content-type": "application/json" })
     await proxyUserMcpHttpRequest(

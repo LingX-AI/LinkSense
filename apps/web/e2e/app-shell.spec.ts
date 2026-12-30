@@ -3548,7 +3548,9 @@ for (const viewport of [
         page.getByRole("link", { name: "常规", exact: true })
       ).toHaveCSS("height", "32px")
       await page.getByRole("textbox", { name: "搜索设置" }).fill("安全")
-      await expect(page.getByRole("link", { name: /安全/ })).toBeVisible()
+      await expect(
+        page.getByRole("link", { name: "账号安全", exact: true })
+      ).toBeVisible()
       await expect(page.getByRole("link", { name: /个人资料/ })).toHaveCount(0)
     }
 
@@ -4193,7 +4195,9 @@ test("security password fields use independent visibility controls", async ({
   await page.setViewportSize({ width: 1440, height: 1024 })
   await page.goto("/settings/security")
 
-  await expect(page.getByRole("heading", { name: "安全" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "账号安全", exact: true })
+  ).toBeVisible()
   const currentPassword = page.getByLabel(/^当前密码\s*\*?$/u)
   const newPassword = page.getByLabel(/^新密码\s*\*?$/u)
   const confirmation = page.getByLabel(/^确认新密码\s*\*?$/u)

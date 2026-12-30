@@ -20,7 +20,10 @@ import {
   type ConversationFile,
   type NativeCodexItem,
 } from "@/api/contracts"
-import { mapLegacyConversationActivity } from "@/features/conversations/legacy-conversation-activity"
+import {
+  appendLiveActivity,
+  mapLegacyConversationActivity,
+} from "@/features/conversations/legacy-conversation-activity"
 import { downloadApiFile } from "@/api/client"
 import {
   AssistantMarkdown,
@@ -6120,6 +6123,407 @@ describe("conversation turn responses", () => {
       summary.querySelector('[data-slot="generated-image-call"]')
     ).toBeNull()
     expect(within(summary).queryByRole("alert")).toBeNull()
+  })
+
+  describe("image generation surfaces", () => {
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const runningConversation = {
+      ...completedConversation,
+      messages: completedConversation.messages!.slice(0, 1),
+      turns: [turn],
+      running_turn: turn,
+      events: [],
+    }
+    const start = {
+      id: "start-image",
+      turn_id: turn.id,
+      type: "conversation.tool.started",
+      sequence_no: 2,
+      created_at: "2026-07-11T08:00:02.000Z",
+      payload: {
+        item_id: "harness-tool:image-1",
+        action: "using_platform_tool",
+        tool_activity: "image",
+        tool_preview: {
+          type: "mcpToolCall",
+          server: "linksense_core",
+          tool: "generate_image",
+        },
+      },
+    }
+    const end = {
+      ...start,
+      id: "end-image",
+      type: "conversation.tool.completed",
+      sequence_no: 3,
+      payload: { item_id: start.payload.item_id, tool_outcome: "completed" },
+    }
+    const loading = () =>
+      screen.queryByRole("status", { name: "正在生成图片…" })
+    const thread = (conversation: Conversation) => (
+      <ConversationThread conversation={conversation} onDownload={vi.fn()} />
+    )
+
+    const result = (index: number): ConversationFile => ({
+      id: `30000000-0000-4000-8000-00000000001${index}`,
+      name: `result-${index}.png`,
+      size: 1024,
+      kind: "artifact",
+      turn_id: turn.id,
+      mime_type: "image/png",
+      checksum_sha256: String(index).repeat(64),
+      download_available: true,
+    })
+    const loadPreview = async (file: ConversationFile) => ({
+      url: `https://files.example.test/${file.id}.png`,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+    })
+    const reply = (content: string) => [
+      completedConversation.messages![0]!,
+      {
+        ...completedConversation.messages![1]!,
+        phase: "final_answer" as const,
+        content,
+      },
+    ]
+
+    it("keeps a leading Harness image embed below all streaming and settled text as a single large image", async () => {
+      const file = result(1)
+      const activities = appendLiveActivity(appendLiveActivity([], start), end)
+      const messages = reply(
+        `![成图](linksense-artifact:${file.id})\n\n**我的理解**\n\n最后一段。`
+      )
+      const renderResult = (conversation: Conversation) => (
+        <ConversationThread
+          conversation={{ ...conversation, activities, files: [file] }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      const { rerender } = render(
+        renderResult({
+          ...runningConversation,
+          messages: messages.map((message) =>
+            message.role === "assistant"
+              ? { ...message, streaming: true }
+              : message
+          ),
+        })
+      )
+      const expectLargeImageBelowReply = async () => {
+        const article = screen.getByRole("article", { name: "助手回复" })
+        const image = await within(article).findByRole("img", {
+          name: file.name,
+        })
+        expect(
+          article.querySelector(".conversation-image-thumbnail-trigger")
+        ).toBeNull()
+        const gallery = image.closest('[data-slot="generated-image-call"]')
+        if (!gallery) throw new Error("Missing generated image gallery")
+        expect(image.closest('[data-slot="generated-image"]')).toHaveClass(
+          "w-[32rem]"
+        )
+        expect(
+          screen.getByText("最后一段。").compareDocumentPosition(gallery) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy()
+        expect(within(article).queryByRole("tablist")).toBeNull()
+        expect(within(article).getAllByRole("img")).toHaveLength(1)
+      }
+      await expectLargeImageBelowReply()
+      rerender(renderResult({ ...completedConversation, messages }))
+      await expectLargeImageBelowReply()
+    })
+
+    it("restores one ordered gallery below a reopened Harness reply with mixed image embeds and links", async () => {
+      const first = result(1)
+      const second = result(2)
+      const third = result(3)
+      const draft = result(4)
+      const alias = { ...first, id: result(5).id, name: "alias.png" }
+      const conversation = conversationDetailSchema.parse({
+        conversation: completedConversation,
+        turns: completedConversation.turns,
+        messages: reply(
+          [
+            `![首张](linksense-artifact:${first.id})`,
+            `[第二张](linksense-artifact:${second.id})`,
+            "![第三张][last]",
+            `![重复](linksense-artifact:${alias.id})`,
+            "以上为全部成图。",
+            `[last]: linksense-artifact:${third.id}`,
+          ].join("\n\n")
+        ),
+        files: [draft, third, second, alias, first],
+        activities: [1, 2].map((index) => ({
+          id: `completed-${index}`,
+          item_id: `harness-tool:image-${index}`,
+          turn_id: turn.id,
+          type: "conversation.tool.completed",
+          action: "using_platform_tool",
+          tool_activity: "image",
+          tool_outcome: "completed",
+        })),
+      })
+      const onDownload = vi.fn()
+      const { container } = render(
+        <ConversationThread
+          conversation={conversation}
+          loadArtifactPreview={loadPreview}
+          onDownload={onDownload}
+        />
+      )
+      const gallery = container.querySelector<HTMLElement>(
+        '[data-slot="generated-image-call"]'
+      )
+      if (!gallery) throw new Error("Missing generated image gallery")
+      expect(
+        screen.getByText("以上为全部成图。").compareDocumentPosition(gallery) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(within(gallery).getByRole("tablist")).toHaveAttribute(
+        "aria-orientation",
+        "vertical"
+      )
+      expect(
+        container.querySelector(".conversation-image-thumbnail-trigger")
+      ).toBeNull()
+      const tabs = within(gallery).getAllByRole("tab")
+      expect(tabs).toHaveLength(3)
+      for (const [index, file] of [first, second, third].entries()) {
+        const tab = within(gallery).getByRole("tab", {
+          name: `选择图片 ${file.name}`,
+        })
+        expect(tab).toBe(tabs[index])
+        fireEvent.click(tab)
+        expect(
+          await within(gallery).findByRole("img", { name: file.name })
+        ).toBeVisible()
+        fireEvent.click(
+          within(gallery).getByRole("button", { name: `下载 ${file.name}` })
+        )
+        expect(onDownload).toHaveBeenLastCalledWith(
+          expect.objectContaining({ id: file.id })
+        )
+      }
+    })
+
+    it.each(["failed", "denied"])(
+      "keeps ordinary inline images in place after a %s generation",
+      async (outcome) => {
+        const file = result(1)
+        const activities = appendLiveActivity(appendLiveActivity([], start), {
+          ...end,
+          payload: { ...end.payload, tool_outcome: outcome },
+        })
+        const { container } = render(
+          <ConversationThread
+            conversation={{
+              ...completedConversation,
+              messages: reply(`![参考](linksense-artifact:${file.id})`),
+              files: [file],
+              activities,
+            }}
+            loadArtifactPreview={loadPreview}
+            onDownload={vi.fn()}
+          />
+        )
+        expect(await screen.findByRole("img", { name: "参考" })).toBeVisible()
+        expect(
+          container.querySelector('[data-slot="generated-image-call"]')
+        ).toBeNull()
+      }
+    )
+
+    it("does not promote a reference from a different turn into the current gallery", async () => {
+      const reference = { ...result(1), turn_id: "previous" }
+      const generated = result(2)
+      const activities = appendLiveActivity(appendLiveActivity([], start), end)
+      const messages = reply(
+        `![参考](linksense-artifact:${reference.id})\n\n![成图](linksense-artifact:${generated.id})`
+      )
+      render(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            messages,
+            activities,
+            files: [reference, generated],
+          }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      const image = await screen.findByRole("img", { name: generated.name })
+      expect(image.closest('[data-slot="generated-image"]')).not.toBeNull()
+      expect(await screen.findByRole("img", { name: "参考" })).toHaveClass(
+        "conversation-image-thumbnail-image"
+      )
+      expect(screen.queryByRole("tablist")).toBeNull()
+    })
+
+    it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+      "shows the square below the live %s image tool until it finishes",
+      (ai_harness) => {
+        const conversation = { ...runningConversation, ai_harness }
+        const activities = appendLiveActivity([], start)
+        const { rerender } = render(thread({ ...conversation, activities }))
+        expect(screen.getByText("正在生成图像")).toBeVisible()
+        const surface = loading()
+        expect(surface).toHaveClass(
+          "turn-image-generation-loading",
+          "aspect-square"
+        )
+        expect(
+          surface?.querySelector(".assistant-html-preview-loading-glow")
+        ).toBeVisible()
+        const summary = screen.getByTestId("turn-summary-turn-1")
+        expect(
+          summary.closest("[data-conversation-row]")?.lastElementChild
+        ).toBe(surface?.closest('[data-slot="generated-image-call"]'))
+        rerender(
+          thread({
+            ...conversation,
+            activities: appendLiveActivity(activities, end),
+          })
+        )
+        expect(loading()).toBeNull()
+      }
+    )
+
+    it("replaces a Harness loading surface with the registered image without native events", async () => {
+      const activities = appendLiveActivity([], start)
+      const { rerender } = render(
+        thread({ ...runningConversation, activities })
+      )
+      expect(loading()).toBeVisible()
+      const file = result(2)
+      rerender(
+        <ConversationThread
+          conversation={{
+            ...runningConversation,
+            activities: appendLiveActivity(activities, end),
+            artifacts: [file],
+          }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      expect(await screen.findByRole("img", { name: file.name })).toBeVisible()
+      expect(loading()).toBeNull()
+    })
+
+    it("restores one square for concurrent calls and ignores a replayed start after failure", () => {
+      const { payload, ...event } = start
+      const activities = conversationDetailSchema.parse({
+        conversation: runningConversation,
+        activities: ["image-1", "image-2"].map((id) => ({
+          ...event,
+          id,
+          item_id: "harness-tool:" + id,
+          action: payload.action,
+          tool_activity: payload.tool_activity,
+        })),
+      }).activities
+      if (!activities) throw new Error("Expected image tool activities")
+      const { rerender } = render(
+        thread({ ...runningConversation, activities })
+      )
+      const surface = loading()
+      expect(surface).toBeVisible()
+      const remaining = appendLiveActivity(activities, end)
+      rerender(thread({ ...runningConversation, activities: remaining }))
+      expect(loading()).toBe(surface)
+      const failed = appendLiveActivity(remaining, {
+        ...end,
+        id: "failed-image",
+        sequence_no: 4,
+        payload: { item_id: "harness-tool:image-2", tool_outcome: "failed" },
+      })
+      rerender(
+        thread({
+          ...runningConversation,
+          activities: [...failed, ...activities],
+        })
+      )
+      expect(loading()).toBeNull()
+    })
+
+    it("removes the square on interruption even without a tool completion", () => {
+      const activities = appendLiveActivity([], start)
+      const { rerender } = render(
+        thread({ ...runningConversation, activities })
+      )
+      expect(loading()).toBeVisible()
+      rerender(
+        thread({
+          ...runningConversation,
+          turns: [{ ...turn, status: "interrupted" }],
+          running_turn: null,
+          activities,
+        })
+      )
+      expect(loading()).toBeNull()
+    })
+
+    it("does not start a generation surface for viewing a reference image", () => {
+      const activities = appendLiveActivity([], {
+        ...start,
+        payload: {
+          ...start.payload,
+          tool_activity: "read",
+          tool_preview: { type: "imageView", path: "photo.png" },
+        },
+      })
+      render(thread({ ...runningConversation, activities }))
+      expect(loading()).toBeNull()
+    })
+
+    it("tracks native imageGeneration start and completion without an MCP call", async () => {
+      const item = {
+        id: "image",
+        type: "imageGeneration" as const,
+        status: "in_progress",
+      }
+      const started = nativeItemLifecycleEvent({
+        id: "start",
+        sequence: 2,
+        method: "item/started",
+        item,
+      })
+      const { rerender } = render(
+        thread({ ...runningConversation, events: [started] })
+      )
+      expect(loading()).toBeVisible()
+      const completed = nativeItemLifecycleEvent({
+        id: "end",
+        sequence: 3,
+        item: { ...item, status: "completed" },
+      })
+      rerender(thread({ ...runningConversation, events: [started, completed] }))
+      expect(loading()).toBeNull()
+      const file = result(1)
+      rerender(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            messages: reply(
+              `![成图](linksense-artifact:${file.id})\n\n生成完毕。`
+            ),
+            files: [file],
+            events: [started, completed],
+          }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      const image = await screen.findByRole("img", { name: file.name })
+      expect(image.closest('[data-slot="generated-image"]')).not.toBeNull()
+    })
   })
 
   it.each(["completed", "failed", "interrupted"] as const)(

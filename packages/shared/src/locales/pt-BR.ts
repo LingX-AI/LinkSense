@@ -26,6 +26,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   WEB_SEARCH_RATE_LIMITED: "Há muitas solicitações de pesquisa. Tente novamente mais tarde.",
   WEB_SEARCH_RESPONSE_INVALID: "O serviço retornou resultados inválidos. Contate o administrador.",
   WEB_SEARCH_TIMEOUT: "A pesquisa excedeu o tempo limite. Tente novamente mais tarde.",
+  DATA_PROTECTION_BLOCKED: "As configurações de segurança de dados da organização bloquearam esta ação. Verifique o conteúdo e suas permissões ou fale com um administrador.",
   PRIVACY_MASKING_SETTINGS_UNAVAILABLE: "As configurações de mascaramento de privacidade estão temporariamente indisponíveis. Para evitar o envio de conteúdo sem máscara, tente novamente mais tarde ou contate um administrador.",
 
   CONNECTION_CLIENT_SECRET_REQUIRED: "Informe o segredo do aplicativo. Ao alterar o ID, informe também o segredo do novo aplicativo.",
@@ -502,6 +503,9 @@ export const auditMessages = {
     "system_initialized": "Sistema inicializado",
     "community_statistics_updated": "Configurações das estatísticas da comunidade atualizadas",
     "usage_exported": "Análise de uso exportada",
+    privacy_masking_settings_updated: "Regras de proteção pessoal atualizadas",
+    conversation_share_revoked: "Link de compartilhamento da tarefa revogado",
+    data_protection_decided: "Política de proteção de dados aplicada",
     "sensitive_data_settings_updated": "Configurações de dados sensíveis atualizadas",
     "voice_transcription_settings_updated": "Configurações de transcrição de voz atualizadas",
     "user_admin_self_change_rejected": "Alteração da própria conta pelo administrador rejeitada",
@@ -532,6 +536,7 @@ export const auditMessages = {
   },
   "targetTypes": {
     organization_memory: "Memória da organização",
+    user_privacy_masking: "Regras de proteção pessoal",
     "web_search": "Configuração de pesquisa na web",
     connection_provider: "Conector",
     connection: "Conexão pessoal",

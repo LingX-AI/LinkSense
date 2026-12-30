@@ -60,6 +60,34 @@ afterEach(async () => {
 });
 
 describe("alternative harness event projection", () => {
+  it("records usage only for an active capability from this harness turn", async () => {
+    const { service, tx } = harnessEventFixture("pi");
+    const attached = {
+      schema_version: 1, capability_id: OTHER_ID, capability_type: "plugin", name: "reports",
+      usage_type: "auto_plugin", priority_requested: false, source_type: "local", status: "active",
+    };
+    const ingest = () => service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...harnessDelta("pi"), eventType: "conversation.capability.used", visibility: "user_collapsed",
+      payload: { schema_version: 1, capability_id: OTHER_ID },
+    }, HARNESS_DELIVERY);
+    for (const payloadJson of [{ ...attached, status: "failed" }, { ...attached, capability_id: OWNER_ID }]) {
+      tx.conversationEvent.findFirst.mockResolvedValueOnce({ payloadJson });
+      await expect(ingest()).resolves.toMatchObject({ accepted: true, ignored: true });
+    }
+    expect(tx.conversationEvent.create).not.toHaveBeenCalled();
+    tx.conversationEvent.findFirst.mockResolvedValueOnce({ payloadJson: attached });
+    await expect(ingest()).resolves.toMatchObject({ event: {
+      event_type: "conversation.capability.used",
+      payload: { name: "reports", capability_id: OTHER_ID, capability_type: "plugin", usage_type: "auto_plugin" },
+    } });
+    expect(tx.conversationEvent.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        conversationId: CONVERSATION_ID, turnId: TURN_ID, eventType: "conversation.capability.attached",
+        payloadJson: { path: ["capability_id"], equals: OTHER_ID },
+      }),
+    }));
+  });
+
   it.each(["not_needed", "compacted"] as const)("persists and publishes a Pi compact outcome of %s without a chat message", async (outcome) => {
     const fixture = harnessEventFixture("pi");
     const event = harnessTerminal("pi", "completed");

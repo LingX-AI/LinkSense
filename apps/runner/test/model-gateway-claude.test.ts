@@ -1,3 +1,4 @@
+import { defaultProtectionPolicy } from "@linksense/shared";
 import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -464,6 +465,7 @@ describe("Claude Code Messages gateway", () => {
     const inspected: unknown[] = [];
     const { send, upstream, meter } = await start({
       privacyMasking: {
+        organization: defaultProtectionPolicy, policy_revision: 1,
         revision: 1, secrets: true, personal: false, kinds: {}, words: [], words_any_case: true,
         words_whole: true, actions: {}, allow: [], placeholder_key: "d".repeat(64),
       },

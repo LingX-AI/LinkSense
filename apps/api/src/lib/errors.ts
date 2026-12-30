@@ -15,6 +15,14 @@ export class AppError extends Error {
   }
 }
 
+/** Recovery cannot retry an authorization that no longer matches the frozen turn. */
+export class RecoveryCatalogChangedError extends AppError {
+  constructor() {
+    super("CONFLICT")
+    this.name = "RecoveryCatalogChangedError"
+  }
+}
+
 export function errorDetails(code: ErrorCode, locale: Locale) {
   const entry = getErrorCatalogEntry(code)
   return {

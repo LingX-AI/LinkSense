@@ -14,6 +14,7 @@ export const errors = {
       timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "fr-FR"),
     },
     privacyMasking: {
+      blocked: localizedErrorMessage("DATA_PROTECTION_BLOCKED", "fr-FR"),
       unavailable: localizedErrorMessage(
         "PRIVACY_MASKING_SETTINGS_UNAVAILABLE",
         "fr-FR"

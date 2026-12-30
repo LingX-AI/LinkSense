@@ -74,7 +74,12 @@ try {
   const existingDevelopmentId = randomUUID();
   const existingProject = await db.project.create({ data: { ownerId: user.id, name: "Historical development sources" } });
   const existingSourceWorkspace = projectWorkspaceRelativePath(user.id, existingProject.id);
-  const existingConversation = await db.conversation.create({ data: { ownerId: user.id, projectId: existingProject.id, workspaceRelPath: existingSourceWorkspace, runtimeGeneration: randomUUID(), title: "Developed application", titleSource: "manual", archiveStatus: "active" } });
+  // The pre-upgrade table predates the harness columns written by today's Prisma client.
+  const existingConversation = { id: randomUUID() };
+  await db.$executeRaw`INSERT INTO conversations
+    (id, owner_id, project_id, workspace_rel_path, runtime_generation, title, title_source, archive_status, updated_at)
+    VALUES (${existingConversation.id}::uuid, ${user.id}::uuid, ${existingProject.id}::uuid,
+      ${existingSourceWorkspace}, ${randomUUID()}::uuid, 'Developed application', 'manual', 'active', CURRENT_TIMESTAMP)`;
   await db.$executeRaw`INSERT INTO application_developments (id, owner_id, conversation_id, name, directory, updated_at)
     VALUES (${existingDevelopmentId}::uuid, ${user.id}::uuid, ${existingConversation.id}::uuid, 'Developed application', ${"applications/" + existingDevelopmentId}, CURRENT_TIMESTAMP)`;
   const existingDirectory = join(root, existingSourceWorkspace, "applications", existingDevelopmentId);

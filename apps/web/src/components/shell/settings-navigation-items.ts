@@ -23,7 +23,6 @@ import {
   UserRoundIcon,
   UserRoundCogIcon,
   UsersRoundIcon,
-  VenetianMaskIcon,
   type LucideIcon,
 } from "lucide-react"
 
@@ -32,6 +31,7 @@ export type SettingsNavigationItem = {
   activePaths?: readonly string[]
   labelKey: string
   descriptionKey: string
+  keywordsKey?: string
   icon: LucideIcon
 }
 
@@ -73,15 +73,10 @@ export const personalSettingsItems: SettingsNavigationItem[] = [
     icon: ShieldCheckIcon,
   },
   {
-    to: "/settings/mask",
-    labelKey: "settings.privacyMasking",
-    descriptionKey: "settings.privacyMaskingDescription",
-    icon: VenetianMaskIcon,
-  },
-  {
     to: "/settings/sensitive-data",
     labelKey: "sensitiveData.title",
     descriptionKey: "sensitiveData.userDescription",
+    keywordsKey: "sensitiveData.keywords",
     icon: LockKeyholeIcon,
   },
   {
@@ -189,6 +184,7 @@ export const administratorItems: SettingsNavigationItem[] = [
     to: "/admin/sensitive-data",
     labelKey: "sensitiveData.title",
     descriptionKey: "sensitiveData.adminDescription",
+    keywordsKey: "sensitiveData.keywords",
     icon: LockKeyholeIcon,
   },
   {

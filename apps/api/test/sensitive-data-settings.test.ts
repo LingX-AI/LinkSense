@@ -2,6 +2,8 @@ import Fastify from "fastify"
 import { describe, expect, it, vi } from "vitest"
 
 import {
+  defaultProtectionPolicy,
+  type ProtectionPolicy,
   MAX_SENSITIVE_DATA_DETECTION_PROMPT_LENGTH,
   updateSensitiveDataSettingsSchema,
 } from "@linksense/shared"
@@ -68,6 +70,7 @@ describe("sensitive data settings", () => {
     expect(edited).toMatchObject({
       enabled: true, revision: 1, decision_key_configured: true, detection_prompt: organizationPrompt,
     })
+    expect((await settings.read()).modelBindings.local).toBe("previous-binding")
     expect(JSON.stringify(edited)).not.toContain(update.decision_api_key)
     expect(JSON.stringify(stored)).not.toContain(update.decision_api_key)
     expect(JSON.stringify(stored)).not.toContain("Protect confidential purchase prices.")
@@ -76,6 +79,11 @@ describe("sensitive data settings", () => {
     expect((await settings.read()).decisionApiKey).toBe(update.decision_api_key)
     await expect(settings.update(ownerId, { ...update, local_model_ids: ["local"] }, {}))
       .rejects.toMatchObject({ code: "CONFLICT" })
+    expect((await settings.getAdminSettings()).review_model_ids).toEqual(["local"])
+    await expect(settings.update(ownerId, {
+      ...update, local_model_ids: ["local"], expected_revision: 1,
+      reviewed_models: [{ id: "local", channel: "local-channel", url: "http://unverified.example.test/v1" }],
+    }, {})).rejects.toMatchObject({ code: "CONFLICT" })
     const unchanged = { ...update, decision_api_key: undefined, local_model_ids: ["local"] }
     await settings.update(ownerId, { ...unchanged, expected_revision: 1, enabled: false }, {})
     expect(await settings.read()).toMatchObject({
@@ -83,10 +91,39 @@ describe("sensitive data settings", () => {
     })
     await settings.update(ownerId, {
       ...unchanged, expected_revision: 2,
+      reviewed_models: [{ id: "local", channel: "local-channel", url: "http://local.example.test/v1" }],
       decision_endpoint: "http://another.example.test/v1/systemone",
       detection_prompt: "  \n",
     }, {})
+    expect((await settings.getAdminSettings()).review_model_ids).toEqual([])
     expect(await settings.read()).toMatchObject({ detection_prompt: null, decisionApiKey: null })
+    const localPolicy: ProtectionPolicy = { ...defaultProtectionPolicy, mode: "local", words: ["test fixture"] }
+    const existingLocal = {
+      ...unchanged, expected_revision: 3, policy: localPolicy,
+      decision_endpoint: null, decision_model_id: null,
+    }
+    await settings.update(ownerId, existingLocal, {})
+    expect((await settings.getAdminSettings()).policy).toEqual({
+      ...localPolicy, local_disclosure: { search: true, share: true },
+    })
+    expect(prisma.auditLog.create.mock.calls.at(-1)?.[0].data.metadataJson).toEqual({
+      enabled: true, revision: 4, mode: "local", local_search_allowed: true, local_share_allowed: true,
+    })
+    const permissions = { search: true, share: false }
+    await settings.update(ownerId, {
+      ...existingLocal, expected_revision: 4, policy: { ...localPolicy, local_disclosure: permissions },
+    }, {})
+    expect((await settings.getAdminSettings()).policy).toEqual({ ...localPolicy, local_disclosure: permissions })
+    expect(prisma.auditLog.create.mock.calls.at(-1)?.[0].data.metadataJson).toEqual({
+      enabled: true, revision: 5, mode: "local", local_search_allowed: true, local_share_allowed: false,
+    })
+    await settings.update(ownerId, {
+      ...unchanged, expected_revision: 5,
+      policy: { ...existingLocal.policy, mode: "classifier" },
+    }, {})
+    expect((await settings.getAdminSettings()).policy).toEqual({ ...localPolicy, mode: "classifier" })
+    expect(JSON.stringify(prisma.auditLog.create.mock.calls)).not.toContain("test fixture")
+    expect(prisma.auditLog.create.mock.calls.at(-1)?.[0].data.metadataJson).toMatchObject({ mode: "classifier" })
   })
 
   it("rejects an oversized organization prompt", () => {

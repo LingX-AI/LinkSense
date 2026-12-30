@@ -356,6 +356,57 @@ describe("LinkSense application", () => {
     })
   })
 
+  it("waits for a restored Skill before continuing after the output limit", async () => {
+    seedLocalDraft("c1", { input: "", capabilityIds: ["s1"] })
+    const { requests } = installApiMock({
+      conversationOverride: {
+        ai_harness: "pi",
+        messages: [{ ...conversation.messages[0], turn_id: localTurnId }],
+        execution_status: "failed",
+        running_turn: null,
+        turns: [
+          {
+            id: localTurnId,
+            status: "failed",
+            error_code: limitEvent.payload.error_code,
+          },
+        ],
+        events: [limitEvent],
+      },
+    })
+    let releaseCapabilities: (() => void) | undefined
+    const capabilitiesReady = new Promise<void>((resolve) => {
+      releaseCapabilities = resolve
+    })
+    const baseFetch = window.fetch
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        if (path.endsWith("/capabilities")) await capabilitiesReady
+        return baseFetch(input, init)
+      }
+    )
+    const starts = () =>
+      requests.filter(
+        (request) =>
+          request.method === "POST" && request.path.endsWith("/turns")
+      )
+    renderApp()
+    expect(await screen.findByText(/本次生成已达到长度上限/)).toBeVisible()
+    expect(screen.queryByRole("button", { name: "继续生成" })).toBeNull()
+    await act(async () => releaseCapabilities?.())
+    const button = await screen.findByRole("button", { name: "继续生成" })
+    expect(starts()).toHaveLength(0)
+    fireEvent.click(button)
+    await waitFor(() => expect(starts()).toHaveLength(1))
+    expect(starts()[0]?.body).toMatchObject({
+      idempotency_key: localTurnId,
+      input_text: i18n.t("conversation.continueGenerationPrompt"),
+      priority_capability_ids: ["s1"],
+    })
+  })
+
   it.each([
     { source: "reload", draft: "empty", send: true },
     { source: "SSE", draft: "empty", send: true },

@@ -27,7 +27,7 @@ import type { FastifyPluginAsync, FastifyRequest } from "fastify"
 import { z } from "zod"
 
 import { sseCorsHeaders } from "../../lib/cors.js"
-import { AppError } from "../../lib/errors.js"
+import { AppError, RecoveryCatalogChangedError } from "../../lib/errors.js"
 import { ok } from "../../lib/http.js"
 import type { AuthenticatedRequest } from "../../plugins/authentication.js"
 import type { AppServices } from "../../services.js"
@@ -135,7 +135,13 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       const body = runnerHarnessSessionRecoverInputSchema.parse(request.body)
       if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
       const input = withRunnerServiceSessionScope(request, body)
-      return reply.send(ok(await services.harnessSessionBindings.recover(input), request.id))
+      try {
+        return reply.send(ok(await services.harnessSessionBindings.recover(input), request.id))
+      } catch (error) {
+        // The controller retries lease conflicts. A changed catalog is a definitive denial.
+        if (error instanceof RecoveryCatalogChangedError) throw new AppError("FORBIDDEN")
+        throw error
+      }
     })
 
     app.post("/runner/harness-sessions/reserve", async (request, reply) => {
@@ -291,6 +297,10 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       if (body.owner_id !== ownerId) {
         throw new AppError("FORBIDDEN")
       }
+      if (body.decision && (body.decision.source !== "model" || !body.conversation_id)) {
+        throw new AppError("VALIDATION_ERROR")
+      }
+      if (body.conversation_id) await services.conversations.assertOwner(ownerId, body.conversation_id)
       await services.privacyMaskingActivity.record(body)
       return reply.send(ok({ recorded: true }, request.id))
     })

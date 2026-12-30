@@ -2,12 +2,16 @@ import { useId, useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import {
+  defaultLocalDisclosure,
+  defaultProtectionPolicy,
   MAX_SENSITIVE_DATA_DETECTION_PROMPT_LENGTH,
   modelProviderSettingsSchema,
   sensitiveDataPreferenceSchema,
   sensitiveDataSettingsSchema,
   sensitiveDataUserSettingsSchema,
   updateSensitiveDataSettingsSchema,
+  usesDetectionModel,
+  usesRuleEngine,
   type SensitiveDataPreference,
   type SensitiveDataSettings,
   type SensitiveDataUserSettings,
@@ -54,11 +58,19 @@ import {
   sensitiveDataUserQueryKey,
 } from "./query-keys"
 
+import { ProtectionTabs } from "@/features/privacy-masking/privacy-masking-settings"
+import { OrganizationRules, ProtectionSummary } from "./organization-rules"
+
 const adminPath = "/system/sensitive-data-settings"
 const userPath = "/me/sensitive-data"
 const adminQueryKey = ["sensitive-data", "admin"] as const
 
-type ModelOption = { id: string; name: string }
+type ModelOption = {
+  id: string
+  name: string
+  origin?: string
+  channel?: string
+}
 
 export function AdminSensitiveDataPage() {
   const { t } = useTranslation()
@@ -96,8 +108,15 @@ export function AdminSensitiveDataPage() {
           models={models.data.providers.flatMap((provider) =>
             provider.api_key_configured
               ? provider.models.flatMap((model) =>
-                  model.kind === "chat"
-                    ? [{ id: model.id, name: model.display_name }]
+                  model.kind === "chat" && model.enabled !== false
+                    ? [
+                        {
+                          id: model.id,
+                          name: model.display_name,
+                          origin: provider.base_url ?? "",
+                          channel: provider.id,
+                        },
+                      ]
                     : []
                 )
               : []
@@ -121,6 +140,7 @@ function AdminSensitiveDataForm({
   const cache = useQueryClient()
   const id = useId()
   const [draft, setDraft] = useState(() => adminDraft(settings, models))
+  const policy = draft.policy ?? defaultProtectionPolicy
   const [invalid, setInvalid] = useState(false)
   const mutation = useMutation({
     mutationFn: (body: UpdateSensitiveDataSettings) =>
@@ -149,7 +169,12 @@ function AdminSensitiveDataForm({
     }
 
     mutation.mutate(
-      { ...adminDraft(settings, models), enabled: false },
+      {
+        ...adminDraft(settings, models),
+        local_model_ids: settings.local_model_ids,
+        default_model_id: settings.default_model_id,
+        enabled: false,
+      },
       {
         onError: () =>
           setDraft((current) => ({ ...current, enabled: settings.enabled })),
@@ -176,11 +201,39 @@ function AdminSensitiveDataForm({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draft.enabled || mutation.isPending) return
+    // Only save fields visible in local mode. Keep the previously saved
+    // detector and rules, even if the user left incomplete edits in another mode.
+    const fields =
+      policy.mode === "local"
+        ? {
+            ...adminDraft(settings, models),
+            enabled: draft.enabled,
+            local_model_ids: draft.local_model_ids,
+            default_model_id: draft.default_model_id,
+            policy: {
+              ...(settings.policy ?? defaultProtectionPolicy),
+              mode: policy.mode,
+              local_disclosure:
+                policy.local_disclosure ?? defaultLocalDisclosure,
+            },
+          }
+        : {
+            ...draft,
+            policy,
+            decision_endpoint: draft.decision_endpoint?.trim() || null,
+            decision_model_id: draft.decision_model_id?.trim() || null,
+            decision_api_key: draft.decision_api_key?.trim() || undefined,
+          }
     const validated = updateSensitiveDataSettingsSchema.safeParse({
-      ...draft,
-      decision_endpoint: draft.decision_endpoint?.trim() || null,
-      decision_model_id: draft.decision_model_id?.trim() || null,
-      decision_api_key: draft.decision_api_key?.trim() || undefined,
+      ...fields,
+      reviewed_models: localModels.flatMap((model) =>
+        model.origin &&
+        model.channel &&
+        (settings.review_model_ids?.includes(model.id) ||
+          !settings.local_model_ids.includes(model.id))
+          ? [{ id: model.id, url: model.origin, channel: model.channel }]
+          : []
+      ),
     })
     setInvalid(!validated.success)
     if (validated.success) mutation.mutate(validated.data)
@@ -211,6 +264,13 @@ function AdminSensitiveDataForm({
         </Field>
         {draft.enabled && (
           <>
+            <OrganizationRules
+              value={policy}
+              onChange={(value) =>
+                setDraft((current) => ({ ...current, policy: value }))
+              }
+              disabled={mutation.isPending}
+            />
             <FieldSet>
               <FieldLegend>{t("sensitiveData.localModels")}</FieldLegend>
               <FieldDescription>
@@ -237,6 +297,14 @@ function AdminSensitiveDataForm({
                       >
                         {model.name}
                       </FieldLabel>
+                      <FieldDescription className="min-w-0 wrap-anywhere">
+                        {model.origin}
+                        {settings.review_model_ids?.includes(model.id) && (
+                          <span className="block text-destructive">
+                            {t("sensitiveData.reviewModel")}
+                          </span>
+                        )}
+                      </FieldDescription>
                     </Field>
                   ))}
                 </FieldGroup>
@@ -255,110 +323,117 @@ function AdminSensitiveDataForm({
                 />
               </Field>
             </FieldSet>
-            <FieldSet>
-              <FieldLegend id={`${id}-timing`}>
-                {t("sensitiveData.timing")}
-              </FieldLegend>
-              <RadioGroup
-                aria-labelledby={`${id}-timing`}
-                className="flex-col"
-                value={draft.inspection}
-                onValueChange={(inspection) => {
-                  if (
-                    inspection === "turn_start" ||
-                    inspection === "every_request"
-                  ) {
-                    setDraft((current) => ({ ...current, inspection }))
-                  }
-                }}
-              >
-                <SensitiveOption
-                  value="turn_start"
-                  title={t("sensitiveData.atTurnStart")}
-                  help={t("sensitiveData.atTurnStartHelp")}
-                />
-                <SensitiveOption
-                  value="every_request"
-                  title={t("sensitiveData.everyRequest")}
-                  help={t("sensitiveData.everyRequestHelp")}
-                />
-              </RadioGroup>
-            </FieldSet>
-            <FieldSet>
-              <FieldLegend>{t("sensitiveData.decisionModel")}</FieldLegend>
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor={`${id}-endpoint`}>
-                    {t("sensitiveData.endpoint")}
-                  </FieldLabel>
-                  <Input
-                    id={`${id}-endpoint`}
-                    type="url"
-                    value={draft.decision_endpoint ?? ""}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        decision_endpoint: event.target.value,
-                      }))
-                    }
-                    autoComplete="off"
-                    aria-describedby={`${id}-endpoint-help`}
-                  />
-                  <FieldDescription id={`${id}-endpoint-help`}>
-                    {t("sensitiveData.endpointHelp")}
-                  </FieldDescription>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor={`${id}-model-id`}>
-                    {t("sensitiveData.modelId")}
-                  </FieldLabel>
-                  <Input
-                    id={`${id}-model-id`}
-                    value={draft.decision_model_id ?? ""}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        decision_model_id: event.target.value,
-                      }))
-                    }
-                    autoComplete="off"
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor={`${id}-key`}>
-                    {t("sensitiveData.key")}
-                  </FieldLabel>
-                  <PasswordInput
-                    id={`${id}-key`}
-                    fieldLabel={t("sensitiveData.key")}
-                    value={draft.decision_api_key ?? ""}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        decision_api_key: event.target.value,
-                      }))
-                    }
-                    autoComplete="new-password"
-                    aria-describedby={`${id}-key-help`}
-                  />
-                  <FieldDescription id={`${id}-key-help`}>
-                    {t(
-                      settings.decision_key_configured
-                        ? "sensitiveData.keySaved"
-                        : "sensitiveData.keyOptional"
-                    )}
-                  </FieldDescription>
-                </Field>
-                <DetectionPromptField
-                  value={draft.detection_prompt ?? null}
-                  onChange={(detection_prompt) =>
-                    setDraft((current) => ({ ...current, detection_prompt }))
-                  }
-                  description={t("sensitiveData.organizationPromptHelp")}
-                  disabled={mutation.isPending}
-                />
-              </FieldGroup>
-            </FieldSet>
+            {usesDetectionModel(policy.mode) && (
+              <>
+                <FieldSet>
+                  <FieldLegend id={`${id}-timing`}>
+                    {t("sensitiveData.timing")}
+                  </FieldLegend>
+                  <RadioGroup
+                    aria-labelledby={`${id}-timing`}
+                    className="flex-col"
+                    value={draft.inspection}
+                    onValueChange={(inspection) => {
+                      if (
+                        inspection === "turn_start" ||
+                        inspection === "every_request"
+                      ) {
+                        setDraft((current) => ({ ...current, inspection }))
+                      }
+                    }}
+                  >
+                    <SensitiveOption
+                      value="turn_start"
+                      title={t("sensitiveData.atTurnStart")}
+                      help={t("sensitiveData.atTurnStartHelp")}
+                    />
+                    <SensitiveOption
+                      value="every_request"
+                      title={t("sensitiveData.everyRequest")}
+                      help={t("sensitiveData.everyRequestHelp")}
+                    />
+                  </RadioGroup>
+                </FieldSet>
+                <FieldSet>
+                  <FieldLegend>{t("sensitiveData.decisionModel")}</FieldLegend>
+                  <FieldGroup>
+                    <Field>
+                      <FieldLabel htmlFor={`${id}-endpoint`}>
+                        {t("sensitiveData.endpoint")}
+                      </FieldLabel>
+                      <Input
+                        id={`${id}-endpoint`}
+                        type="url"
+                        value={draft.decision_endpoint ?? ""}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            decision_endpoint: event.target.value,
+                          }))
+                        }
+                        autoComplete="off"
+                        aria-describedby={`${id}-endpoint-help`}
+                      />
+                      <FieldDescription id={`${id}-endpoint-help`}>
+                        {t("sensitiveData.endpointHelp")}
+                      </FieldDescription>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor={`${id}-model-id`}>
+                        {t("sensitiveData.modelId")}
+                      </FieldLabel>
+                      <Input
+                        id={`${id}-model-id`}
+                        value={draft.decision_model_id ?? ""}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            decision_model_id: event.target.value,
+                          }))
+                        }
+                        autoComplete="off"
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor={`${id}-key`}>
+                        {t("sensitiveData.key")}
+                      </FieldLabel>
+                      <PasswordInput
+                        id={`${id}-key`}
+                        fieldLabel={t("sensitiveData.key")}
+                        value={draft.decision_api_key ?? ""}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            decision_api_key: event.target.value,
+                          }))
+                        }
+                        autoComplete="new-password"
+                        aria-describedby={`${id}-key-help`}
+                      />
+                      <FieldDescription id={`${id}-key-help`}>
+                        {t(
+                          settings.decision_key_configured
+                            ? "sensitiveData.keySaved"
+                            : "sensitiveData.keyOptional"
+                        )}
+                      </FieldDescription>
+                    </Field>
+                    <DetectionPromptField
+                      value={draft.detection_prompt ?? null}
+                      onChange={(detection_prompt) =>
+                        setDraft((current) => ({
+                          ...current,
+                          detection_prompt,
+                        }))
+                      }
+                      description={t("sensitiveData.organizationPromptHelp")}
+                      disabled={mutation.isPending}
+                    />
+                  </FieldGroup>
+                </FieldSet>
+              </>
+            )}
           </>
         )}
         {(invalid || mutation.error) && (
@@ -386,11 +461,14 @@ function adminDraft(
   settings: SensitiveDataSettings,
   models: ModelOption[]
 ): UpdateSensitiveDataSettings {
-  const localIds = settings.local_model_ids.filter((id) =>
-    models.some((model) => model.id === id)
+  const localIds = settings.local_model_ids.filter(
+    (id) =>
+      !settings.review_model_ids?.includes(id) &&
+      models.some((model) => model.id === id)
   )
   return {
     expected_revision: settings.revision,
+    ...(settings.policy && { policy: settings.policy }),
     enabled: settings.enabled,
     inspection: settings.inspection,
     local_model_ids: localIds,
@@ -412,10 +490,18 @@ export function PersonalSensitiveDataPage() {
     queryFn: ({ signal }) =>
       apiRequest(userPath, { schema: sensitiveDataUserSettingsSchema, signal }),
   })
+  const mode = settings.data?.organization?.mode ?? defaultProtectionPolicy.mode
+  const showRules = usesRuleEngine(mode)
   return (
     <PageLayout
       title={t("sensitiveData.title")}
-      description={t("sensitiveData.userDescription")}
+      description={t(
+        showRules
+          ? "sensitiveData.userDescription"
+          : mode === "local"
+            ? "sensitiveData.localUserDescription"
+            : "sensitiveData.classifierUserDescription"
+      )}
     >
       {settings.error ? (
         <ErrorState
@@ -425,10 +511,20 @@ export function PersonalSensitiveDataPage() {
           }}
         />
       ) : settings.data ? (
-        <PersonalSensitiveDataForm
-          settings={settings.data}
-          ownerId={user?.id}
-        />
+        <div className="grid max-w-4xl min-w-0 gap-5">
+          <ProtectionSummary settings={settings.data} />
+          {settings.data.enabled && (
+            <ProtectionTabs
+              showRules={showRules}
+              preferences={
+                <PersonalSensitiveDataForm
+                  settings={settings.data}
+                  ownerId={user?.id}
+                />
+              }
+            />
+          )}
+        </div>
       ) : (
         <LoadingState />
       )}
@@ -461,11 +557,12 @@ function PersonalSensitiveDataForm({
       await cache.invalidateQueries({ queryKey: personalizationQueryKey })
     },
   })
-  if (!settings.enabled) {
+  if (
+    !settings.local_models.length &&
+    settings.organization?.mode === "rules"
+  ) {
     return (
-      <Alert>
-        <AlertDescription>{t("sensitiveData.disabled")}</AlertDescription>
-      </Alert>
+      <FieldDescription>{t("sensitiveData.rulesOnlyHelp")}</FieldDescription>
     )
   }
   return (
@@ -517,14 +614,17 @@ function PersonalSensitiveDataForm({
             />
           </RadioGroup>
         </FieldSet>
-        <DetectionPromptField
-          value={draft.detection_prompt}
-          onChange={(detection_prompt) =>
-            setDraft((current) => ({ ...current, detection_prompt }))
-          }
-          description={t("sensitiveData.personalPromptHelp")}
-          disabled={mutation.isPending}
-        />
+        {(!settings.organization ||
+          usesDetectionModel(settings.organization.mode)) && (
+          <DetectionPromptField
+            value={draft.detection_prompt}
+            onChange={(detection_prompt) =>
+              setDraft((current) => ({ ...current, detection_prompt }))
+            }
+            description={t("sensitiveData.personalPromptHelp")}
+            disabled={mutation.isPending}
+          />
+        )}
         {mutation.error && (
           <Alert variant="destructive">
             <AlertDescription>

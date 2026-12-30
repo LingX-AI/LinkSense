@@ -415,7 +415,7 @@ describe("McpServerService", () => {
     expect(rotated.generation).not.toBe(first.generation);
     await expect(
       service.resolveRecovery(OWNER_ID, first.servers),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    ).rejects.toMatchObject({ code: "CONFLICT", name: "RecoveryCatalogChangedError" });
   });
 
   it("enforces ownership for read, update, test, and delete", async () => {

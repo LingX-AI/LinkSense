@@ -176,13 +176,20 @@ describe("durable harness agent definitions", () => {
       mcpServers: { linksense_core: { type: "http", url: "http://worker.invalid/core" } },
     }) });
     const settings = state.settings.codex as {
-      codexConfig: (input: { sessionId: string }) => Promise<{ mcp_servers?: { linksense_core: { enabled_tools: string[] } } }>;
+      codexConfig: (input: { sessionId: string }) => Promise<{ mcp_servers?: { linksense_core: { enabled_tools: string[]; tools?: unknown } } }>;
     };
     for (const enabled of [false, true, false]) {
       organizationMemoryEnabled = enabled;
       const config = await settings.codexConfig({ sessionId });
+      expect(config.mcp_servers?.linksense_core.tools).toEqual(collaborationMode === "default" ? {
+        list_capabilities: { approval_mode: "approve" },
+        read_capability_skill: { approval_mode: "approve" },
+        call_capability_tool: { approval_mode: "approve" },
+      } : undefined);
       expect(config.mcp_servers?.linksense_core.enabled_tools ?? []).toEqual([
-        ...(collaborationMode === "default" ? ["request_user_form", "view_image"] : []),
+        ...(collaborationMode === "default" ? [
+          "request_user_form", "view_image", "list_capabilities", "read_capability_skill", "call_capability_tool",
+        ] : []),
         ...(enabled ? ["get_full_organization_memory", "get_organization_memory_entry"] : []),
         ...(enabled && collaborationMode === "default" ? ["propose_organization_memory_update"] : []),
       ]);
