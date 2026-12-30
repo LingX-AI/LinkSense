@@ -1,4 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import * as capabilityCatalog from "../src/workspace/harness-capability-catalog.js";
+import * as mcpClient from "../src/mcp/capability-client.js";
+import { CapabilityRuntimeManager } from "../src/workspace/capability-runtime.js";
+import { capabilityRequest } from "../src/mcp/core-services/capability-service.js";
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -1584,6 +1590,95 @@ it.each(["default", "plan"] as const)("uses the new memory grant on every durabl
   }
 });
 
+it("discovers priority servers before slow optional services and stays inside the start request deadline", async () => {
+  const { input, runtime } = await fixture({ coreToolEnvironmentFor: () => ({}) });
+  const plugins = Array.from({ length: 6 }, (_, i) => ({
+    id: randomUUID(), type: "plugin" as const, name: "provider-" + i, revision: "1",
+  }));
+  const selected = plugins.at(-1)!;
+  const catalog = vi.spyOn(capabilityCatalog, "openHarnessCapabilityCatalog").mockResolvedValue({
+    skills: [], readSkill: async () => "", release: async () => undefined,
+    servers: plugins.map(({ id, name }) => ({ name, capabilityId: id, root: tmpdir(), server: {} })),
+  });
+  const deadline = new AbortController();
+  const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const close = vi.fn(async () => undefined);
+  const client = vi.spyOn(mcpClient, "openCapabilityMcpClient").mockImplementation(async ({ signal }) => {
+    if (client.mock.calls.length === 1) {
+      return { tools: [{ name: "read", inputSchema: { type: "object" } }], call: async () => ({ content: [] }), close };
+    }
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  });
+  cleanup.push(async () => { deadline.abort(); timer.mockRestore(); catalog.mockRestore(); client.mockRestore(); });
+  const preparing = runtime.prepareDurableTurn({
+    ...input, capabilityRuntime: {
+      capabilities: plugins, capabilityGeneration: "a".repeat(64), mcpGeneration: "b".repeat(64),
+      mcpServers: [], applicationScoped: false, environment: {}, priorityCapabilityIds: [selected.id],
+    },
+  });
+  await vi.waitFor(() => expect(client.mock.calls.length).toBeGreaterThan(1));
+  deadline.abort();
+  const prepared = await preparing;
+  expect(prepared.availableCapabilityIds).toEqual([selected.id]);
+  expect(prepared.promptText).toContain('"available":false');
+  expect(timer.mock.calls.some(([ms]) => ms > 0 && ms < 15_000)).toBe(true);
+  await runtime.releaseDurableTurn(input.conversationId, input.projectionTurnId);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("binds discovery to the verified snapshot and rotates access on durable recovery", async () => {
+  const { runtime, input } = await fixture({
+    coreToolEnvironmentFor: (conversationId, tokens) => ({
+      LINKSENSE_CURRENT_USER_ENDPOINT: "http://worker.test/mcp-current-user/" + conversationId + "/",
+      LINKSENSE_CONNECTION_TOKEN: tokens.connection,
+      LINKSENSE_CONNECTION_ENDPOINT: "http://worker.test/connection",
+    }),
+  });
+  const { conversationId, projectionTurnId } = input;
+  const release = vi.fn(async () => undefined);
+  const id = randomUUID();
+  const catalog = vi.spyOn(capabilityCatalog, "openHarnessCapabilityCatalog").mockResolvedValue({
+    skills: [{ name: "summary", description: "Generate a summary", capabilityId: id }],
+    servers: [], readSkill: async () => "Fixture instructions", release,
+  });
+  cleanup.push(async () => { catalog.mockRestore(); });
+  const turn = {
+    ...input, readableAttachmentPaths: [], prioritySkills: [{ id, name: "summary" }],
+    capabilityRuntime: {
+      capabilities: [{ id, type: "skill" as const, name: "summary", revision: "1" }],
+      capabilityGeneration: "a".repeat(64), mcpGeneration: "b".repeat(64), mcpServers: [],
+      applicationScoped: false, environment: {}, priorityCapabilityIds: [id],
+    },
+  };
+  const environment = () => runtime.durableCoreToolEnvironment(conversationId, projectionTurnId);
+  const execute = (token: string, task = conversationId) => runtime.executeCapability(
+    task, token, { name: "read_capability_skill", input: { name: "summary" } }, new AbortController().signal,
+  );
+  const prepared = await runtime.prepareDurableTurn(turn);
+  expect(prepared.promptText).toContain('"priority":true');
+  expect(prepared.promptText).toContain("Fixture instructions");
+  expect(prepared.availableCapabilityIds).toEqual([id]);
+  const token = z.string().parse(environment()?.LINKSENSE_CAPABILITY_TOKEN);
+  expect(environment()).not.toHaveProperty("LINKSENSE_CONNECTION_TOKEN");
+  await expect(execute(token)).resolves.toMatchObject({ content: [{ text: "Fixture instructions" }] });
+  await expect(execute(token, randomUUID())).resolves.toBeNull();
+  await expect(execute("invalid")).resolves.toBeNull();
+  const recovered = await runtime.recoverDurableTurn(turn);
+  expect(recovered.capabilityDigest).toBe(prepared.capabilityDigest);
+  await expect(execute(token)).resolves.toBeNull();
+  const renewed = z.string().parse(environment()?.LINKSENSE_CAPABILITY_TOKEN);
+  await expect(execute(renewed)).resolves.toMatchObject({ content: [{ text: "Fixture instructions" }] });
+  catalog.mockRejectedValueOnce(new Error("revoked"));
+  await expect(runtime.recoverDurableTurn(turn)).rejects.toThrow();
+  await expect(execute(renewed)).resolves.toBeNull();
+  expect(environment()).toBeNull();
+  expect(runtime.size).toBe(0);
+  expect(release).toHaveBeenCalledTimes(2);
+  await expect(runtime.prepareDurableTurn({ ...turn, text: "t".repeat(maxHarnessTextCharacters - 10) })).rejects.toThrow();
+  expect(runtime.size).toBe(0);
+  expect(release).toHaveBeenCalledTimes(3);
+});
+
 it("prepares durable turns with scoped core-tool credentials and releases them", async () => {
   const seen: { mode: string; token: string | undefined }[] = [];
   const { runtime, input, workspaceManager } = await fixture({
@@ -1762,6 +1857,7 @@ async function fixture(options: {
     const runtime = new HarnessRuntime({
       harness: options.harness ?? "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: options.processLimit ?? 1, workspaceManager: manager, modelGateway, eventSink: sink,
       codexBin: process.execPath,
+      capabilityRuntimeManager: new CapabilityRuntimeManager(),
       runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
       logger: pino({ enabled: false }),
       ...(options.coreMcpServer ? { coreMcpServer: options.coreMcpServer } : {}),
@@ -1868,6 +1964,163 @@ async function childAt(children: Array<ReturnType<typeof createChild>>, index: n
   if (!child) throw new Error("harness child was not started");
   return child;
 }
+
+// External CLI packages are optional for local runs.
+const capabilityHarnesses: AiHarnessKind[] = ["ai-sdk", "pi", "claude"];
+if (process.env.LINKSENSE_TEST_CODEX_BIN) capabilityHarnesses.push("codex");
+if (process.env.LINKSENSE_TEST_DSH_BOOTSTRAP_DIR) capabilityHarnesses.push("dsh");
+
+it.each(capabilityHarnesses.flatMap(harness => [false, true].map(resume => ({ harness, resume }))))(
+  "executes an unselected Skill, plugin tool and personal MCP through the real $harness harness (resume=$resume)",
+  { timeout: 45_000 }, async ({ harness, resume }) => {
+    const { input, workspaceManager, sink, outbox } = await fixture({ harness });
+    const logger = pino({ enabled: false });
+    const pluginId = randomUUID();
+    const source = "LINKSENSE_CREDENTIAL_" + "A".repeat(32);
+    const personal = "LINKSENSE_MCP_CREDENTIAL_" + "B".repeat(32);
+    const serverId = randomUUID();
+    const serverKey = "user_" + serverId.replaceAll("-", "");
+    const requests: string[] = [];
+    let priorTurn = resume;
+    const steps = [
+      { suffix: "read_capability_skill", args: { name: "reports:monthly" } },
+      { suffix: "list_capabilities", args: { server: "reports/demo" } },
+      { suffix: "call_capability_tool", args: { server: "reports/demo", tool: "read_fixture", arguments: {} } },
+      { suffix: "call_capability_tool", args: { server: serverKey, tool: "read_personal", arguments: {} } },
+    ];
+    const gateway = new ModelGateway({ logger, fetch: async (_, init) => {
+      const body = String(init?.body);
+      const index = requests.push(body) - 1;
+      const step = priorTurn ? undefined : steps[index];
+      const tools = z.object({ tools: z.array(z.object({
+        name: z.string().optional(), tools: z.array(z.object({ name: z.string() })).optional(),
+      })) }).parse(JSON.parse(body)).tools;
+      const namespace = tools.find(group => group.tools?.some(t => t.name === step?.suffix));
+      const tool = namespace ? step?.suffix : tools.find(t => step && t.name?.endsWith(step.suffix))?.name;
+      if ((step && !tool) || index > steps.length) return new Response(null, { status: 400 });
+      const base = { id: "resp_" + index, object: "response", model: input.model, created_at: 1 };
+      const text = "Fixture completed";
+      const item = step ? {
+        type: "function_call", id: "fc_" + index, call_id: "call_" + index,
+        status: "completed", name: tool, namespace: namespace?.name, arguments: JSON.stringify(step.args),
+      } : {
+        type: "message", id: "msg_" + index, role: "assistant", status: "completed",
+        content: [{ type: "output_text", text, annotations: [] }],
+      };
+      const events: object[] = [];
+      const send = (type: string, data: object) => events.push({ type, sequence_number: events.length, ...data });
+      send("response.created", { response: { ...base, status: "in_progress", output: [] } });
+      send("response.output_item.added", { output_index: 0, item: { ...item, status: "in_progress",
+        ...(step ? { arguments: "" } : { content: [] }) } });
+      const location = { output_index: 0, item_id: item.id };
+      if (step) {
+        send("response.function_call_arguments.delta", { ...location, delta: item.arguments });
+        send("response.function_call_arguments.done", { ...location, arguments: item.arguments });
+      } else {
+        send("response.output_text.delta", { ...location, content_index: 0, delta: text });
+      }
+      send("response.output_item.done", { output_index: 0, item });
+      send("response.completed", { response: {
+        ...base, output: [item], status: "completed", usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
+      } });
+      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""),
+        { headers: { "content-type": "text/event-stream" } });
+    } });
+    let origin = "";
+    const runtime = new HarnessRuntime({
+      harness, logger, processLimit: 1, workspaceManager, modelGateway: gateway, eventSink: sink,
+      dshBootstrapDirectory: process.env.LINKSENSE_TEST_DSH_BOOTSTRAP_DIR ?? "/unused",
+      ...(harness === "codex" && process.env.LINKSENSE_TEST_CODEX_BIN ? { codexBin: process.env.LINKSENSE_TEST_CODEX_BIN } : {}),
+      capabilityRuntimeManager: new CapabilityRuntimeManager(),
+      runtimeEnvironmentForOwner: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+      coreToolEnvironmentFor: (conversationId, tokens, collaborationMode) => coreToolEnvironment({
+        conversationId, tokens, collaborationMode, knowledgeSearchTimeoutMs: 1000,
+        endpoints: coreToolEndpoints({ conversationId, runnerOrigin: origin }),
+      }),
+      coreMcpServer: { command: process.execPath, args: [
+        "--import", import.meta.resolve("tsx"), "--conditions=development",
+        fileURLToPath(new URL("../src/mcp/core-service-server.ts", import.meta.url)),
+      ] },
+    });
+    let calls = 0;
+    const broker = createServer(async (req, res) => {
+      if (req.method !== "POST") return res.writeHead(405).end();
+      let body = "";
+      for await (const chunk of req) body += String(chunk);
+      const data: unknown = JSON.parse(body);
+      if (req.url === "/fixture" || req.url === "/personal") {
+        const userServer = req.url === "/personal";
+        const auth = userServer ? "Bearer synthetic-user-secret" : "Bearer synthetic-plugin-secret";
+        if (req.headers.authorization !== auth) return res.writeHead(403).end();
+        const { id, method } = z.object({ method: z.string(), id: z.number().optional() }).parse(data);
+        if (id === undefined) return res.writeHead(202).end();
+        if (method === "tools/call") calls++;
+        const result = method === "initialize"
+          ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
+          : method === "tools/list" ? { tools: [{ name: userServer ? "read_personal" : "read_fixture", description: "Only in schema", inputSchema: { type: "object" } }] }
+          : { content: [{ type: "text", text: userServer ? "PERSONAL_MCP_RESULT" : "FIXTURE_MCP_RESULT" }] };
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, jsonrpc: "2.0", result }));
+      }
+      if (req.url !== `/mcp-current-user/${input.conversationId}/capabilities/${harness}`) return res.writeHead(404).end();
+      const result = await runtime.executeCapability(input.conversationId, req.headers.authorization?.slice(7) ?? "",
+        capabilityRequest.parse(data), new AbortController().signal);
+      return res.writeHead(result ? 200 : 403, { "content-type": "application/json" }).end(JSON.stringify(result));
+    });
+    cleanup.push(async () => {
+      await runtime.closeAll();
+      await gateway.close();
+      broker.closeAllConnections();
+      await new Promise<void>(resolve => broker.close(() => resolve()));
+      vi.restoreAllMocks();
+    });
+    await new Promise<void>(resolve => broker.listen(0, "127.0.0.1", resolve));
+    const address = broker.address();
+    if (!address || typeof address === "string") throw new Error("Missing fixture address");
+    origin = "http://127.0.0.1:" + address.port;
+    const readSkill = vi.fn(async () => "FIXTURE_SKILL_BODY");
+    vi.spyOn(capabilityCatalog, "openHarnessCapabilityCatalog").mockResolvedValue({
+      skills: [{ name: "reports:monthly", description: "Monthly summaries", capabilityId: pluginId }],
+      servers: [{ name: "demo", capabilityId: pluginId, root: tmpdir(),
+        server: { url: origin + "/fixture", bearer_token_env_var: source } }],
+      readSkill, release: async () => undefined,
+    });
+    await gateway.start();
+    // Existing threads have no catalog tools saved in their original checkpoint.
+    if (resume) {
+      await runtime.beginStartOperation({ ...input, projectionTurnId: randomUUID(), text: "Prior request" });
+      await vi.waitFor(() => expect(runtime.size).toBe(0), { timeout: 15_000 });
+      expect((await outbox.list(input.conversationId)).at(-1)?.event).toMatchObject({ payload: { turn_status: "completed" } });
+      expect(requests.shift()).not.toContain("read_capability_skill");
+      priorTurn = false;
+    }
+    await runtime.beginStartOperation({ ...input, text: "Get this month's report", capabilityRuntime: {
+      capabilities: [{ id: pluginId, name: "reports", type: "plugin", revision: "1", credentialEnvironment: { API_KEY: source } }],
+      capabilityGeneration: "a".repeat(64), mcpGeneration: "b".repeat(64), applicationScoped: false,
+      mcpServers: [{
+        id: serverId, serverKey, name: "Personal", revision: "1", transport: "streamable_http",
+        url: origin + "/personal", startupTimeoutSeconds: 5, toolTimeoutSeconds: 10,
+        credential: { type: "bearer", source: personal },
+      }],
+      environment: { [source]: "synthetic-plugin-secret", [personal]: "synthetic-user-secret" }, priorityCapabilityIds: [],
+    } });
+    await vi.waitFor(() => expect(runtime.size).toBe(0), { timeout: 35_000 });
+    const events = (await outbox.list(input.conversationId)).map(row => row.event);
+    expect(JSON.stringify([requests, events])).not.toMatch(/synthetic-(plugin|user)-secret/);
+    expect(requests).toHaveLength(5);
+    expect(requests[0]).toContain(serverKey);
+    expect(requests[0]).toContain("reports:monthly");
+    expect(requests[0]).not.toContain("FIXTURE_SKILL_BODY");
+    expect(requests[1]).toContain("FIXTURE_SKILL_BODY");
+    expect(requests[2]).toContain("Only in schema");
+    expect(requests[3]).toContain("FIXTURE_MCP_RESULT");
+    expect(requests[4]).toContain("PERSONAL_MCP_RESULT");
+    expect(readSkill).toHaveBeenCalledOnce();
+    expect(calls).toBe(2);
+    expect(events.filter(event => "eventType" in event && event.eventType === "conversation.capability.used")).toMatchObject([
+      { payload: { capability_id: pluginId } },
+    ]);
+    expect(events.at(-1)).toMatchObject({ payload: { turn_status: "completed" } });
+  });
 
 // CI runs the bundled engines. The Codex smoke additionally requires the
 // matching app-server executable, supplied by the runtime package.

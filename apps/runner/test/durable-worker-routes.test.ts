@@ -135,7 +135,9 @@ async function createWorker(expectedConversationIds = [conversationId]) {
     LINKSENSE_CORE_TOOL_PROFILE: "harness",
     LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
   }));
+  const executeCapability = vi.fn(async () => ({ content: [{ type: "text", text: "reports" }] }));
   const runtime = {
+    executeCapability,
     size: 1,
     prepareDurableTurn,
     recoverDurableTurn,
@@ -160,7 +162,7 @@ async function createWorker(expectedConversationIds = [conversationId]) {
   );
   return {
     server,
-    registerArtifact, generateImage, image,
+    registerArtifact, generateImage, image, executeCapability,
     paths,
     issueLease,
     releaseLease,
@@ -173,6 +175,57 @@ async function createWorker(expectedConversationIds = [conversationId]) {
 }
 
 describe("worker durable harness HTTP routes", () => {
+  it("passes authorized extensions to prepare and fences a changed recovery catalog", async () => {
+    const worker = await createWorker();
+    const post = (operation: string, payload: object) => worker.server.inject({
+      method: "POST", url: "/conversations/" + conversationId + "/turns/durable/" + operation,
+      headers: {
+        authorization: "Bearer " + workerSecret,
+        "x-linksense-owner-id": ownerId, "x-linksense-ai-harness": "ai-sdk",
+        "x-linksense-workspace": "workspace", "x-linksense-binding-owner": "controller-a",
+        "x-linksense-binding-epoch": "1",
+      }, payload,
+    });
+    const plugin = { id: randomUUID(), name: "reports", type: "plugin", revision: new Date().toISOString() };
+    const original = startBody();
+    const resources = {
+      capabilityCatalog: true, capabilityGeneration, capabilities: [plugin],
+      mcpGeneration: "b".repeat(64), mcpServers: [], environment: {},
+    };
+    const body = { ...original, ...resources, context: { ...original.context, priorityPlugins: [{ id: plugin.id, name: plugin.name }] } };
+    try {
+      expect((await post("prepare", { ...body, collaborationMode: "plan" })).statusCode).toBe(400);
+      expect((await post("prepare", { ...body, applicationScoped: true })).statusCode).toBe(403);
+      expect((await post("prepare", body)).statusCode).toBe(200);
+      const token = "t".repeat(43);
+      const list = { name: "list_capabilities", input: {} };
+      const invoke = (harness: string, auth: string, payload: object) => worker.server.inject({
+        method: "POST", url: "/mcp-current-user/" + conversationId + "/capabilities/" + harness,
+        headers: { authorization: "Bearer " + auth }, payload,
+      });
+      expect((await invoke("ai-sdk", workerSecret, list)).statusCode).toBe(403);
+      expect((await invoke("pi", token, list)).statusCode).toBe(403);
+      expect((await invoke("ai-sdk", token, { ...list, input: { url: "https://fixture.invalid" } })).statusCode).toBe(403);
+      expect(worker.executeCapability).not.toHaveBeenCalled();
+      expect((await invoke("ai-sdk", token, list)).json()).toEqual({ content: [{ type: "text", text: "reports" }] });
+      expect(worker.executeCapability).toHaveBeenCalledWith(conversationId, token, list, expect.any(AbortSignal), 1);
+      expect(worker.prepareDurableTurn).toHaveBeenCalledWith(expect.objectContaining({
+        capabilityRuntime: expect.objectContaining({ capabilities: [plugin], priorityCapabilityIds: [plugin.id] }),
+      }), "workspace");
+      const recovered = {
+        ...recoveryBody(original), ...resources, priorityCapabilityIds: [plugin.id],
+        operationFingerprint: durableTurnRequestFingerprint(startTurnBodySchema.parse(body)),
+      };
+      expect((await post("recover", { ...recovered, capabilities: [] })).statusCode).toBe(409);
+      expect((await post("recover", recovered)).statusCode).toBe(200);
+      expect(worker.recoverDurableTurn).toHaveBeenCalledWith(expect.objectContaining({
+        capabilityRuntime: expect.objectContaining({ capabilities: [plugin], priorityCapabilityIds: [plugin.id] }),
+      }), "workspace");
+    } finally {
+      await worker.server.close();
+    }
+  });
+
   it("limits authenticated prepares and recoveries independently per conversation without blocking release", async () => {
     const otherConversationId = randomUUID();
     const worker = await createWorker([conversationId, otherConversationId]);

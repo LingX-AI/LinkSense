@@ -56,12 +56,24 @@ const RESERVED_INJECTED_HEADERS = new Set([
   "upgrade",
 ])
 
+export function validateMcpHeader(name: string, value: string, primaryAuth = false): void {
+  const normalized = name.toLowerCase()
+  if (
+    !HTTP_HEADER_NAME_PATTERN.test(name) ||
+    !value.trim() ||
+    /[\r\n]/u.test(value) ||
+    (RESERVED_INJECTED_HEADERS.has(normalized) && !(primaryAuth && normalized === "authorization"))
+  ) {
+    throw new UserMcpProxyRequestError("DESTINATION_FORBIDDEN")
+  }
+}
+
 export async function proxyUserMcpHttpRequest(
   target: UserMcpProxyTarget,
   request: FastifyRequest,
   reply: FastifyReply
 ): Promise<void> {
-  const url = validateTargetUrl(target.url)
+  const url = validateMcpTargetUrl(target.url)
   const headers: Record<string, string> = {}
   for (const name of REQUEST_HEADER_ALLOWLIST) {
     const value = request.headers[name]
@@ -82,11 +94,8 @@ export async function proxyUserMcpHttpRequest(
   const injectedNames = new Set<string>()
   for (const header of target.requestHeaders ?? []) {
     const normalizedName = header.name.toLowerCase()
+    validateMcpHeader(header.name, header.value)
     if (
-      !HTTP_HEADER_NAME_PATTERN.test(header.name) ||
-      header.value.length === 0 ||
-      /[\r\n]/u.test(header.value) ||
-      RESERVED_INJECTED_HEADERS.has(normalizedName) ||
       normalizedName === primaryAuthHeader ||
       injectedNames.has(normalizedName)
     ) {
@@ -185,7 +194,7 @@ function isInitializeRequest(value: unknown): boolean {
   )
 }
 
-function validateTargetUrl(value: string): URL {
+export function validateMcpTargetUrl(value: string): URL {
   let url: URL
   try {
     url = new URL(value)

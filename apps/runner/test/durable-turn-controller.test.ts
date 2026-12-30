@@ -85,6 +85,8 @@ function context(): DurableTurnRequestContext {
 async function createController(options: {
   logger?: Logger;
   readableAttachmentPaths?: string[];
+  recoveredCatalog?: Record<string, unknown>;
+  workerCatalog?: { capabilityDigest: string; availableCapabilityIds: string[]; availableMcpServerIds: string[] };
   recoveredProvider?: ReturnType<typeof startBody>["modelProvider"] & {
     modelContextWindow?: number;
     modelAutoCompactTokenLimit?: number;
@@ -122,6 +124,7 @@ async function createController(options: {
           model: "test-model",
           reasoningEffort: "medium",
           modelProvider: options.recoveredProvider ?? startBody().modelProvider,
+          ...options.recoveredCatalog,
           appServerProcessLimit: 20,
         },
       });
@@ -169,6 +172,7 @@ async function createController(options: {
         body: Buffer.from(JSON.stringify({
           workspacePath: "workspace",
           workspaceDirectory: "/home/owner/workspace",
+          ...options.workerCatalog,
           mcpServerUrl: "http://replacement:8080/recovered-mcp",
           gatewayToken: "replacement-gateway-token",
           gatewayLeaseId: randomUUID(),
@@ -181,6 +185,7 @@ async function createController(options: {
         headers: { "content-type": "application/json" },
         body: Buffer.from(JSON.stringify({
           promptText: "run the durable turn",
+          ...options.workerCatalog,
           promptInitialText: "initial durable prompt",
           readableAttachmentPaths: options.readableAttachmentPaths ?? [],
           workspacePath: "workspace",
@@ -1020,6 +1025,67 @@ it("passes the authorized model limits to Pi on initial open and recovery", asyn
     await recovered.controller.close();
   }
 });
+
+it.each(["renew", "revoked", "changed tools", "old turn"])(
+  "only reattaches the admitted capability set without persisting credentials or resubmitting (%s)", async scenario => {
+    const source = "LINKSENSE_MCP_CREDENTIAL_" + "A".repeat(32);
+    const id = randomUUID();
+    const server = {
+      id, name: "Reports", serverKey: "user_" + id.replaceAll("-", ""), revision: "1",
+      transport: "streamable_http", url: "https://reports.example.test/mcp",
+      credential: { type: "bearer", source }, startupTimeoutSeconds: 5, toolTimeoutSeconds: 10,
+    };
+    const catalog = { capabilities: [], capabilityGeneration, mcpGeneration: "b".repeat(64), mcpServers: [server] };
+    const workerCatalog = {
+      capabilityDigest: "c".repeat(64), availableCapabilityIds: [], availableMcpServerIds: [id],
+    };
+    const old = scenario === "old turn";
+    const first = await createController({ blocksReadStream: true, ...(!old ? { workerCatalog } : {}) });
+    try {
+      const response = await first.controller.handleConversationRequest({
+        ...start, body: old ? start.body : {
+          ...start.body, ...catalog, capabilityCatalog: true, environment: { [source]: "old-value" },
+        },
+      });
+      expect(response?.statusCode).toBe(200);
+      if (!old) expect(response?.body).toMatchObject({ result: { availableMcpServerIds: [id] } });
+      const storage = new WorkspaceManager(path.join(first.config.LINKSENSE_USER_DATA_ROOT, ".harness-controller"));
+      storage.bindOwner(conversationId, ownerId);
+      const launch = await readFile(path.join(storage.pathsFor(conversationId).taskControl, "durable-launch.json"), "utf8");
+      expect(launch).not.toContain("old-value");
+      expect(launch).not.toContain(server.url);
+      expect(launch).not.toContain(source);
+    } finally {
+      await first.controller.close();
+    }
+
+    const recovered = await createController({
+      root: first.root, blocksReadStream: true,
+      recoveredCatalog: {
+        ...catalog, environment: { [source]: "new-value" },
+        ...(scenario === "revoked" ? { mcpServers: [], environment: {} } : {}),
+      },
+      ...(!old ? { workerCatalog: {
+        ...workerCatalog, ...(scenario === "changed tools" ? { capabilityDigest: "d".repeat(64) } : {}),
+      } } : {}),
+    });
+    try {
+      await recovered.controller.recoverPendingTurns();
+      const forwarded = recovered.workerRequests.find(entry => entry.path.endsWith("/durable/recover"));
+      if (scenario === "revoked") expect(forwarded).toBeUndefined();
+      else if (old) {
+        expect(forwarded).toBeDefined();
+        expect(forwarded?.body).not.toHaveProperty("capabilityCatalog");
+        expect(forwarded?.body).not.toHaveProperty("environment");
+      } else expect(forwarded?.body).toMatchObject({ capabilityCatalog: true, environment: { [source]: "new-value" } });
+      expect(recovered.supervisor.openSession).toHaveBeenCalledTimes(scenario === "renew" || old ? 1 : 0);
+      expect(JSON.stringify(recovered.supervisor.openSession.mock.calls)).not.toContain("new-value");
+      expect(recovered.supervisor.prompt).not.toHaveBeenCalled();
+    } finally {
+      await recovered.controller.close();
+    }
+  },
+);
 
 it.each([false, true])("only restores Worker attachment paths verified by the binding (changed=%s)", async (changed) => {
   const paths = ["/home/owner/attachments/approved.txt"];

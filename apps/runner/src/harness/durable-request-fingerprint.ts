@@ -5,9 +5,18 @@ import type { startTurnBodySchema } from "../server.js";
 
 type StartTurn = z.infer<typeof startTurnBodySchema>;
 
+export function capabilityPriorityIds(body: Pick<StartTurn, "context">): string[] {
+  return [...body.context.priorityPlugins, ...body.context.prioritySkills].map(item => item.id);
+}
+
+type CatalogAuthorization = {
+  [K in "capabilityCatalog" | "applicationScoped" | "capabilityGeneration" | "mcpGeneration" |
+    "capabilities" | "mcpServers" | "context"]?: StartTurn[K] | undefined
+} & { priorityCapabilityIds?: string[] | undefined };
+
 /** Recovery renews credentials without resending the user's prompt. */
 export function durableTurnAuthorizationFingerprint(
-  body: Pick<StartTurn, "model" | "reasoningEffort" | "collaborationMode" | "modelProvider">,
+  body: Pick<StartTurn, "model" | "reasoningEffort" | "collaborationMode" | "modelProvider"> & CatalogAuthorization,
   organizationMemoryEnabled: boolean,
 ): string {
   const provider = body.modelProvider;
@@ -24,6 +33,11 @@ export function durableTurnAuthorizationFingerprint(
     provider.pricing,
     provider.privacyMasking?.revision ?? null,
     ...(organizationMemoryEnabled ? [{ organizationMemoryEnabled }] : []),
+    ...(body.capabilityCatalog ? [
+      body.capabilityGeneration, body.mcpGeneration, body.applicationScoped === true,
+      body.capabilities, body.mcpServers,
+      body.context ? capabilityPriorityIds({ context: body.context }) : body.priorityCapabilityIds,
+    ] : []),
   ])).digest("hex");
 }
 

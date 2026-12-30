@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
 
-import { coreMcpServerKey, type ReasoningEffort, type RunnerHarnessUsage } from "@linksense/shared";
+import { coreMcpServerKey, harnessCapabilityTools, type ReasoningEffort, type RunnerHarnessUsage } from "@linksense/shared";
 import { coreMcpToolNamesFor } from "../mcp/core-service-registry.js";
 import { harnessPlanToolNames } from "../harness/plan-tools.js";
 import { beginSseResponse, writeSseEvent } from "./sse.js";
@@ -14,7 +14,7 @@ const readOnlyTools = ["Read", "Grep", "Glob"];
 const planTools = new Set([...readOnlyTools, ...harnessPlanToolNames]);
 const availableTools = new Set([
   ...readOnlyTools, "Write", "Edit",
-  ...coreMcpToolNamesFor("default")
+  ...[...coreMcpToolNamesFor("default"), ...Object.values(harnessCapabilityTools)]
     .map(name => `mcp__${coreMcpServerKey}__${name}`),
 ]);
 

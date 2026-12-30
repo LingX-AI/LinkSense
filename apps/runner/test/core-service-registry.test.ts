@@ -21,6 +21,38 @@ const knowledgeTools = [
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
+  it("limits capability discovery and execution to authorized default harness turns", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({
+      content: [{ type: "text", text: "demo result" }],
+    })))
+    const environment = {
+      ...defaultEnvironment(), LINKSENSE_CORE_TOOL_PROFILE: "harness",
+      LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+      LINKSENSE_CAPABILITY_TOKEN: token, LINKSENSE_CAPABILITY_ENDPOINT: "http://localhost/capabilities",
+    }
+    const call = {
+      toolName: "call_capability_tool", signal: new AbortController().signal,
+      argumentsValue: { server: "reports", tool: "read", arguments: { year: 2026 } },
+    }
+    for (const registry of [
+      createCoreMcpRegistry({ environment, mode: "plan", fetch }),
+      createCoreMcpRegistry({ environment: defaultEnvironment(), fetch }),
+    ]) {
+      expect(registry.tools.map(tool => tool.name)).not.toContain(call.toolName)
+      await expect(registry.callTool(call)).rejects.toThrow("unavailable")
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    const registry = createCoreMcpRegistry({ environment, fetch })
+    expect(registry.tools.map(tool => tool.name)).toEqual(expect.arrayContaining([
+      "list_capabilities", "read_capability_skill", call.toolName,
+    ]))
+    await expect(registry.callTool({ ...call, argumentsValue: { ...call.argumentsValue, url: "https://example.org" } }))
+      .resolves.toMatchObject({ isError: true })
+    expect(fetch).not.toHaveBeenCalled()
+    await expect(registry.callTool(call)).resolves.toMatchObject({ content: [{ text: "demo result" }] })
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
   it.each(["default", "plan"] as const)("does not register or call organization memory without an explicit grant in %s mode", async (mode) => {
     const fetch = vi.fn<typeof globalThis.fetch>()
     for (const enabled of [undefined, "false", "1"]) {

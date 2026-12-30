@@ -21,6 +21,8 @@ import {
   coreMcpServerKey,
   reasoningEffortSchema,
   runnerHarnessStatusInputSchema,
+  capabilitySelectionIdSchema,
+  runnerHarnessStartResultSchema,
   runtimeAiHarnessHeader,
   runtimeEnvironmentPath,
   runtimeBindingOwnerHeader,
@@ -59,7 +61,7 @@ import {
 } from "../steer-operation.js";
 import { DurableTextBuffer, DurableTurnProjector } from "../harness/durable-projection.js";
 import { completedHarnessPlan } from "../harness/task-mode.js";
-import { durableTurnRequestFingerprint } from "../harness/durable-request-fingerprint.js";
+import { capabilityPriorityIds, durableTurnAuthorizationFingerprint, durableTurnRequestFingerprint } from "../harness/durable-request-fingerprint.js";
 import { HttpRunnerEventSink } from "../event-sink.js";
 import { WorkspaceBoundaryError, WorkspaceManager, WorkspaceOwnerMismatchError, assertTaskDirectoryParents } from "../workspace/workspace-manager.js";
 import { RuntimeCleanupError, waitForRuntimeStop } from "../runtime-cleanup.js";
@@ -74,7 +76,14 @@ import type { WorkerHttpResponse } from "./worker-http-client.js";
 import type { WorkerRequestTrace } from "./worker-lifecycle.js";
 import { ownerWorkerSecret } from "./storage-key.js";
 
+const catalogReceipt = {
+  availableCapabilityIds: runnerHarnessStartResultSchema.shape.availableCapabilityIds,
+  availableMcpServerIds: runnerHarnessStartResultSchema.shape.availableMcpServerIds,
+  capabilityDigest: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
+};
+
 const recoveredWorkerTurnSchema = z.strictObject({
+  ...catalogReceipt,
   workspacePath: z.string().min(1),
   workspaceDirectory: z.string().min(1),
   mcpServerUrl: z.string().min(1),
@@ -94,6 +103,7 @@ const controllerMetaSchema = z.strictObject({
 });
 
 const launchPreparedTurnSchema = z.object({
+  ...catalogReceipt,
   readableAttachmentPaths: z.array(z.string()),
   workspacePath: z.string().min(1),
   workspaceDirectory: z.string().min(1),
@@ -102,6 +112,11 @@ const launchPreparedTurnSchema = z.object({
 type LaunchPreparedTurn = z.infer<typeof launchPreparedTurnSchema>;
 
 const launchResumeSchema = z.strictObject({
+  catalog: z.strictObject({
+    authorization: z.string().regex(/^[0-9a-f]{64}$/u),
+    priorityCapabilityIds: z.array(capabilitySelectionIdSchema),
+    applicationScoped: z.literal(true).optional(),
+  }).optional(),
   model: z.string().min(1),
   modelProviderRevision: z.number().int().positive(),
   reasoningEffort: reasoningEffortSchema,
@@ -148,6 +163,13 @@ const durableLaunchRecordSchema = z.strictObject({
 });
 type DurableLaunchRecord = z.infer<typeof durableLaunchRecordSchema>;
 
+function availableResources(prepared: LaunchPreparedTurn | null) {
+  return {
+    ...(prepared?.availableCapabilityIds ? { availableCapabilityIds: prepared.availableCapabilityIds } : {}),
+    ...(prepared?.availableMcpServerIds ? { availableMcpServerIds: prepared.availableMcpServerIds } : {}),
+  };
+}
+
 function launchPreparedTurnOf(prepared: LaunchPreparedTurn): LaunchPreparedTurn {
   return launchPreparedTurnSchema.parse(prepared);
 }
@@ -159,6 +181,11 @@ function launchResumeOf(
     model: body.model,
     modelProviderRevision: body.modelProvider.revision,
     reasoningEffort: body.reasoningEffort,
+    ...(body.capabilityCatalog ? { catalog: {
+      authorization: durableTurnAuthorizationFingerprint(body, body.context.organizationMemoryEnabled === true),
+      priorityCapabilityIds: capabilityPriorityIds(body),
+      ...(body.applicationScoped ? { applicationScoped: true as const } : {}),
+    } } : {}),
     ...(body.context.requireFinalResponse ? { requireFinalResponse: true } : {}),
     ...(body.context.organizationMemoryEnabled ? { organizationMemoryEnabled: true } : {}),
     ...(body.collaborationMode === undefined
@@ -933,6 +960,10 @@ export class DurableTurnController {
         workerFenceForBinding(binding),
       );
       preparedTurn = preparedDurableTurnSchema.parse(workerResponse);
+      if (body.capabilityCatalog && (!preparedTurn.capabilityDigest ||
+          !preparedTurn.availableCapabilityIds || !preparedTurn.availableMcpServerIds)) {
+        throw new DurableHttpError(409, "RUNNER_RUNTIME_GENERATION_MISMATCH");
+      }
       await this.writeLaunchRecord({
         schema_version: 1,
         conversationId: ctx.conversationId,
@@ -1113,6 +1144,7 @@ export class DurableTurnController {
             harness: body.harness,
             codexThreadId: null,
             codexTurnId: null,
+            ...availableResources(preparedForTurn),
           },
         });
         let resolveDone: () => void = () => undefined;
@@ -2212,7 +2244,7 @@ export class DurableTurnController {
     if (projector.terminalStatus) {
       if (submissionId !== null && operation?.status === "starting") {
         await this.operations.update(operation, {
-          status: "succeeded", result: { harness: record.harness, codexThreadId: null, codexTurnId: null },
+          status: "succeeded", result: { harness: record.harness, codexThreadId: null, codexTurnId: null, ...availableResources(record.preparedTurn) },
         });
       }
       const terminal = projector.terminalStatus;
@@ -2249,12 +2281,28 @@ export class DurableTurnController {
         model: resume.model,
         reasoningEffort: resume.reasoningEffort,
       });
+      // An old in-flight submission did not receive extensions. Re-attaching
+      // must not grant it today's catalog, even when the API can resolve it.
+      const recovery = {
+        model: runtime.model, reasoningEffort: runtime.reasoningEffort, modelProvider: runtime.modelProvider,
+        appServerProcessLimit: runtime.appServerProcessLimit,
+        collaborationMode: resume.collaborationMode ?? "default",
+        ...(resume.catalog ? {
+          ...runtime, capabilityCatalog: true as const,
+          priorityCapabilityIds: resume.catalog.priorityCapabilityIds,
+          ...(resume.catalog.applicationScoped ? { applicationScoped: true as const } : {}),
+        } : {}),
+      };
+      if (resume.catalog && (!runtime.capabilities || !preparedTurn.capabilityDigest ||
+          durableTurnAuthorizationFingerprint(recovery, resume.organizationMemoryEnabled === true) !== resume.catalog.authorization)) {
+        throw new DurableHttpError(409, "RUNNER_RUNTIME_GENERATION_MISMATCH");
+      }
       prepared = recoveredWorkerTurnSchema.parse(await this.requestWorker(
         ctx,
         "/conversations/" + record.conversationId + "/turns/durable/recover",
         "POST",
         {
-          ...runtime,
+          ...recovery,
           ownerId: record.ownerId,
           harness: record.harness,
           projectionTurnId: record.projectionTurnId,
@@ -2268,7 +2316,8 @@ export class DurableTurnController {
         fence,
       ));
       if (prepared.workspaceDirectory !== preparedTurn.workspaceDirectory ||
-          prepared.workspacePath !== preparedTurn.workspacePath) {
+          prepared.workspacePath !== preparedTurn.workspacePath ||
+          prepared.capabilityDigest !== preparedTurn.capabilityDigest) {
         throw new DurableHttpError(409, "RUNNER_RUNTIME_GENERATION_MISMATCH");
       }
       if (this.closed) throw new Error("durable turn controller is closing");
@@ -2297,7 +2346,7 @@ export class DurableTurnController {
       });
       if (operation?.status === "starting") {
         await this.operations.update(operation, {
-          status: "succeeded", result: { harness: record.harness, codexThreadId: null, codexTurnId: null },
+          status: "succeeded", result: { harness: record.harness, codexThreadId: null, codexTurnId: null, ...availableResources(record.preparedTurn) },
         });
       }
       if (binding.submissionId === null) {

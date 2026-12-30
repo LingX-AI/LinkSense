@@ -100,13 +100,17 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 
 ## 5. 启动、部署与恢复顺序
 
-本次升级使用 `user-project-runtime-v33`，历史格式仍为 2。先按[分包发布流程](../../.github/RELEASING.md#通过-github-actions-发布-agent-分包)发布并同步签名分包 `0.4.2`，再验证产品镜像。DSH 的连续文字合并位于分包内，单独更新 Runner 无法修复旧包在高频输出时的队列溢出。Controller 在挂载前将未通过校验的缓存移至 `.agent-runtime/packages/.rejected-*`，保留原文件。恢复下载源后重新准备对应 Agent。内置 AI SDK 可单独使用。
+本次升级使用 `user-project-runtime-v34`，历史格式仍为 2。先按[分包发布流程](../../.github/RELEASING.md#通过-github-actions-发布-agent-分包)发布并同步签名分包 `0.4.2`，再验证产品镜像。DSH 的连续文字合并位于分包内，单独更新 Runner 无法修复旧包在高频输出时的队列溢出。Controller 在挂载前将未通过校验的缓存移至 `.agent-runtime/packages/.rejected-*`，保留原文件。恢复下载源后重新准备对应 Agent。内置 AI SDK 可单独使用。
+
+v34 的普通回合和目标回合由 API 解析授权，Worker 校验已发布的快照。五种 Agent 都通过 Core MCP 的 `list_capabilities`、`read_capability_skill` 和 `call_capability_tool` 发现和调用当前可用的资源。无需逐个勾选。手选插件会提高目录优先级，手选独立 Skill 会随本轮提供指引。Worker 优先连接手选插件，MCP 发现阶段最多等待 10 秒，超时的服务在本轮显示为不可用。Plan 只保留选中 Skill 的指引。应用只加载绑定的资源，未隔离的历史应用工作区不会获得个人目录。
+
+升级验收时，在旧会话中发起新回合，分别核对 `conversation.capability.attached` 的优先标记、可用状态和实际读取或调用后的 `conversation.capability.used`。个人 MCP 可用性以 Worker 的 `availableMcpServerIds` 为准。不要记录上游地址、参数、凭据或工具返回值。恢复运行中的回合时重新校验授权和工具清单，升级前已启动的回合不会中途获得新工具。
 
 本次展示调整在现有会话事件中记录思考、过程说明和计划，无需新增数据库表。部署时同步更新 Web、API 和 Runner，避免旧版 API 拒收新事件。DSH 还依赖新版分包按原始顺序发送思考和正文。历史回合仅能展示原先保存的内容。验收时核对同一回合运行中、完成后和刷新后的顺序，确认工具详情可以独立展开，过程说明不会重复出现在最终答复中。
 
 1. 记录同一恢复点：业务库、World 库、持久卷、密钥版本、镜像摘要。
 2. 部署前运行现有维护检查，区分意外退出、正常摘流与部署中断；已由 `deployment-task-stop` 结算的回合禁止重新驱动。
-3. 按安装器流程完成业务 Prisma 迁移。启用 World 时运行 `world-init`，受管库需先运行 `world-db-init`。使用配套的 v33 Controller、Worker 和 API，等 Runner 与 API 均就绪后再接流量。核对 Runner 的 `/health/ready` 中 `durable_harness.status` 为 `ready`（未启用时为 `disabled`）。即使关闭 World，Controller 仍需访问新版 API 的会话路由，旧 Worker 也无法通过握手。
+3. 按安装器流程完成业务 Prisma 迁移。启用 World 时运行 `world-init`，受管库需先运行 `world-db-init`。使用配套的 v34 Controller、Worker 和 API，等 Runner 与 API 均就绪后再接流量。核对 Runner 的 `/health/ready` 中 `durable_harness.status` 为 `ready`（未启用时为 `disabled`）。即使关闭 World，Controller 仍需访问新版 API 的会话路由，旧 Worker 也无法通过握手。
 4. 升级到默认启用 World 的版本后，已经用 V2 checkpoint 执行过的会话继续沿用原 checkpoint，新会话才可创建 World 绑定。部署前验证旧 World 绑定仍可读回；旧 run 与新版本不兼容时，保留旧执行版本直至安全收尾，或暂停切换。保持受控的 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID`。
 5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
    - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitting` / `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。

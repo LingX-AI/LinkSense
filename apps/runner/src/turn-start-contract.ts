@@ -20,6 +20,8 @@ const safePathSegments = new Set([
   "operationKind",
   "eventProjectionTurnId",
   "capabilityGeneration",
+  "capabilityCatalog",
+  "applicationScoped",
   "mcpGeneration",
   "mcpServers",
   "serverKey",
