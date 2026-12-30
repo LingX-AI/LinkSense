@@ -40,8 +40,8 @@ async function fixture() {
   const receipt = key()
   const network = vi.fn<typeof fetch>(async (url, options) => {
     if (options?.method === "DELETE") return Response.json({ receipt })
-    if (String(url).endsWith("/permits")) return Response.json({ permit: key(), expires: now / 1000 + 300 })
-    if (String(url).endsWith("/heartbeat")) return new Response(null, { status: 204 })
+    if (String(url).endsWith("/permits/")) return Response.json({ permit: key(), expires: now / 1000 + 300 })
+    if (String(url).endsWith("/heartbeat/")) return new Response(null, { status: 204 })
     return Response.json({ receipt })
   })
   const restart = () => new TelemetryService(db, config, new StatisticsClient(network), () => now)
@@ -49,7 +49,7 @@ async function fixture() {
   const update = async (action: "enable" | "disable" | "claim" | "retry_delete") =>
     service.update(admin, { action, expected_revision: (await service.status()).revision })
   return {
-    config, service, db, restart, network, receipt, update, audit, user,
+    config, service, db, restart, network, receipt, update, audit, user, now: () => now,
     tick: () => service.tick(new AbortController().signal),
     advance: (ms: number) => { now += ms },
     state: () => settings, restore: (value: unknown) => { settings = { ...settings, community_statistics: value } },
@@ -85,9 +85,7 @@ it("B02 B05 C03 registers only a committed decision, shares the preview, and sen
   await f.tick()
   await f.restart().tick(new AbortController().signal)
   expect(f.network).toHaveBeenCalledTimes(2)
-  const [url, request] = f.network.mock.calls[1] ?? []
-  expect(url).toBe("https://stats.linksense.org/api/v1/registrations")
-  expect(request).toMatchObject({ redirect: "error", credentials: "omit" })
+  const request = f.network.mock.calls[1]?.[1]
   expect(JSON.parse(String(request?.body))).toEqual({ ...preview, permit: expect.any(String) })
   expect(await f.service.status()).toMatchObject({ status: "active" })
   const publicState = JSON.stringify([await f.service.status(), f.audit.mock.calls, f.state()])
@@ -105,6 +103,46 @@ it("B02 B05 C03 registers only a committed decision, shares the preview, and sen
   f.network.mockResolvedValueOnce(new Response(null, { status: 403 }))
   await f.tick()
   expect(JSON.parse(String(f.network.mock.calls.at(-1)?.[1]?.body))).toMatchObject({ id: preview.id, receipt: f.receipt })
+})
+
+it("writes directly to the four canonical HTTPS routes without redirects, cookies or caching", async () => {
+  const f = await fixture()
+  await f.update("enable")
+  await f.tick()
+  f.advance(day)
+  await f.tick()
+  await f.update("disable")
+  expect(f.network.mock.calls.map(([url, init]) => [init?.method, url])).toEqual([
+    ["POST", "https://linksense.org/api/stats/v1/permits/"],
+    ["POST", "https://linksense.org/api/stats/v1/registrations/"],
+    ["PUT", "https://linksense.org/api/stats/v1/heartbeat/"],
+    ["DELETE", "https://linksense.org/api/stats/v1/registration/"],
+  ])
+  for (const [, init] of f.network.mock.calls) {
+    expect(init).toMatchObject({ redirect: "error", credentials: "omit", cache: "no-store" })
+  }
+})
+
+it.each([
+  { NODE_ENV: "development" }, { NODE_ENV: "test" },
+  { CI: "true" }, { VITEST: "true" }, { LINKSENSE_TELEMETRY_DISABLED: "true" },
+])("C06 prevents writes with an existing production grant under %j", async overrides => {
+  const f = await fixture()
+  await f.update("enable")
+  await f.tick()
+  expect(await f.service.status()).toMatchObject({ status: "active" })
+  f.network.mockClear()
+  f.advance(day)
+  const config = testConfig({
+    NODE_ENV: "production", LINKSENSE_TELEMETRY_STATE_DIR: f.config.telemetry.stateDir, ...overrides,
+  })
+  const blocked = new TelemetryService(f.db, config, new StatisticsClient(f.network), f.now)
+  await blocked.tick(new AbortController().signal)
+  const status = await blocked.status()
+  expect(status.status).toBe("disabled")
+  await expect(blocked.update(admin, { action: "disable", expected_revision: status.revision }))
+    .rejects.toMatchObject({ code: "FORBIDDEN" })
+  expect(f.network).not.toHaveBeenCalled()
 })
 
 it("B05 withdraws locally before deleting, retries only on request and preserves a counted identity", async () => {

@@ -11,10 +11,11 @@ export class StatisticsClient {
   constructor(private readonly transport: typeof fetch = fetch) {}
 
   private async send(
-    method: "POST" | "PUT" | "DELETE", endpoint: string, token: string, data: object, signal: AbortSignal,
+    method: "POST" | "PUT" | "DELETE", endpoint: "permits" | "registrations" | "heartbeat" | "registration",
+    token: string, data: object, signal: AbortSignal,
   ): Promise<Response> {
     signal.throwIfAborted()
-    return this.transport("https://stats.linksense.org/api/v1/" + endpoint, {
+    return this.transport(`https://linksense.org/api/stats/v1/${endpoint}/`, {
       method, body: JSON.stringify(data), redirect: "error", credentials: "omit", cache: "no-store",
       headers: { "content-type": "application/json", authorization: "Bearer " + token },
       signal: AbortSignal.any([signal, AbortSignal.timeout(4_000)]),

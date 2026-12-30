@@ -98,9 +98,11 @@ without that information report an unknown host.
    Refresh the gateway if it caches container addresses.
 3. Count running replicas against your deployment configuration. Check each
    with `docker exec <api-container> printenv LINKSENSE_TELEMETRY_DISABLED`.
-   All must print `true`. Check the administrator privacy settings and verify
-   that outbound network monitoring records no registration, heartbeat or
-   deletion requests to `stats.linksense.org` through the next scheduled send.
+   All must print `true`. Check the administrator privacy settings and use
+   path-level request counts to verify that no API replica sends a request to
+   `https://linksense.org/api/stats/v1/` through the next scheduled send.
+   Do not record headers or bodies. The site also hosts documentation, so
+   blocking the whole domain would disrupt unrelated requests.
    A value of `false` permits an administrator to choose participation.
 
 The API shares a private volume across replicas. Keep it separate from user

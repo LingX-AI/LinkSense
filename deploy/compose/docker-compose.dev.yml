@@ -62,8 +62,6 @@ services:
       # Docker Desktop may resolve public domains through its 198.18.0.0/15
       # DNS proxy. Only this explicit development setting trusts that mapping.
       LINKSENSE_SAFE_HTTP_ALLOW_BENCHMARK_PROXY: "true"
-    extra_hosts:
-      - "stats.linksense.org=127.0.0.1"
     ports:
       - "${LINKSENSE_DEV_API_BIND_ADDRESS:-127.0.0.1}:${LINKSENSE_DEV_API_PORT:-4000}:4000"
     develop:
