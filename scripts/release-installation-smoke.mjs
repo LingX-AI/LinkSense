@@ -546,7 +546,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
   }
   async function serveAssets(assets) {
     const port = await availablePort()
-    const child = spawn(process.execPath, [path.join(root, "scripts/serve-release-assets.mjs"), assets, String(port), certificate, privateKey], { stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawn(process.execPath, [path.join(root, "scripts/installer/serve-release-assets.mjs"), assets, String(port), certificate, privateKey], { stdio: ["ignore", "pipe", "pipe"] })
     assetServers.push(child)
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("Asset server startup timed out")), 10000)

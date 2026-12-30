@@ -395,7 +395,7 @@ pnpm build
 
 1. **World**　将第 02 节的实验加入 [CI](../../.github/workflows/ci.yml)，扩展为四个 V2 Agent 的进程故障用例。测试只用隔离的 PG 服务与本地模型夹具。强杀目标必须是夹具自己启动的 PID。不得以模拟异常代替真实重启。
 2. **原生与隔离**　沿用 CI 的 `Verify native DSH continuation`、[真实 DSH 入口](../../packages/ai-adapter/tests/dsh-runtime-smoke.mjs) 与 `pnpm test:runtime:worker-isolation "$WORKER_IMAGE"`。依 [adapter 说明](../../packages/ai-adapter/README.md) 预置签名 Agent 包。隔离探针不能单独证明模型推理成功。
-3. **历史与安装**　沿用 [Agent Runtime 历史脚本](../../scripts/agent-runtime-history-smoke.sh) 验证旧文件，脚本使用禁网 Worker，另加独立的 Controller + Worker + PG 联合用例。复用 [已安装模型夹具](../../scripts/fixtures/installed-harness-model.mjs) 和 [安装生命周期测试](../../scripts/release-installation-smoke.mjs)。它们要求专用空 Docker daemon，禁止在已有其他服务的主机默认 daemon 上运行。
+3. **历史与安装**　沿用 [Agent Runtime 历史脚本](../../scripts/agents/agent-runtime-history-smoke.sh) 验证旧文件，脚本使用禁网 Worker，另加独立的 Controller + Worker + PG 联合用例。复用 [已安装模型夹具](../../scripts/fixtures/installed-harness-model.mjs) 和 [安装生命周期测试](../../scripts/release-installation-smoke.mjs)。它们要求专用空 Docker daemon，禁止在已有其他服务的主机默认 daemon 上运行。
 4. **交互与真实模型**　Web 和指定 Desktop 客户端分别跑 A01–A03、G01–G02。录入版本、角色、协议、模型、用量、重启前后结果与必要截图。若新增可见错误或交互，按既有 i18n 六语言补齐翻译、覆盖和 fallback 测试。服务端日志或模型列表不能替代实际客户端请求。
 
 ## 10 工单拆分与交付

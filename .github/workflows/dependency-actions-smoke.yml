@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/**
-      - scripts/release-workflow.test.mjs
+      - scripts/release/release-workflow.test.mjs
   workflow_dispatch:
 
 permissions:

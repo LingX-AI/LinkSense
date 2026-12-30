@@ -28,7 +28,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Scan Git history for secrets
-        run: scripts/run-gitleaks.sh
+        run: scripts/security/run-gitleaks.sh
 
   production-audit:
     concurrency:
@@ -47,7 +47,7 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile --lockfile-only --ignore-scripts
       - run: pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high
-      - run: sh scripts/audit-dsh-dependencies.sh
+      - run: sh scripts/security/audit-dsh-dependencies.sh
 
   dependency-review:
     concurrency:

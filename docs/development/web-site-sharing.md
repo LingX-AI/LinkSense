@@ -179,7 +179,7 @@ pnpm --filter @linksense/shared test tests/web-sites.test.ts tests/audit-i18n.te
 pnpm --filter @linksense/api exec vitest run test/web-sites.resources.test.ts test/web-sites.service.test.ts test/web-sites.routes.test.ts test/files.service.test.ts test/conversations.service.test.ts
 pnpm --filter @linksense/runner exec vitest run test/web-site-registration.test.ts test/file-service-server.test.ts test/event-sink.test.ts test/process-pool.test.ts
 pnpm --filter @linksense/web exec vitest run src/features/web-sites/web-sites.test.tsx src/features/task-artifacts/task-artifact-library.test.tsx
-node --test scripts/web-sites-deployment.test.mjs
+node --test scripts/deployment/web-sites-deployment.test.mjs
 pnpm --filter @linksense/api exec tsx test/integration/web-sites-postgres.ts
 ```
 

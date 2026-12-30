@@ -15,7 +15,7 @@
     "test:voice:audio": "tsx test/integration/voice-audio-ffmpeg.ts",
     "lint": "eslint src test browser-extension --max-warnings=0",
     "runtime:convert-projects": "tsx --env-file-if-exists=../../.env src/commands/convert-project-runtime.ts",
-    "runtime:convert-applications": "tsx --env-file-if-exists=../../.env ../../scripts/convert-application-environments.mts"
+    "runtime:convert-applications": "tsx --env-file-if-exists=../../.env ../../scripts/database/convert-application-environments.mts"
   },
   "dependencies": {
     "@ai-sdk/alibaba": "2.0.108",

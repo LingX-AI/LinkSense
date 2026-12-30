@@ -61,7 +61,7 @@ node deploy/baselines/tools/baseline-images.mjs verify-proof /absolute/empty/dir
 
 When adopting that verified descriptor, save it as
 `deploy/baselines/images.lock.json`, then run
-`node scripts/baseline-adoption.mjs --write` and commit both the descriptor and
+`node scripts/images/baseline-adoption.mjs --write` and commit both the descriptor and
 the mechanically synchronized Docker defaults. `--check` verifies that direct
 source builds and daily release build arguments refer to the same images.
 

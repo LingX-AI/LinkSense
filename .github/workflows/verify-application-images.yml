@@ -50,7 +50,7 @@ jobs:
           PREVIOUS_RUNTIME_SOURCE: ${{ inputs.previous_runtime_source }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
-        run: bash scripts/verify-agent-runtime-candidate.sh
+        run: bash scripts/agents/verify-agent-runtime-candidate.sh
 
   prepare:
     if: github.ref == 'refs/heads/main'
@@ -75,7 +75,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF_NAME" = main
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
-          node scripts/baseline-adoption.mjs --check
+          node scripts/images/baseline-adoption.mjs --check
           node deploy/baselines/tools/baseline-images.mjs verify-proof deploy/baselines/images.lock.json
 
   build:

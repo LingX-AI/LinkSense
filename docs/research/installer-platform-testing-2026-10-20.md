@@ -49,7 +49,7 @@ DeerFlow 当前公开代码提供了这些可复用机制；**不能由此推导
 
 ## LinkSense：已有能力与缺口
 
-普通 CI 的 `verify` 运行于 `ubuntu-24.04`，其中执行 `pnpm test:deployment`，已有脚本回归覆盖部分 macOS 路径、Docker 凭证与 CentOS 7 提示。这些通过模拟命令覆盖分支，不能证明已经在对应真实系统上安装。[普通 CI](https://github.com/LingX-AI/LinkSense/blob/43da026a53f2a37fa40c9bb65b6580f409eb516b/.github/workflows/ci.yml)、[宿主脚本测试](https://github.com/LingX-AI/LinkSense/blob/43da026a53f2a37fa40c9bb65b6580f409eb516b/scripts/installer-host.test.mjs)
+普通 CI 的 `verify` 运行于 `ubuntu-24.04`，其中执行 `pnpm test:deployment`，已有脚本回归覆盖部分 macOS 路径、Docker 凭证与 CentOS 7 提示。这些通过模拟命令覆盖分支，不能证明已经在对应真实系统上安装。[普通 CI](https://github.com/LingX-AI/LinkSense/blob/43da026a53f2a37fa40c9bb65b6580f409eb516b/.github/workflows/ci.yml)、[宿主脚本测试](https://github.com/LingX-AI/LinkSense/blob/43da026a53f2a37fa40c9bb65b6580f409eb516b/scripts/installer/installer-host.test.mjs)
 
 发布流程已经有 `edition: [core, full]` × `cpu-mode: [strict, compatible]` × `amd64/arm64` 共 8 个真实安装任务。默认宿主分别是 `ubuntu-24.04`、`ubuntu-24.04-arm`，可通过两个仓库变量替换。2026-10-20 查询 [发布运行 39379129204](https://github.com/LingX-AI/LinkSense/actions/runs/39379129204) 时，8 个 `installation-smoke` 任务均为 `success`；这证明该次候选制品在这两种 Ubuntu 架构环境通过了既有验收，不代表其他 OS 已通过。[安装矩阵与发布依赖](https://github.com/LingX-AI/LinkSense/blob/43da026a53f2a37fa40c9bb65b6580f409eb516b/.github/workflows/release.yml#L565-L642)
 

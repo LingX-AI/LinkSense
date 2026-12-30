@@ -2,7 +2,7 @@
   "$comment": [
     "Single source of truth for the CPAL-1.0 Section 14 Attribution Information.",
     "Keep the React component, ATTRIBUTION.md, Exhibit A and Exhibit B in LICENSE in sync.",
-    "scripts/license.test.mjs checks their key attribution values.",
+    "scripts/repository/license.test.mjs checks their key attribution values.",
     "Changing any value here is a license change - update LICENSE in the same commit.",
     "",
     "graphicImage is the ONE image Exhibit B declares, which is the legal floor.",

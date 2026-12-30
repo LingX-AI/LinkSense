@@ -47,7 +47,7 @@ services:
     user: "node"
     read_only: false
     restart: unless-stopped
-    # scripts/dev.mjs prepares dependencies and checks application readiness.
+    # scripts/dev/dev.mjs prepares dependencies and checks application readiness.
     # Source watching uses scoped build/up --no-deps commands in dev-watch.mjs.
     depends_on: !reset {}
     healthcheck:
@@ -113,7 +113,7 @@ services:
 
   runner:
     image: linksense-runner-controller-dev:${LINKSENSE_DEV_IMAGE_TAG:-local}
-    # Storage and worker images are prepared by scripts/dev.mjs before startup.
+    # Storage and worker images are prepared by scripts/dev/dev.mjs before startup.
     depends_on: !reset {}
     healthcheck:
       interval: 5s

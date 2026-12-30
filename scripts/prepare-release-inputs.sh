@@ -12,7 +12,7 @@ mkdir "$output/tokenizer" "$output/release-assets"
 
 baseline="$root/deploy/baselines/images.lock.json"
 baseline_tool="$root/deploy/baselines/tools/baseline-images.mjs"
-node "$root/scripts/baseline-adoption.mjs" --check
+node "$root/scripts/images/baseline-adoption.mjs" --check
 node "$baseline_tool" verify-proof "$baseline"
 node "$baseline_tool" service-env "$baseline" > "$output/upstream-images.env"
 node "$baseline_tool" runtime-env "$baseline" > "$output/runtime-images.env"
@@ -53,7 +53,7 @@ install -m 0644 "$root/LICENSE" \
   "$root/deploy/release/compose.full.yml" \
   "$root/deploy/release/gateway.conf.template" \
   "$lock" "$output/release-assets/"
-node "$root/scripts/bundle-release-installers.mjs" "$output/release-assets"
+node "$root/scripts/installer/bundle-release-installers.mjs" "$output/release-assets"
 for script in "$output/release-assets/"*.sh; do sh -n "$script"; done
 
 # Freeze time and inputs once per workflow; partial reruns must regenerate

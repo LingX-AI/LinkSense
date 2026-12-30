@@ -28,7 +28,7 @@ export async function prepareInstallerTestAssets(publishedDirectory, outputDirec
   // Exercise source scripts and the shared deployment model with frozen runtime images.
   await cp(publishedDirectory, outputDirectory, { recursive: true, errorOnExist: true, force: false })
   await copyFile(path.join(root, "deploy/release/compose.common.yml"), path.join(outputDirectory, "compose.common.yml"))
-  execFileSync(process.execPath, [path.join(root, "scripts/bundle-release-installers.mjs"), outputDirectory], {
+  execFileSync(process.execPath, [path.join(root, "scripts/installer/bundle-release-installers.mjs"), outputDirectory], {
     env: { ...process.env, RELEASE_VERSION: published.RELEASE_VERSION },
   })
   const resources = {
