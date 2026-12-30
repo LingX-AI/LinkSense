@@ -1397,6 +1397,51 @@ describe("DatabaseConversationPreflight credential isolation", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  it("checks the published release and its files on recovery after a publisher upgrades the live package", async () => {
+    const root = await capabilityRoot();
+    const live = {
+      ...capability(PRIMARY_PLUGIN_ID, join(root, "primary"), false),
+      ownerId: APPLICATION_OWNER_ID, type: "skill", sourceType: "marketplace",
+      marketplaceListingId: MARKETPLACE_LISTING_ID, marketplaceReleaseId: MARKETPLACE_RELEASE_ID,
+    };
+    const frozenPath = join(root, "secondary");
+    await writeFile(join(live.storagePath, "SKILL.md"), "# New version\n");
+    await writeFile(join(frozenPath, "SKILL.md"), "# Published version\n");
+    const frozenId = "30000000-0000-4000-8000-000000000003";
+    const published = publishedCapabilitySchema.parse({
+      id: live.id, type: live.type, name: live.name, description: null, sourceType: live.sourceType,
+      marketplaceListingId: MARKETPLACE_LISTING_ID, marketplaceReleaseId: frozenId,
+      storagePath: "secondary", revision: "2026-06-01T00:00:00.000Z",
+      contentSha256: await hashMarketplacePackage(frozenPath), manifestJson: null, riskSummaryJson: null,
+    });
+    const prisma = prismaFixture([live]);
+    prisma.marketplaceListing.findMany.mockResolvedValue([{ id: MARKETPLACE_LISTING_ID, status: "published" }]);
+    const liveRelease = {
+      listingId: MARKETPLACE_LISTING_ID, id: MARKETPLACE_RELEASE_ID, status: "approved",
+      contentSha256: await hashMarketplacePackage(live.storagePath),
+    };
+    const frozenRelease = { ...liveRelease, id: frozenId, contentSha256: published.contentSha256 };
+    const preflight = new DatabaseConversationPreflight(
+      prisma as never, { resolveForCapabilities: batchCredentialStub, resolveForCapability: vi.fn() } as never,
+      root, "credential-source-secret-for-tests-1234567890", materializer(),
+    );
+    const input = {
+      userId: APPLICATION_OWNER_ID, applicationId: APPLICATION_ID,
+      capabilities: [{
+        id: published.id, type: published.type, name: published.name, description: published.description,
+        sourceType: published.sourceType, revision: published.revision, sourceOwnerId: APPLICATION_OWNER_ID,
+      }],
+      publishedCapabilities: [published],
+    };
+    prisma.marketplaceRelease.findMany.mockResolvedValue([liveRelease, frozenRelease]);
+    await writeFile(join(frozenPath, "SKILL.md"), "# Changed version\n");
+    await expect(preflight.resolveStartIntentRecovery(input)).rejects.toMatchObject({ code: "CAPABILITY_NOT_FOUND" });
+    await writeFile(join(frozenPath, "SKILL.md"), "# Published version\n");
+    await writeFile(join(live.storagePath, "SKILL.md"), "# Changed version\n");
+    await expect(preflight.resolveStartIntentRecovery(input)).resolves.toEqual({ environment: {} });
+    expect(prisma.capabilityUserPreference.findMany).not.toHaveBeenCalled();
+  });
+
   it("refuses a personal recovery after a package was updated or replaced", async () => {
     const root = await capabilityRoot();
     const plugin = capability(PRIMARY_PLUGIN_ID, join(root, "primary"), true);

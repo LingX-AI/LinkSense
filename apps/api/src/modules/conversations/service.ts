@@ -53,7 +53,7 @@ import {
 import type { LinkSenseRedis } from "../../adapters/redis.js";
 import { lockOwnedProject } from "../projects/repository.js";
 import { assertProjectTasksIdle } from "../projects/runtime-state.js";
-import { AppError } from "../../lib/errors.js";
+import { AppError, RecoveryCatalogChangedError } from "../../lib/errors.js";
 import { translateBackend } from "../../lib/i18n.js";
 import { normalizeLocale } from "../../lib/locale.js";
 import { truncateConversationTitle } from "../../lib/conversation-title.js";
@@ -280,6 +280,7 @@ export interface ConversationPreflight {
     capabilities: PersistedTurnCapability[];
     mcpServers?: RuntimeMcpServer[];
     applicationId?: string;
+    publishedCapabilities?: PublishedCapability[];
   }): Promise<{
     environment?: Record<string, string>;
   }>;
@@ -1256,7 +1257,7 @@ export class ConversationService {
   async resolveHarnessSessionRecoveryRuntime(
     conversation: Pick<Conversation,
       "id" | "ownerId" | "applicationId" | "applicationChannel" |
-      "applicationVersionId" | "interactiveApplicationPackageId"
+      "applicationVersionId" | "interactiveApplicationPackageId" | "workspaceRelPath"
     >,
     persistedState: PersistedTurnRecoveryInput,
     harness: AiHarnessKind,
@@ -1269,15 +1270,15 @@ export class ConversationService {
       capabilitiesJson, capabilityGeneration, mcpServersJson, mcpGeneration, model, reasoningEffort,
       taskKind, collaborationMode,
     } = parsed.data;
-    const { id, ownerId, applicationId } = conversation;
+    const { id, ownerId } = conversation;
     return this.withActiveUserRuntimeLease(ownerId, async () => {
-      await this.assertRecoveryCatalog(conversation, capabilitiesJson, mcpServersJson);
+      const application = await this.authorizeRecoveryCatalog(conversation, capabilitiesJson, mcpServersJson);
       const { environment } = await this.preflight.resolveStartIntentRecovery({
         userId: ownerId,
         conversationId: id,
         capabilities: capabilitiesJson,
         mcpServers: mcpServersJson,
-        ...(applicationId ? { applicationId } : {}),
+        ...application,
       });
       const modelRuntime = await this.modelRuntimeForSelection(
         ownerId, id, model, reasoningEffort, "persisted", harness,
@@ -1301,13 +1302,13 @@ export class ConversationService {
     });
   }
 
-  private async assertRecoveryCatalog(
+  private async authorizeRecoveryCatalog(
     conversation: Pick<Conversation,
-      "ownerId" | "applicationId" | "applicationChannel" | "applicationVersionId" | "interactiveApplicationPackageId"
+      "ownerId" | "applicationId" | "applicationChannel" | "applicationVersionId" | "interactiveApplicationPackageId" | "workspaceRelPath"
     >,
     capabilities: PersistedTurnCapability[],
     mcpServers: RuntimeMcpServer[],
-  ): Promise<void> {
+  ): Promise<{ applicationId?: string; publishedCapabilities?: PublishedCapability[] }> {
     const { ownerId, applicationId } = conversation;
     const application = await this.applicationRuntimeForConversation(ownerId, applicationId, conversation.applicationChannel);
     if (
@@ -1315,6 +1316,7 @@ export class ConversationService {
         (capability.sourceOwnerId ?? ownerId) !== (application?.applicationOwnerId ?? ownerId)
       ) ||
       (application && (
+        !runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath).serviceSessionId ||
         application.applicationVersionId === null ||
         application.applicationVersionId !== conversation.applicationVersionId ||
         application.interactivePackageId !== conversation.interactiveApplicationPackageId ||
@@ -1324,7 +1326,10 @@ export class ConversationService {
         )) ||
         mcpServers.some(({ id }) => !application.mcpServerIds.includes(id))
       ))
-    ) throw new AppError("CONFLICT");
+    ) throw new RecoveryCatalogChangedError();
+    return application
+      ? { applicationId: application.applicationId, publishedCapabilities: application.publishedCapabilities }
+      : {};
   }
 
   async resolveRecoveryRuntime(
@@ -1804,16 +1809,16 @@ export class ConversationService {
     >;
     let modelRuntime: ResolvedModelRuntime;
     try {
-      await this.assertRecoveryCatalog({ ...conversation, ownerId: intent.ownerId }, intent.capabilitiesJson, intent.mcpServersJson);
+      const application = await this.authorizeRecoveryCatalog(
+        { ...conversation, ownerId: intent.ownerId }, intent.capabilitiesJson, intent.mcpServersJson,
+      );
       const resolved = await Promise.all([
         this.preflight.resolveStartIntentRecovery({
           userId: intent.ownerId,
           conversationId: intent.conversationId,
           capabilities: intent.capabilitiesJson,
           mcpServers: intent.mcpServersJson,
-          ...(intent.applicationId
-            ? { applicationId: intent.applicationId }
-            : {}),
+          ...application,
         }),
         this.modelRuntimeForIntent(intent),
       ]);
@@ -7056,18 +7061,22 @@ export class ConversationService {
     assertStartResultHarness(intent, startedTurn);
     const startedGoal = goalSnapshotForStart(intent, startedTurn);
     const isCompact = intent.taskKind === "compact";
-    const attachedCapabilities = isCompact ? [] : attachedCapabilitiesForStartIntent(intent, startedTurn);
-    const active = attachedCapabilities.filter(item => item.status === "active");
     const projection = await this.prisma.$transaction(async (tx) => {
-      const bound = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM conversations
+      const bound = await tx.$queryRaw<Array<{ id: string; workspaceRelPath: string }>>`
+        SELECT id, workspace_rel_path AS "workspaceRelPath" FROM conversations
         WHERE id = ${intent.conversationId}::uuid
           AND owner_id = ${intent.ownerId}::uuid
           AND runtime_generation = ${intent.runtimeGeneration}::uuid
           AND ai_harness = ${intent.aiHarness}
         FOR NO KEY UPDATE
       `;
-      if (bound.length !== 1) throw new AppError("CONFLICT");
+      if (bound.length !== 1 || !bound[0]) throw new AppError("CONFLICT");
+      // Earlier intents can contain a personal snapshot even though application
+      // instructions had no access to that catalog on an unisolated workspace.
+      const isolated = !intent.applicationId ||
+        !!runtimePlacementForWorkspace(intent.ownerId, bound[0].workspaceRelPath).serviceSessionId;
+      const attachedCapabilities = isCompact || !isolated ? [] : attachedCapabilitiesForStartIntent(intent, startedTurn);
+      const active = attachedCapabilities.filter(item => item.status === "active");
       const claimed = await tx.conversationTurnStartIntent.updateMany({
         where: {
           projectionTurnId: intent.projectionTurnId,
@@ -7209,9 +7218,9 @@ export class ConversationService {
             : null,
           knowledgeBaseIdsJson: intent.knowledgeBaseIdsJson,
           capabilityGeneration: intent.capabilityGeneration,
-          capabilitiesJson: intent.capabilitiesJson,
+          capabilitiesJson: isolated ? intent.capabilitiesJson : [],
           mcpGeneration: intent.mcpGeneration,
-          mcpServersJson: intent.mcpServersJson,
+          mcpServersJson: isolated ? intent.mcpServersJson : [],
           model: intent.model,
           reasoningEffort: intent.reasoningEffort,
           startedAt: intent.createdAt,
@@ -7566,7 +7575,7 @@ export class ConversationService {
         }
       }
       for (const receipt of intent.mcpCredentialUsageReceiptsJson) {
-        if (intent.collaborationMode !== "default" || isCompact ||
+        if (!isolated || intent.collaborationMode !== "default" || isCompact ||
             ("harness" in startedTurn && !startedTurn.availableMcpServerIds?.includes(receipt.serverId))) continue;
         await tx.mcpServer.updateMany({
           where: {
@@ -8405,12 +8414,14 @@ export class ConversationService {
       let resolved: Awaited<ReturnType<ConversationPreflight["resolve"]>> | null;
       let modelRuntime: ResolvedModelRuntime;
       try {
-      const authorizationPromise = this.preflight.resolve({
-        userId: ownerId,
-        conversationId,
-        priorityCapabilityIds: input.priorityCapabilityIds,
-        ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
-      });
+      const authorizationPromise = applicationRuntime && !placement.serviceSessionId
+        ? Promise.resolve(null)
+        : this.preflight.resolve({
+            userId: ownerId,
+            conversationId,
+            priorityCapabilityIds: input.priorityCapabilityIds,
+            ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
+          });
       // Dynamic Worker creation must happen after the API has atomically
       // published managed/agents. Keeping the dependency in this promise
       // preserves parallel attachment/model checks without racing Subpath.

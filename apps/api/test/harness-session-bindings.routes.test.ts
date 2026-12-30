@@ -3,6 +3,7 @@ import { runtimeServiceSessionHeader } from "@linksense/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sendAppError } from "../src/lib/http.js";
+import { AppError, RecoveryCatalogChangedError } from "../src/lib/errors.js";
 import { internalRunnerRoutes } from "../src/modules/events/routes.js";
 import type { AppServices } from "../src/services.js";
 
@@ -158,6 +159,25 @@ describe("internal harness session binding routes", () => {
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.json().data).toEqual(fixture.runtime);
     expect(fixture.recover).toHaveBeenCalledExactlyOnceWith({ ...payload, serviceSessionId });
+  });
+
+  it("forbids a changed recovery catalog but keeps ordinary lease conflicts retryable", async () => {
+    const { app, recover } = await setup();
+    const request = () => app.inject({
+      method: "POST", url: "/internal/runner/harness-sessions/recover", headers: headers(),
+      payload: {
+        ownerId, conversationId, harness: "ai-sdk", projectionTurnId, runtimeGeneration,
+        ownerInstanceId: "controller", ownerLeaseEpoch: 2, model: "model-original", reasoningEffort: "medium",
+      },
+    });
+    recover.mockRejectedValueOnce(new RecoveryCatalogChangedError()).mockRejectedValueOnce(new AppError("CONFLICT"));
+    const denied = await request();
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json()).toMatchObject({ error_code: "FORBIDDEN" });
+    expect(denied.headers["cache-control"]).toBe("no-store");
+    const lease = await request();
+    expect(lease.statusCode).toBe(409);
+    expect(lease.json()).toMatchObject({ error_code: "CONFLICT" });
   });
 
   it("requires the runner shared secret", async () => {

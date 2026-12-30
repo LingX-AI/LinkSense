@@ -709,6 +709,8 @@ describe("ConversationService ownership and draft lifecycle", () => {
       capabilities: [{ ...TEST_PLUGIN, description: null, sourcePath: "/private/plugin", sourceType: "local" }],
       mcpServers: [TEST_MCP], mcpGeneration: "b".repeat(64),
       environment: { [PLUGIN_SOURCE]: "plugin-lease", [MCP_SOURCE]: "mcp-lease" },
+      credentialUsageReceipts: [{ userId: OWNER_ID, capabilityId: TEST_PLUGIN.id, credentialIds: [TEST_CAPABILITY_ID] }],
+      mcpCredentialUsageReceipts: [{ serverId: TEST_MCP.id }],
     });
     vi.spyOn(fixture.service, "recoverStartIntent").mockResolvedValue("projected");
     await fixture.service.acceptTurn(OWNER_ID, CONVERSATION_ID, {
@@ -717,6 +719,14 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const input = fixture.runner.acceptStartTurn.mock.calls[0]?.[0];
     expect(input).toMatchObject({ applicationScoped: true, capabilities: [], mcpServers: [], environment: {} });
     expect(input).not.toHaveProperty("capabilityCatalog");
+    expect(input?.context).toMatchObject({ prioritySkills: [], priorityPlugins: [] });
+    expect(fixture.defaultTransaction.conversationTurnStartIntent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        capabilitiesJson: [], mcpServersJson: [], credentialUsageReceiptsJson: [], mcpCredentialUsageReceiptsJson: [],
+      }),
+    });
+    expect(fixture.preflight.resolve).not.toHaveBeenCalled();
+    expect(fixture.preflight.withCapabilityStartBarrier).not.toHaveBeenCalled();
   });
 
   it.each(["codex", "pi", "claude", "dsh", "ai-sdk"] as const)(
@@ -989,6 +999,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const conversation = {
       ...conversationRow(), applicationChannel: null, interactiveApplicationPackageId: null,
       applicationId: APPLICATION_ID, applicationVersionId: APPLICATION_ID,
+      workspaceRelPath: serviceWorkspaceRelativePath(OWNER_ID, APPLICATION_ID),
     };
     const capability = { ...TEST_PLUGIN, sourceType: "local", sourceOwnerId: APPLICATION_OWNER_ID, description: null };
     const server = { ...TEST_MCP, requestHeaders: [{
@@ -1017,6 +1028,9 @@ describe("ConversationService ownership and draft lifecycle", () => {
       capabilities: [TEST_PLUGIN], capabilityGeneration: CAPABILITY_GENERATION,
       mcpGeneration: state.mcpGeneration, mcpServers: [server], environment,
     });
+    expect(fixture.preflight.resolveStartIntentRecovery).toHaveBeenCalledWith(expect.objectContaining({
+      applicationId: APPLICATION_ID, publishedCapabilities: runtime.publishedCapabilities,
+    }));
     expect(fixture.preflight.resolve).not.toHaveBeenCalled();
     const plan = await fixture.service.resolveHarnessSessionRecoveryRuntime(
       conversation, { ...state, collaborationMode: "plan" }, "pi",
@@ -1024,9 +1038,12 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(plan).not.toHaveProperty("environment");
     expect(plan).not.toHaveProperty("mcpServers");
     expect(plan).not.toHaveProperty("capabilities");
+    await expect(fixture.service.resolveHarnessSessionRecoveryRuntime({
+      ...conversation, workspaceRelPath: conversationRow().workspaceRelPath,
+    }, state, "pi")).rejects.toMatchObject({ code: "CONFLICT" });
     fixture.applicationResolver.resolveRuntime.mockResolvedValueOnce({ ...runtime, mcpServerIds: [] });
     await expect(fixture.service.resolveHarnessSessionRecoveryRuntime(conversation, state, "pi"))
-      .rejects.toMatchObject({ code: "CONFLICT" });
+      .rejects.toMatchObject({ code: "CONFLICT", name: "RecoveryCatalogChangedError" });
     await expect(fixture.service.resolveHarnessSessionRecoveryRuntime(
       conversation, { ...state, capabilitiesJson: [{ ...capability, revision: "2025-01-01T00:00:00.000Z" }] }, "pi",
     )).rejects.toMatchObject({ code: "CONFLICT" });
@@ -9234,6 +9251,42 @@ describe("ConversationService pending and turn materialization", () => {;;;
     },
   );
 
+  it("uses the installed publication when reauthorizing a prepared application start", async () => {
+    const fixture = await conversationFixture();
+    const runtime = await fixture.applicationResolver.resolveRuntime(OWNER_ID, APPLICATION_ID);
+    const published = {
+      id: TEST_PLUGIN.id, name: TEST_PLUGIN.name, type: TEST_PLUGIN.type, revision: TEST_PLUGIN.revision,
+      description: null, sourceType: "local" as const, storagePath: "application-versions/plugin",
+      contentSha256: "d".repeat(64), manifestJson: null, riskSummaryJson: null,
+    };
+    fixture.applicationResolver.resolveRuntime.mockResolvedValue({
+      ...runtime, capabilityIds: [TEST_PLUGIN.id], publishedCapabilities: [published],
+    });
+    const intent = startIntentRow({
+      applicationId: APPLICATION_ID, applicationInstructions: runtime.instructions,
+      capabilitiesJson: [{ ...TEST_PLUGIN, sourceType: "local", sourceOwnerId: APPLICATION_OWNER_ID, description: null }],
+    });
+    await fixture.prisma.conversationTurnStartIntent.create({ data: intent });
+    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({
+      applicationId: APPLICATION_ID, applicationVersionId: APPLICATION_ID, interactiveApplicationPackageId: null,
+      workspaceRelPath: serviceWorkspaceRelativePath(OWNER_ID, APPLICATION_ID),
+    }));
+    const starting = {
+      conversationId: CONVERSATION_ID, projectionTurnId: intent.projectionTurnId,
+      status: "starting" as const, createdAt: NOW.toISOString(), updatedAt: new Date().toISOString(),
+    };
+    fixture.runner.inspectStartOperation.mockResolvedValueOnce(starting);
+    fixture.runner.acceptStartTurn.mockResolvedValueOnce(starting);
+    fixture.preflight.resolveStartIntentRecovery.mockResolvedValueOnce({ environment: { [PLUGIN_SOURCE]: "plugin-lease" } });
+    await expect(fixture.service.recoverStartIntent(intent.projectionTurnId)).resolves.toBe("pending");
+    expect(fixture.preflight.resolveStartIntentRecovery).toHaveBeenCalledWith(expect.objectContaining({
+      applicationId: APPLICATION_ID, publishedCapabilities: [published],
+    }));
+    expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith(expect.objectContaining({
+      applicationScoped: true, capabilities: [TEST_PLUGIN],
+    }));
+  });
+
   it("resubmits the identical durable start input and projects an accepted success without replaying startTurn", async () => {
     const fixture = await conversationFixture();
     const capabilityId = "60000000-0000-4000-8000-000000000001";
@@ -9386,6 +9439,37 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(tx.credential.updateMany).toHaveBeenCalledTimes(available ? 1 : 0);
     expect(tx.mcpServer.updateMany).toHaveBeenCalledTimes(available ? 1 : 0);
     expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+  });
+
+  it("does not project personal extensions from an unisolated application's pre-upgrade start receipt", async () => {
+    const fixture = await conversationFixture();
+    const intent = startIntentRow({
+      applicationId: APPLICATION_ID, runnerStatus: "runner_succeeded",
+      priorityCapabilityIdsJson: [TEST_CAPABILITY_ID],
+      capabilitiesJson: [
+        { id: TEST_CAPABILITY_ID, name: "reports-skill", type: "skill", revision: NOW.toISOString(), sourceType: "local", description: null },
+        { ...TEST_PLUGIN, description: null, sourceType: "local" },
+      ],
+      mcpServersJson: [TEST_MCP], mcpGeneration: "b".repeat(64),
+      credentialUsageReceiptsJson: [{ userId: OWNER_ID, capabilityId: TEST_PLUGIN.id, credentialIds: [TEST_CAPABILITY_ID] }],
+      mcpCredentialUsageReceiptsJson: [{ serverId: TEST_MCP.id }],
+    });
+    await fixture.prisma.conversationTurnStartIntent.create({ data: intent });
+    fixture.runner.inspectStartOperation.mockResolvedValueOnce(null);
+    const tx = fixture.defaultTransaction;
+    tx.$queryRaw.mockResolvedValue([{ id: CONVERSATION_ID, workspaceRelPath: conversationRow().workspaceRelPath }]);
+    tx.conversationTurn.create.mockImplementationOnce(async ({ data }) => turnRow(data));
+    tx.conversationEvent.create.mockImplementation(async ({ data }) => eventRow(data));
+    await expect(fixture.service.recoverStartIntent(intent.projectionTurnId)).resolves.toBe("projected");
+    expect(tx.conversationEvent.create).not.toHaveBeenCalledWith({
+      data: expect.objectContaining({ eventType: "conversation.capability.attached" }),
+    });
+    expect(tx.usageActivityRecord.createMany).not.toHaveBeenCalled();
+    expect(tx.credential.updateMany).not.toHaveBeenCalled();
+    expect(tx.mcpServer.updateMany).not.toHaveBeenCalled();
+    expect(tx.conversationTurn.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ capabilitiesJson: [], mcpServersJson: [] }),
+    });
   });
 
   it("fails closed and releases crash recovery when the persisted capability authorization was revoked", async () => {
@@ -14121,7 +14205,7 @@ function transactionFixture() {
       const sql = Array.isArray(query) ? query.join("") : query?.sql ?? "";
       if (sql.includes("AS busy")) return [{ busy: false }];
       if (sql.includes("runtime_generation") && sql.includes("ai_harness")) {
-        return [{ id: CONVERSATION_ID }];
+        return [{ id: CONVERSATION_ID, workspaceRelPath: conversationRow().workspaceRelPath }];
       }
       return [];
     }),

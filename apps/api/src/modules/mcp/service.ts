@@ -13,7 +13,7 @@ import {
 } from "@linksense/shared";
 import { z } from "zod";
 
-import { AppError } from "../../lib/errors.js";
+import { AppError, RecoveryCatalogChangedError } from "../../lib/errors.js";
 import { decryptJson, encryptJson } from "../../lib/crypto.js";
 import type { AuditService } from "../audit/service.js";
 import type {
@@ -482,7 +482,7 @@ export class McpServerService {
       requestHeaders,
     );
     if (!sameRuntimeServers(current.servers, persisted)) {
-      throw new AppError("CONFLICT");
+      throw new RecoveryCatalogChangedError();
     }
     return { environment: current.environment };
   }
