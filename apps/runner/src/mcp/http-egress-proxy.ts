@@ -3,6 +3,7 @@ import { request as httpsRequest } from "node:https"
 import { pipeline } from "node:stream/promises"
 
 import type { FastifyReply, FastifyRequest } from "fastify"
+import { z } from "zod"
 
 export type UserMcpProxyTarget = {
   url: string
@@ -42,7 +43,12 @@ const RESPONSE_HEADER_ALLOWLIST = [
   "retry-after",
 ] as const
 
-const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u
+const headerNameSchema = z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u)
+const headerValueSchema = z.string().regex(/^[^\r\n]*$/u)
+const forwardedHeaderSchema = z.union([
+  headerValueSchema,
+  z.array(headerValueSchema).transform((values) => values.join(", ")),
+])
 const RESERVED_INJECTED_HEADERS = new Set([
   ...REQUEST_HEADER_ALLOWLIST,
   "authorization",
@@ -63,7 +69,7 @@ function isMcpRoutingHeader(name: string): boolean {
     name === "mcp-method" ||
     name === "mcp-name" ||
     (name.startsWith(MCP_PARAM_PREFIX) &&
-      HTTP_HEADER_NAME_PATTERN.test(name.slice(MCP_PARAM_PREFIX.length)))
+      headerNameSchema.safeParse(name.slice(MCP_PARAM_PREFIX.length)).success)
   )
 }
 
@@ -75,16 +81,18 @@ export async function proxyUserMcpHttpRequest(
   const url = validateTargetUrl(target.url)
   const headers: Record<string, string> = {}
   const routingHeaders = Object.keys(request.headers).filter(isMcpRoutingHeader)
-  // Legacy credentials may use these names. Reserve them as a group from
-  // discovery onwards so credentials never become routing metadata.
+  // Legacy credentials may use these names. Reserve the whole group only
+  // when this request contains routing metadata, even during discovery.
   const conflictsWithRouting = (name: string) =>
     routingHeaders.length > 0 &&
     (name === MCP_PROTOCOL_VERSION_HEADER || isMcpRoutingHeader(name))
 
   for (const name of [...REQUEST_HEADER_ALLOWLIST, ...routingHeaders]) {
     const value = request.headers[name]
-    if (typeof value === "string") headers[name] = value
-    else if (Array.isArray(value)) headers[name] = value.join(", ")
+    if (value === undefined) continue
+    const parsed = forwardedHeaderSchema.safeParse(value)
+    if (!parsed.success) throw new UserMcpProxyRequestError("DESTINATION_FORBIDDEN")
+    headers[name] = parsed.data
   }
   let primaryAuthHeader: string | null = null
   if (target.auth.type === "bearer") {
@@ -92,7 +100,7 @@ export async function proxyUserMcpHttpRequest(
     headers.authorization = `Bearer ${target.auth.value}`
   } else if (target.auth.type === "api_key") {
     primaryAuthHeader = target.auth.headerName.toLowerCase()
-    if (conflictsWithRouting(primaryAuthHeader)) {
+    if (Object.hasOwn(headers, primaryAuthHeader) || conflictsWithRouting(primaryAuthHeader)) {
       throw new UserMcpProxyRequestError("DESTINATION_FORBIDDEN")
     }
     headers[target.auth.headerName] = target.auth.value
@@ -101,9 +109,9 @@ export async function proxyUserMcpHttpRequest(
   for (const header of target.requestHeaders ?? []) {
     const normalizedName = header.name.toLowerCase()
     if (
-      !HTTP_HEADER_NAME_PATTERN.test(header.name) ||
+      !headerNameSchema.safeParse(header.name).success ||
       header.value.length === 0 ||
-      /[\r\n]/u.test(header.value) ||
+      !headerValueSchema.safeParse(header.value).success ||
       RESERVED_INJECTED_HEADERS.has(normalizedName) ||
       conflictsWithRouting(normalizedName) ||
       normalizedName === primaryAuthHeader ||

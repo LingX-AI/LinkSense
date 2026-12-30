@@ -155,6 +155,37 @@ describe("personal MCP HTTP egress proxy", () => {
   })
 
   it.each([
+    ["MCP-Protocol-Version", "2025-11-25"],
+    ["Mcp-Session-Id", "client-session"],
+    ["Last-Event-ID", "cursor-1"],
+  ] as const)(
+    "prevents a saved API key from overwriting %s without per-request routing headers",
+    async (headerName, value) => {
+      configureResponse(200, {})
+      const request = fakeRequest({ method: "tools/list" })
+      request.headers[headerName.toLowerCase()] = value
+      await expect(
+        proxyUserMcpHttpRequest(
+          { ...target(), auth: { type: "api_key", headerName, value: "key" } },
+          request,
+          fakeReply()
+        )
+      ).rejects.toMatchObject({ code: "DESTINATION_FORBIDDEN" })
+      expect(requestMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it("rejects invalid routing values before opening an upstream connection", async () => {
+    configureResponse(200, {})
+    const request = fakeRequest({ method: "tools/call" })
+    request.headers["mcp-param-region"] = "west\r\nX-Other: value"
+    await expect(
+      proxyUserMcpHttpRequest(target(), request, fakeReply())
+    ).rejects.toMatchObject({ code: "DESTINATION_FORBIDDEN" })
+    expect(requestMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
     ["MCP-Method", "2026-07-28"],
     ["Mcp-Name", "2026-07-28"],
     ["mCp-PaRaM-Region", "2026-07-28"],

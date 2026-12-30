@@ -95,6 +95,8 @@ describe("personal MCP HTTP egress proxy integration", () => {
 
     try {
       await client.connect(clientTransport)
+      const { tools } = await client.listTools()
+      expect(tools.map((tool) => tool.name)).toContain("ping")
       const result = await client.callTool({ name: "ping", arguments: {} })
 
       expect(result.content).toEqual([{ type: "text", text: "pong" }])
