@@ -94,7 +94,10 @@ import {
   type ConversationInterruptTarget,
 } from "@/features/conversations/conversation-interrupt"
 import { useConversationPrewarm } from "@/features/conversations/use-conversation-prewarm"
-import { withRequiredConversationCapabilities } from "@/features/conversations/conversation-capability-selection"
+import {
+  canSelectConversationCapability,
+  withRequiredConversationCapabilities,
+} from "@/features/conversations/conversation-capability-selection"
 import { useConversationArchiveNotification } from "@/features/conversations/use-conversation-archive-notification"
 import {
   archivedConversationClearResultSchema,
@@ -1080,7 +1083,6 @@ export function ConversationPage({
     : (conversationQuery.data?.ai_harness ?? DEFAULT_AI_HARNESS)
   const harnessCapabilities = aiHarnessCapabilities(activeHarness)
   const { nativeAppServer } = harnessCapabilities
-  const turnCapabilityIds = nativeAppServer ? selectedCapabilityIds : []
   const [visibleMessageIds, setVisibleMessageIds] = useState<string[]>([])
   const handleVisibleMessageChange = useCallback((ids: string[]) => {
     setVisibleMessageIds((previous) =>
@@ -1629,6 +1631,39 @@ export function ConversationPage({
       ? newTaskCollaborationMode
       : (conversation?.collaboration_mode ?? "default")
   const planMode = collaborationMode === "plan"
+  const capabilitiesAvailable =
+    nativeAppServer ||
+    (!embedded &&
+      !development &&
+      !sideChatReference &&
+      !isApplicationConversation &&
+      !conversation?.application_development_role)
+  const availableCapabilities =
+    capabilityQuery.data?.items ?? conversation?.available_capabilities ?? []
+  const composerCapabilities = planMode
+    ? availableCapabilities.filter(({ type }) => type === "skill")
+    : availableCapabilities
+  // Drafts can outlive a permission change or a switch to Plan mode.
+  const turnCapabilityIds =
+    capabilitiesAvailable && !isManagedApplicationConversation
+      ? selectedCapabilityIds.filter(
+          (id) =>
+            requiredCapabilityIds.some((requiredId) => requiredId === id) ||
+            composerCapabilities.some(
+              (capability) =>
+                capability.id === id &&
+                capability.status === "active" &&
+                !capability.personally_disabled &&
+                canSelectConversationCapability(capability)
+            )
+        )
+      : []
+  const capabilitySelectionPending =
+    capabilitiesAvailable &&
+    !isManagedApplicationConversation &&
+    optionalCapabilityIds.length > 0 &&
+    capabilityQuery.isLoading &&
+    !conversation?.available_capabilities
   const goalMode =
     goalModeAvailable &&
     goalModeState.conversationId === conversationId &&
@@ -2650,6 +2685,16 @@ export function ConversationPage({
         }
 
         const payload = event.payload as Record<string, unknown>
+        if (
+          event.type === "conversation.capability.attached" &&
+          payload.priority_requested === true &&
+          (payload.status === "failed" || payload.status === "disabled")
+        ) {
+          notify.warning(
+            t("conversation.pendingBlockCodes.priority_capability_unavailable"),
+            { id: `priority-capability-unavailable-${event.turn_id ?? event.id}` }
+          )
+        }
         if (event.type === "conversation.title.updated") {
           const title = typeof payload.title === "string" ? payload.title : null
           if (
@@ -3813,11 +3858,7 @@ export function ConversationPage({
         (await stableOperationId(turnSubmitOperationRef, operation))
       assertConversationCreationSessionCurrent(creationOrigin)
       const selectedCapabilities = new Map(
-        (
-          capabilityQuery.data?.items ??
-          conversation?.available_capabilities ??
-          []
-        ).map((capability) => [capability.id, capability])
+        availableCapabilities.map((capability) => [capability.id, capability])
       )
       setPendingTurnSubmission((current) => {
         const optimisticSubmission =
@@ -4290,11 +4331,7 @@ export function ConversationPage({
       })
       assertConversationCreationSessionCurrent(creationOrigin)
       const selectedCapabilities = new Map(
-        (
-          capabilityQuery.data?.items ??
-          conversation?.available_capabilities ??
-          []
-        ).map((capability) => [capability.id, capability])
+        availableCapabilities.map((capability) => [capability.id, capability])
       )
       setPendingTurnSubmission({
         conversationId: id,
@@ -5804,11 +5841,7 @@ export function ConversationPage({
       const optimisticConversationId =
         conversationId ?? newConversationPlaceholderId
       const selectedCapabilities = new Map(
-        (
-          capabilityQuery.data?.items ??
-          conversation?.available_capabilities ??
-          []
-        ).map((capability) => [capability.id, capability])
+        availableCapabilities.map((capability) => [capability.id, capability])
       )
       const optimisticSubmission: PendingTurnSubmission = {
         conversationId: optimisticConversationId,
@@ -5887,7 +5920,7 @@ export function ConversationPage({
     if (runningMessageAction === "steer") {
       notify.info(
         t(
-          nativeAppServer
+          nativeAppServer || submission.capabilityIds.length > 0
             ? "conversation.steerFallbackQueued"
             : "conversation.steerTextOnlyQueued"
         ),
@@ -6276,10 +6309,6 @@ export function ConversationPage({
     !pendingOfficeQuestionProjected
       ? [...persistedPendingRequests, pendingOfficeQuestion.request]
       : persistedPendingRequests
-  const availableCapabilities =
-    capabilityQuery.data?.items ??
-    displayConversation.available_capabilities ??
-    []
   const openRenameDialog = () => {
     setRenameValue(displayConversation.title || t("conversation.untitled"))
     setRenameOpen(true)
@@ -7518,7 +7547,7 @@ export function ConversationPage({
           <ConversationDraftComposer
             ref={composerRef}
             textOnly={!nativeAppServer}
-            capabilitiesAvailable={nativeAppServer}
+            capabilitiesAvailable={capabilitiesAvailable}
             taskCommandsAvailable={
               (nativeAppServer || !embedded) &&
               defaultAgentSelected &&
@@ -7556,8 +7585,10 @@ export function ConversationPage({
             draft={composerValue}
             interactionBlocked={applicationInteractionBlocked}
             unavailableMessage={applicationUnavailableMessage}
-            submissionBlocked={defaultAgentSelectionRequired}
-            capabilities={availableCapabilities}
+            submissionBlocked={
+              defaultAgentSelectionRequired || capabilitySelectionPending
+            }
+            capabilities={composerCapabilities}
             capabilitiesLoading={capabilityQuery.isLoading}
             capabilitiesError={capabilityQuery.isError}
             onRetryCapabilities={() => void capabilityQuery.refetch()}

@@ -19,6 +19,54 @@ describe("conversation error notifications", () => {
     notify.dismiss()
   })
 
+  it.each([
+    { status: "failed", priority: true, warn: true },
+    { status: "disabled", priority: true, warn: true },
+    { status: "active", priority: true, warn: false },
+    { status: "failed", priority: false, warn: false },
+  ])(
+    "warns only for fresh unavailable priorities ($status, priority=$priority)",
+    async ({ status, priority, warn }) => {
+      const frame = (sequence: number, state: string, requested: boolean) => {
+        const event = {
+          id: `60000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
+          conversation_id: "20000000-0000-4000-8000-000000000001",
+          turn_id: "30000000-0000-4000-8000-000000000001",
+          sequence_no: sequence,
+          event_type: "conversation.capability.attached",
+          visibility: "user_collapsed",
+          sse_event_id: `c1:${sequence}`,
+          created_at: "2026-09-09T06:14:12.541Z",
+          payload: {
+            schema_version: 1,
+            capability_id: "40000000-0000-4000-8000-000000000001",
+            capability_type: "plugin",
+            usage_type: "auto_plugin",
+            priority_requested: requested,
+            source_type: "local",
+            name: "Private plugin name",
+            status: state,
+          },
+        }
+        return `id: ${event.sse_event_id}\nevent: ${event.event_type}\ndata: ${JSON.stringify(event)}\n\n`
+      }
+      installApiMock({
+        conversationOverride: { last_event_id: "c1:42" },
+        eventStreamBody: frame(42, "failed", true) + frame(43, status, priority),
+      })
+      renderApp()
+      await waitFor(() =>
+        expect(
+          window.sessionStorage.getItem("linksense.sse.c1.lastEventId")
+        ).toBe("c1:43")
+      )
+      const message = "所选优先插件/Skill 已不可用，请重新选择"
+      if (warn) expect(await screen.findByText(message)).toBeVisible()
+      else expect(screen.queryByText(message)).toBeNull()
+      expect(screen.queryByText(/Private plugin name/u)).toBeNull()
+    }
+  )
+
   it.each([null, "80000000-0000-4000-8000-000000000001"])(
     "waits for task detail when its read receipt arrives first without replaying an old runner error, category=%s",
     async (projectId) => {

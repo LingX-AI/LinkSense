@@ -674,7 +674,7 @@ describe("archived conversation pagination", () => {
   )
 
   it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
-    "reuses the reserved workspace for a new %s task in Plan mode without personal capabilities",
+    "reuses the reserved workspace for a new %s task in Plan mode without stale priorities",
     async (harness) => {
       seedLocalDraft("new", {
         input: "整理实施步骤",
@@ -689,8 +689,8 @@ describe("archived conversation pagination", () => {
         await screen.findByRole("button", { name: "添加内容" })
       )
       expect(
-        screen.queryByRole("option", { name: i18n.t("conversation.skillGroup") })
-      ).toBeNull()
+        screen.getByRole("option", { name: i18n.t("conversation.skillGroup") })
+      ).toBeVisible()
       expect(
         screen.queryByRole("option", { name: i18n.t("taskReferences.title") })
       ).toBeNull()
@@ -747,8 +747,7 @@ describe("archived conversation pagination", () => {
           {
             input_text: "/compact",
             priority_capability_ids: [],
-            // The draft's knowledge base is not in the available list, so it
-            // is filtered out; capability ids never reach a non-Codex turn.
+            // Neither the saved priority nor the knowledge base is available.
             knowledge_base_ids: [],
             idempotency_key: expect.any(String),
             collaboration_mode: "default",

@@ -9,6 +9,7 @@ import {
 import { knowledgeUiDemoBases } from "@/features/knowledge-bases/knowledge-ui-demo-data"
 import {
   setupApplicationTests,
+  capabilities,
   conversation,
   conversations,
   installApiMock,
@@ -86,13 +87,104 @@ function mockPendingConfirmation({
 describe("LinkSense application", () => {
   setupApplicationTests()
 
-  it.each(["pi", "dsh"] as const)(
-    "submits a restored draft with knowledge but without Codex-only selections when the conversation uses %s",
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "lets a %s conversation prioritize a plugin and a Skill together",
+    async (aiHarness) => {
+      const { requests } = installApiMock({
+        conversationOverride: {
+          ai_harness: aiHarness,
+          execution_status: "completed",
+          running_turn: null,
+          turns: [{ id: "turn-1", status: "completed" }],
+        },
+      })
+      const interaction = userEvent.setup()
+      renderApp()
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      await interaction.click(screen.getByRole("button", { name: "添加内容" }))
+      await interaction.click(
+        await screen.findByRole("option", { name: "插件与 Skill" })
+      )
+      await interaction.click(await screen.findByText("业务数据"))
+      await interaction.type(input, "$")
+      await interaction.click(await screen.findByText("报告写作"))
+      for (const name of ["移除 业务数据", "移除 报告写作"]) {
+        expect(screen.getByRole("button", { name })).toBeVisible()
+      }
+      await interaction.type(input, "生成报告")
+      await interaction.click(screen.getByRole("button", { name: "发送" }))
+      await waitFor(() =>
+        expect(
+          requests.find(
+            ({ method, path }) =>
+              method === "POST" && path === "/api/v1/conversations/c1/turns"
+          )?.body
+        ).toMatchObject({
+          input_text: "生成报告",
+          collaboration_mode: "default",
+          priority_capability_ids: ["p1", "s1"],
+        })
+      )
+    }
+  )
+
+  it.each(["codex", "pi"] as const)(
+    "keeps only authorized Skill guidance from a %s Plan draft",
+    async (aiHarness) => {
+      writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
+        input: "整理计划",
+        capabilityIds: ["p1", "s1", "missing"],
+        knowledgeBaseIds: [],
+      })
+      const { requests } = installApiMock({
+        conversationOverride: {
+          ai_harness: aiHarness,
+          collaboration_mode: "plan",
+          execution_status: "completed",
+          running_turn: null,
+          turns: [{ id: "turn-1", status: "completed" }],
+        },
+      })
+      const interaction = userEvent.setup()
+      renderApp()
+      expect(
+        await screen.findByRole("button", { name: "移除 报告写作" })
+      ).toBeVisible()
+      expect(
+        screen.queryByRole("button", { name: "移除 业务数据" })
+      ).toBeNull()
+      await interaction.click(screen.getByRole("button", { name: "添加内容" }))
+      await interaction.click(screen.getByRole("option", { name: "Skill" }))
+      expect(screen.queryByText("业务数据")).toBeNull()
+      await interaction.keyboard("{Escape}{Escape}")
+      await interaction.click(screen.getByRole("button", { name: "发送" }))
+      await waitFor(() =>
+        expect(
+          requests.find(
+            ({ method, path }) =>
+              method === "POST" && path === "/api/v1/conversations/c1/turns"
+          )?.body
+        ).toMatchObject({
+          collaboration_mode: "plan",
+          priority_capability_ids: ["s1"],
+        })
+      )
+    }
+  )
+
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
+    "submits a restored draft with Skill and knowledge but without Codex-only references on %s",
     async (aiHarness) => {
       const [knowledgeBase] = knowledgeUiDemoBases
+      const unavailableSkill = {
+        ...capabilities[1],
+        id: "not-selectable",
+        name: "无权选择",
+        can_select: false,
+      }
       writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
         input: "/compact 是什么？",
-        capabilityIds: ["s1"],
+        capabilityIds: ["p1", "s1", "not-selectable"],
         knowledgeBaseIds: [knowledgeBase.id],
         taskReferences: [
           { id: "20000000-0000-4000-8000-000000000002", title: "旧任务引用" },
@@ -100,6 +192,11 @@ describe("LinkSense application", () => {
       })
       const { requests } = installApiMock({
         aiHarness: "codex",
+        capabilitiesOverride: [
+          { ...capabilities[0], preference_status: "disabled" },
+          capabilities[1],
+          unavailableSkill,
+        ],
         knowledgeBasesOverride: [knowledgeBase],
         conversationOverride: {
           ai_harness: aiHarness,
@@ -115,6 +212,11 @@ describe("LinkSense application", () => {
         screen.getByRole("button", { name: "添加内容" })
       ).toBeInTheDocument()
       expect(screen.queryByText("旧任务引用")).not.toBeInTheDocument()
+      expect(
+        await screen.findByRole("button", { name: "移除 报告写作" })
+      ).toBeVisible()
+      expect(screen.queryByText("业务数据")).toBeNull()
+      expect(screen.queryByText("无权选择")).toBeNull()
 
       await userEvent
         .setup()
@@ -132,7 +234,7 @@ describe("LinkSense application", () => {
             input_text: "/compact 是什么？",
             idempotency_key: expect.any(String),
             collaboration_mode: "default",
-            priority_capability_ids: [],
+            priority_capability_ids: ["s1"],
             knowledge_base_ids: [knowledgeBase.id],
           },
         ])
@@ -211,7 +313,7 @@ describe("LinkSense application", () => {
     await interaction.click(
       await screen.findByRole("button", { name: "添加内容" })
     )
-    await interaction.click(screen.getByRole("option", { name: "Skill" }))
+    await interaction.click(screen.getByRole("option", { name: "插件与 Skill" }))
     expect(
       await screen.findByPlaceholderText("搜索可用插件或 Skill…")
     ).toBeInTheDocument()

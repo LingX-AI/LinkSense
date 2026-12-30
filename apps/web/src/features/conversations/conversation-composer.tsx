@@ -523,7 +523,7 @@ type ConversationComposerProps = Readonly<{
   textOnly?: boolean
   /** Public Q&A permits typed text only, without file uploads or the add menu. */
   addContentAvailable?: boolean
-  /** Task creation is independent of the native plugin and Skill pickers. */
+  /** Task creation is independent of the plugin and Skill pickers. */
   taskCommandsAvailable?: boolean
   capabilitiesAvailable?: boolean
   maxLength?: number
@@ -868,7 +868,6 @@ export const ConversationComposer = forwardRef<
     [value]
   )
   const skillMenuOpen =
-    !textOnly &&
     capabilitiesAvailable &&
     !managedApplicationName &&
     slashPanel === null &&
@@ -1050,10 +1049,11 @@ export const ConversationComposer = forwardRef<
     [capabilities]
   )
   const capabilityMenuLabel =
-    capabilityGroups.length > 0 &&
-    capabilityGroups.every(({ type }) => type === "plugin")
-      ? t("conversation.pluginGroup")
-      : t("conversation.skillGroup")
+    capabilityGroups.length > 1
+      ? t("capability.title")
+      : capabilityGroups[0]?.type === "plugin"
+        ? t("conversation.pluginGroup")
+        : t("conversation.skillGroup")
   const knowledgeBasesById = useMemo(
     () =>
       new Map(
@@ -1853,6 +1853,7 @@ export const ConversationComposer = forwardRef<
         <ConversationSlashCommandMenu
           ref={commandMenuRef}
           scope={fullSlashMenu ? "all" : taskSlashMenu ? "tasks" : "compact"}
+          pluginsAvailable={!planMode}
           panel={slashPanel ?? "root"}
           query={slashPanel === null ? (slashTrigger?.query ?? "") : ""}
           capabilities={capabilities}
@@ -2225,6 +2226,7 @@ export const ConversationComposer = forwardRef<
             setDismissedTaskReferenceValue(null)
             setTaskReferenceCaret(nextSelectionStart)
             if (
+              !textOnly &&
               capabilitiesAvailable &&
               !onTaskReferencesChange &&
               !attachmentActionDisabled &&

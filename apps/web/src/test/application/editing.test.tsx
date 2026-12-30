@@ -457,7 +457,7 @@ describe("LinkSense application", () => {
     await interaction.click(
       await screen.findByRole("button", { name: "添加内容" })
     )
-    await interaction.click(screen.getByRole("option", { name: "Skill" }))
+    await interaction.click(screen.getByRole("option", { name: "插件与 Skill" }))
     await interaction.click(await screen.findByText("报告写作"))
     await interaction.type(
       screen.getByRole("textbox", { name: "任务输入框" }),
