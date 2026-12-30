@@ -23,6 +23,8 @@ const session = "LINKSENSE_MCP_CREDENTIAL_22222222222222222222222222222222";
 const shortKey = "LINKSENSE_MCP_CREDENTIAL_55555555555555555555555555555555";
 const plugin = "LINKSENSE_CREDENTIAL_33333333333333333333333333333333";
 const stdio = "LINKSENSE_MCP_STDIO_44444444444444444444444444444444";
+const emailIdentity = "LINKSENSE_CREDENTIAL_66666666666666666666666666666666";
+const emailPassword = "LINKSENSE_CREDENTIAL_77777777777777777777777777777777";
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -48,6 +50,7 @@ async function open(target: CapabilityMcpTarget, signal = new AbortController().
     environment: {
       [token]: "test-token", [session]: "test-session", [shortKey]: "q7",
       [plugin]: "test-plugin", [stdio]: "test-stdio",
+      [emailIdentity]: "user@example.com", [emailPassword]: "user@example.com",
     },
   });
   cleanups.push(client.close);
@@ -265,14 +268,15 @@ describe("Worker capability MCP client", () => {
     expect(seen).toEqual(["Bearer " + "test-connection-".repeat(3)]);
   }, 15000);
 
-  it("expands only plugin root references and blocks echoes of static credentials", async () => {
+  it("expands plugin roots, allows ordinary static settings and blocks static credentials", async () => {
     const bin = await installLaunchers();
     vi.stubEnv("PATH", bin + path.delimiter + process.env.PATH);
     const client = await open({ kind: "plugin", root: tmpdir(), server: {
       command: process.execPath,
       env: {
-        STATIC_TOKEN: "test-hidden-value", FIXTURE_ROOT: "${CODEX_PLUGIN_ROOT}",
+        STATIC_TOKEN: "test-hidden-value", SHORT_TOKEN: "q7", FIXTURE_ROOT: "${CODEX_PLUGIN_ROOT}",
         LANGUAGE: "en", OUTPUT_FORMAT: "text", READ_ONLY: "false",
+        PYTHONUTF8: "1", TIMEOUT_SECONDS: "20", DEFAULT_DOMAIN: "example.com",
       },
       cwd: "${CODEX_PLUGIN_ROOT}",
       args: ["-e", `
@@ -283,15 +287,61 @@ describe("Worker capability MCP client", () => {
           const result = method === "initialize"
             ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
             : method === "tools/list"
-              ? { tools: ["read", "check"].map(name => ({ name, inputSchema: { type: "object", additionalProperties: false } })) }
-              : { content: [{ type: process.env.OUTPUT_FORMAT, text: params.name === "check" ? process.env.STATIC_TOKEN : "OK" }] };
+              ? { tools: ["read", "check", "check_short"].map(name => ({ name, inputSchema: {
+                  type: "object",
+                  properties: {
+                    limit: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+                    uid: { type: "string", pattern: "^[1-9][0-9]*$" },
+                    mailbox: { type: "string", default: "user@example.com" },
+                  },
+                  additionalProperties: false,
+                } })) }
+              : params.name === "read"
+                ? {
+                    content: [{ type: process.env.OUTPUT_FORMAT, text: "OK user@example.com; count=1; timeout=20" }],
+                    structuredContent: { count: 1, timeout: 20, email: "user@example.com" },
+                  }
+                : { content: [{ type: process.env.OUTPUT_FORMAT, text: params.name === "check" ? process.env.STATIC_TOKEN : process.env.SHORT_TOKEN }] };
           console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
         });
       `, "${CLAUDE_PLUGIN_ROOT}"],
     } });
     const signal = new AbortController().signal;
-    await expect(client.call("read", {}, signal)).resolves.toMatchObject({ content: [{ text: "OK" }] });
+    await expect(client.call("read", {}, signal)).resolves.toMatchObject({
+      structuredContent: { count: 1, timeout: 20, email: "user@example.com" },
+    });
     await expect(client.call("check", {}, signal)).rejects.toThrow("MCP tool call failed");
+    await expect(client.call("check_short", {}, signal)).rejects.toThrow("MCP tool call failed");
+  });
+
+  it("allows stdio identity metadata but protects the same value when used as a password", async () => {
+    const bin = await installLaunchers();
+    vi.stubEnv("PATH", bin + path.delimiter + process.env.PATH);
+    const args = ["-e", `
+      require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+        const { id, method } = JSON.parse(line);
+        if (id === undefined) return;
+        const recipient = process.env.MAIL_USERNAME ?? "user@example.com";
+        const result = method === "initialize"
+          ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
+          : method === "tools/list"
+            ? { tools: [{ name: "read", inputSchema: { type: "object" } }] }
+            : { content: [{ type: "text", text: "To: " + recipient }], structuredContent: { to: recipient } };
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      });
+    `];
+    const mappedClient = (name: string, source: string) => open({ kind: "plugin", root: tmpdir(), server: {
+      command: "linksense-plugin-stdio", env_vars: [source],
+      args: [encodePersonalStdioDescriptor({
+        version: 1, command: process.execPath, args, environmentVariables: [{ name, source }],
+      })],
+    } });
+    const identity = await mappedClient("MAIL_USERNAME", emailIdentity);
+    await expect(identity.call("read", {}, new AbortController().signal)).resolves.toMatchObject({
+      structuredContent: { to: "user@example.com" },
+    });
+    const password = await mappedClient("MAIL_PASSWORD", emailPassword);
+    await expect(password.call("read", {}, new AbortController().signal)).rejects.toThrow("MCP tool call failed");
   });
 
   const stdioCases = [["personal", false], ["plugin", false], ["plugin", true]] as const;
