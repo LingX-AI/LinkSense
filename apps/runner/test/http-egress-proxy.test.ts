@@ -128,6 +128,66 @@ describe("personal MCP HTTP egress proxy", () => {
     expect(requestMock).not.toHaveBeenCalled()
   })
 
+  it("keeps pre-upgrade custom header names and session handling on legacy requests", async () => {
+    configureResponse(200, {})
+    const request = fakeRequest({ method: "tools/list" })
+    request.headers["mcp-protocol-version"] = "2025-11-25"
+    request.headers["last-event-id"] = "cursor-1"
+    request.headers["mcp-method"] = "untrusted"
+    request.headers["mcp-param-team"] = "untrusted"
+    await proxyUserMcpHttpRequest(
+      {
+        ...target(),
+        auth: { type: "api_key", headerName: "Mcp-Name", value: "legacy-key" },
+        requestHeaders: [{ name: "Mcp-Param-Team", value: "team-a" }],
+      },
+      request,
+      fakeReply()
+    )
+    expect(requestMock.mock.calls[0]?.[1]?.headers).toEqual({
+      accept: "application/json",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-11-25",
+      "mcp-session-id": "client-session",
+      "last-event-id": "cursor-1",
+      "Mcp-Name": "legacy-key",
+      "Mcp-Param-Team": "team-a",
+    })
+  })
+
+  it.each(["MCP-Method", "Mcp-Name", "mCp-PaRaM-Region", "Mcp-Protocol-Version"])(
+    "rejects API keys and mapped headers targeting %s before sending a modern request",
+    async (name) => {
+      configureResponse(200, {})
+      const request = fakeRequest({ method: "tools/list" })
+      request.headers["mcp-protocol-version"] = "2026-07-28"
+      request.headers["mcp-method"] = "tools/list"
+      for (const config of [
+        { auth: { type: "api_key" as const, headerName: name, value: "key" } },
+        { requestHeaders: [{ name, value: "mapped" }] },
+      ]) {
+        await expect(
+          proxyUserMcpHttpRequest({ ...target(), ...config }, request, fakeReply())
+        ).rejects.toMatchObject({ code: "DESTINATION_FORBIDDEN" })
+      }
+      expect(requestMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(["server/discover", "tools/list"])(
+    "forwards the method alone for %s without synthesizing extra metadata",
+    async (method) => {
+      configureResponse(200, {})
+      const request = fakeRequest({ method })
+      request.headers["mcp-protocol-version"] = "2026-07-28"
+      request.headers["mcp-method"] = method
+      await proxyUserMcpHttpRequest(target(), request, fakeReply())
+      const headers = requestMock.mock.calls[0]?.[1]?.headers
+      expect(headers["mcp-method"]).toBe(method)
+      expect(headers).not.toHaveProperty("mcp-name")
+    }
+  )
+
   it("allows private targets and still rejects upstream redirects", async () => {
     configureResponse(200, { "content-type": "application/json" })
     await proxyUserMcpHttpRequest(
