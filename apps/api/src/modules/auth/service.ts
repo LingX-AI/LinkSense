@@ -187,6 +187,7 @@ export class AuthService {
     const now = jwtBoundary(this.now())
     const passwordHash = await this.passwordHasher.hash(parsed.data.password)
     const result = await this.options.persistence.initializeAdmin({
+      telemetryOptIn: parsed.data.telemetry_opt_in === true,
       id: this.createId(),
       email: parsed.data.email,
       name: parsed.data.name,

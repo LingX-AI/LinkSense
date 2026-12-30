@@ -477,7 +477,9 @@ early exit. The timing check cannot interrupt a migration.
 The manual `Installer lifecycle` workflow tests both editions on native AMD64
 and ARM64 Ubuntu hosts. It serves release files over local HTTPS and pulls
 published images from their original registries by default. Enable
-`source_images` to build the matching API and Web images, plus Docling for Full.
+`source_images` to build matching API, migration, Runner controller, Worker and
+Web images, plus Docling for Full. The local builds do not test the separate
+signed Agent downloads or Agent turns.
 Each Ubuntu job pulls these candidate images by digest from a read-only loopback
 endpoint on its own runner. The report identifies them in `installerTest.localImages`.
 Other images and the previous version used for upgrades stay pinned to published
@@ -606,8 +608,8 @@ Start with 2 GiB and 10,000 inodes for writable files, volumes and staging.
 For each missing digest, add a rounded allowance for unpacked files, compressed
 layers and inodes. Exact local matches at the origin, a configured mirror or a
 saved runtime alias count as cached. Shared layers can make the actual cost
-lower. The current cold estimates are 11,912 MiB and 227,756 inodes for Core,
-or 22,408 MiB and 362,756 inodes for Full. A Core to Full conversion missing
+lower. The current cold estimates are 12,936 MiB and 292,756 inodes for Core,
+or 23,432 MiB and 427,756 inodes for Full. A Core to Full conversion missing
 only Elasticsearch and Docling needs 12,544 MiB and 145,000 inodes.
 
 The [native installer workflow](../../.github/workflows/installer-smoke.yml)

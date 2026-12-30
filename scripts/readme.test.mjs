@@ -7,6 +7,16 @@ import { contributorEnd, contributorStart, readmeFiles } from "./update-contribu
 const root = path.resolve(import.meta.dirname, "..")
 const website = "https://linksense.org"
 const read = (file) => readFile(path.join(root, file), "utf8")
+
+test("both READMEs link opt-in badges next to Stars to the localized dashboard", async () => {
+  for (const [name, lang] of [["README.md", "en"], ["README.zh-CN.md", "zh"]]) {
+    const row = (await read(name)).split("\n").find(line => line.includes('alt="Stars"'))
+    for (const badge of ["installations", "running"]) {
+      const anchor = row?.split("</a>").find(item => item.includes(`src="${website}/stats/badges/${badge}.svg"`))
+      assert.ok(anchor?.includes(`href="${website}/stats/?lang=${lang}"><img alt="`), `${name}: ${badge}`)
+    }
+  }
+})
 const links = (source) => [
   ...[...source.matchAll(/\]\(([^\s)]+)\)/gu)].map(([, target]) => target),
   ...[...source.matchAll(/(?:src|href)="([^"\s]+)"/gu)].map(([, target]) => target),

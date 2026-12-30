@@ -308,6 +308,9 @@ const rawConfigSchema = z
     HOST: z.string().trim().min(1).default("0.0.0.0"),
     PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
     LINKSENSE_EDITION: linkSenseEditionSchema.default("full"),
+    LINKSENSE_TELEMETRY_DISABLED: z.enum(["true", "false"]).default("false").catch("true"),
+    LINKSENSE_TELEMETRY_HOST_OS: z.enum(["linux", "macos", "unknown"]).catch("unknown"),
+    LINKSENSE_TELEMETRY_STATE_DIR: z.string().refine(isAbsolute).optional().catch(undefined),
     LINKSENSE_VERSION: z
       .string()
       .regex(/^v\d+\.\d+\.\d+$/u)
@@ -545,6 +548,9 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env) {
   const analytics = analyticsSchema.parse(env);
   const raw = rawConfigSchema.parse(env);
   const userDataRoot = resolve(raw.LINKSENSE_USER_DATA_ROOT);
+  const stateDir = raw.LINKSENSE_TELEMETRY_STATE_DIR && resolve(raw.LINKSENSE_TELEMETRY_STATE_DIR);
+  const isolated = stateDir && stateDir !== "/" && stateDir !== userDataRoot &&
+    !stateDir.startsWith(userDataRoot + "/") && !containsControlCharacter(stateDir);
   const objectStorageProvider = resolveObjectStorageProvider(raw);
   const minioPublicUrl = new URL(
     raw.MINIO_PUBLIC_URL ?? raw.LINKSENSE_PUBLIC_BASE_URL,
@@ -556,6 +562,12 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env) {
     nodeEnv: raw.NODE_ENV,
     edition: raw.LINKSENSE_EDITION,
     releaseVersion: raw.LINKSENSE_VERSION,
+    telemetry: {
+      disabled: !isolated || raw.NODE_ENV !== "production" || Boolean(env.CI || env.VITEST) ||
+        raw.LINKSENSE_TELEMETRY_DISABLED !== "false",
+      stateDir: isolated ? stateDir : undefined,
+      os: raw.LINKSENSE_TELEMETRY_HOST_OS,
+    },
     host: raw.HOST,
     port: raw.PORT,
     databaseUrl: raw.DATABASE_URL,

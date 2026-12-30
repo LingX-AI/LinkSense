@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, assertCleanDaemon, assertPreserved, configureInstalledHarness, createSmokeCertificates, ensureInstalledAgentPackage, installationBudget, installedAgentBootstrap, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, verificationPassword, verifyDefaultWorldEnvironment, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, configureInstalledHarness, createSmokeCertificates, ensureInstalledAgentPackage, installationBudget, installedAgentBootstrap, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, verificationPassword, verifyDefaultWorldEnvironment, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus, verifyTelemetryIsolation } from "./release-installation-smoke.mjs"
 import { createHarnessModelFixture, harnessFixtureCancellation, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
 
 test("smoke TLS uses a temporary CA signing a non-self-signed loopback server certificate", async () => {
@@ -545,6 +545,27 @@ test("smoke commands remove every installation Agent selector from child environ
   assert.equal(install.stdout, "unset:unset")
 })
 
+test("release smoke blocks telemetry even in production mode and checks every API replica", async () => {
+  const command = await runSmokeCommand("sh", ["-ec", 'echo "$LINKSENSE_TELEMETRY_DISABLED:${LINKSENSE_TELEMETRY_HOST_OS-unset}"'], {
+    env: { NODE_ENV: "production", LINKSENSE_TELEMETRY_DISABLED: "false", LINKSENSE_TELEMETRY_HOST_OS: "macos" },
+  })
+  assert.equal(command.stdout.trim(), "true:unset")
+  const api = {
+    Config: { Labels: { "com.docker.compose.service": "api" }, Env: [
+      "LINKSENSE_TELEMETRY_DISABLED=true", "LINKSENSE_TELEMETRY_HOST_OS=linux",
+      "LINKSENSE_TELEMETRY_STATE_DIR=/srv/linksense/telemetry",
+    ] },
+    Mounts: [{ Name: "linksense-telemetry", Destination: "/srv/linksense/telemetry", RW: true }],
+  }
+  verifyTelemetryIsolation([api, structuredClone(api)], "linux")
+  assert.throws(() => verifyTelemetryIsolation([api, { ...api, Mounts: [] }], "linux"), /volume/u)
+  const second = structuredClone(api)
+  second.Config.Env.shift()
+  assert.throws(() => verifyTelemetryIsolation([api, second], "linux"), /every API/u)
+  second.Config.Labels["com.docker.compose.service"] = "runner"
+  assert.throws(() => verifyTelemetryIsolation([api, second], "linux"), /Only the API/u)
+})
+
 test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense shell $()-"))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -784,6 +805,9 @@ test("logs redact credentials, credential-bearing URLs, and bearer tokens", () =
 test("repair and upgrade verification reject changed secrets or replaced persistent volumes without disclosing values", () => {
   const snapshot = { installedAt: "2026-10-01T00:00:00Z", secrets: { SECRET: "private-value" }, resources: { LINKSENSE_WORKER_MEMORY_MB: "6144" }, volumes: [{ Name: "data", CreatedAt: "original" }] }
   assert.doesNotThrow(() => assertPreserved(snapshot, structuredClone(snapshot)))
+  const upgraded = { ...snapshot, volumes: [...snapshot.volumes, { Name: "linksense-telemetry", CreatedAt: "new" }] }
+  assertPreserved(snapshot, upgraded)
+  assert.throws(() => assertPreserved(upgraded, snapshot), /Persistent volumes/u)
   for (const changed of [{ installedAt: "another-time" }, { secrets: { SECRET: "different-value" } }, { resources: { LINKSENSE_WORKER_MEMORY_MB: "4096" } }, { volumes: [{ Name: "data", CreatedAt: "replacement" }] }]) {
     assert.throws(() => assertPreserved(snapshot, { ...snapshot, ...changed }), error => !error.message.includes("private-value") && !error.message.includes("different-value"))
   }

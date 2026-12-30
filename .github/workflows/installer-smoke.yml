@@ -8,7 +8,7 @@ on:
         required: false
         type: string
       source_images:
-        description: Also build API, Web and Full Docling locally for the native Ubuntu tests
+        description: Build API, migrations, Runner controller and Worker, Web and Full Docling from source on Ubuntu
         default: false
         type: boolean
       manager:
@@ -147,6 +147,8 @@ jobs:
         env:
           EDITION: ${{ matrix.edition }}
           DOCLING_PLAN: ${{ needs.assets.outputs.docling }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -158,7 +160,13 @@ jobs:
               --output "type=oci,tar=false,dest=$RUNNER_TEMP/oci/$1" .
           }
           mkdir "$RUNNER_TEMP/oci"
+          # API startup needs matching migrations and World init. Runner probes the Worker's turn contract.
+          test -n "$LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY" && test -n "$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN" || exit 1
           build api deploy/docker/Dockerfile.api
+          build migrate deploy/docker/Dockerfile.api --target migration
+          build runner deploy/docker/Dockerfile.runner --target controller \
+            --build-arg LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY --build-arg LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN
+          build worker deploy/docker/Dockerfile.runner --target worker
           build web deploy/docker/Dockerfile.web
           if [ "$EDITION" = full ]; then
             upstream=$(jq -er .upstream <<< "$DOCLING_PLAN")

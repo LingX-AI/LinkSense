@@ -120,7 +120,7 @@ async function run(request: EngineRequest, onEvent: (event: ManagerEvent) => voi
         volumes.push("linksense-elasticsearch", "linksense-tokenizer")
         networks.push("linksense-knowledge-internal")
       }
-      volumes.push("linksense-backups")
+      volumes.push("linksense-telemetry", "linksense-backups")
       return { code: 0, events: [], scope: { edition: request.edition, version: request.version, installDir: directory, volumes, networks, digest: "0".repeat(64) } }
     }
     const events: ManagerEvent[] = request.action === "install"

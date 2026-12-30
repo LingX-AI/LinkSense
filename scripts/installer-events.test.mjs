@@ -115,7 +115,7 @@ for (const host of ["Linux", "Darwin"]) {
     assert.deepEqual(result.events, [
       "stage 1 7", `memory 16384 ${host === "Linux" ? 8192 : 10240}`, "port 18081", "stage 2 7", `release v0.3.16 ${checksum}`, "stage 3 7",
       ...(host === "Linux" ? ["startup 7000 3392"] : []),
-      host === "Linux" ? "images 10 11" : "images 12 13", host === "Linux" ? "storage 32768 11904" : "deferred storage",
+      host === "Linux" ? "images 10 11" : "images 12 13", host === "Linux" ? "storage 32768 12928" : "deferred storage",
     ])
   })
 

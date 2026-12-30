@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { pipeline } from "node:stream/promises"
 import { pathToFileURL } from "node:url"
-import { prepareInstallerTestAssets } from "./prepare-installer-test-assets.mjs"
+import { installerImages, prepareInstallerTestAssets } from "./prepare-installer-test-assets.mjs"
 import { runInstallationSmoke } from "./release-installation-smoke.mjs"
 
 // Serve the Buildx OCI layouts directly. Loading them into Docker would skip
@@ -16,7 +16,7 @@ export async function candidateRegistry(root, names, architecture, { sourceSha, 
   const routes = new Map()
   const images = {}
   for (const name of names) {
-    assert.ok(["api", "web", "docling"].includes(name))
+    assert.ok(installerImages.includes(name))
     const directory = path.join(root, name)
     const index = JSON.parse(await readFile(path.join(directory, "index.json"), "utf8"))
     assert.equal(index.manifests.length, 1, "Expected a single manifest")
@@ -79,7 +79,7 @@ export async function candidateRegistry(root, names, architecture, { sourceSha, 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [assets, edition, reports, previous, root] = process.argv.slice(2)
   assert.ok(["core", "full"].includes(edition) && previous && root)
-  const names = edition === "full" ? ["api", "web", "docling"] : ["api", "web"]
+  const names = installerImages.filter(name => edition === "full" || name !== "docling")
   const { images, server } = await candidateRegistry(root, names, process.arch === "x64" ? "amd64" : process.arch, {
     sourceSha: process.env.GITHUB_SHA,
     docling: edition === "full" && JSON.parse(process.env.DOCLING_PLAN || "null"),

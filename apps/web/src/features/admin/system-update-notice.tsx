@@ -10,6 +10,7 @@ import { SystemNoticeDialogContent } from "@/components/shell/system-notice-dial
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose } from "@/components/ui/dialog"
 import { useSystemUpdateStatus } from "@/features/admin/system-update-query"
+import { TelemetryInvitation } from "@/features/admin/telemetry"
 import { agentIdentity } from "@/lib/agent-identity"
 import { cn } from "@/lib/utils"
 import { AgentUpgradeArtwork } from "./agent-upgrade-artwork"
@@ -50,7 +51,16 @@ export function SystemUpdateNotice() {
     (dismissedKey === guideKey || !isStoredNoticeDismissed(guideKey))
       ? bootstrap.ai_harness
       : null
-  if (!inherited && !version) return null
+  const updateKey = `${UPDATE_NOTICE_STORAGE_PREFIX}${user.id}.${version}`
+  if (!inherited && (!version || isStoredNoticeDismissed(updateKey))) {
+    return bootstrap?.initialized &&
+      bootstrap.telemetry_available === true &&
+      !bootstrap.initial_setup_required &&
+      !query.isPending &&
+      !dismissedKey ? (
+      <TelemetryInvitation key={user.id} />
+    ) : null
+  }
 
   const notice = inherited
     ? {
@@ -66,7 +76,7 @@ export function SystemUpdateNotice() {
         close: t("common.close"),
       }
     : {
-        key: `${UPDATE_NOTICE_STORAGE_PREFIX}${user.id}.${version}`,
+        key: updateKey,
         title: t("systemUpdate.notice.title", { version }),
         description: t("systemUpdate.notice.description"),
         hero: <SystemUpdateArtwork />,
@@ -75,9 +85,7 @@ export function SystemUpdateNotice() {
         to: "/admin/system-update",
         close: t("systemUpdate.notice.dismiss"),
       }
-  const dismissed =
-    dismissedKey === notice.key ||
-    (!inherited && isStoredNoticeDismissed(notice.key))
+  const dismissed = dismissedKey === notice.key
 
   function dismissNotice(): void {
     try {
