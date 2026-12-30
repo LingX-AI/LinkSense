@@ -3,7 +3,7 @@ import { applicationVersionNumberSchema, interactiveApplicationManifestSchema } 
 import { Prisma, type Application, type Conversation, type PrismaClient } from "../generated/prisma/client.js";
 import { ApplicationPublicationService } from "../modules/applications/publication-service.js";
 import { interactiveApplicationBaseInstructions, interactiveApplicationRuntimeInstructions } from "../modules/applications/service.js";
-import { installationMigration, pendingApplicationOwners, predatesInstallationMigration } from "./runtime-layout-readiness.js";
+import { installationMigration, legacyApplicationTask, pendingApplicationOwners } from "./runtime-layout-readiness.js";
 
 /** Offline, resumable upgrade of live legacy configurations. Existing distribution
  * pointers and admitted turn history are never advanced by this operation. */
@@ -81,8 +81,7 @@ export async function convertApplicationInstallations(input: {
     FROM conversations c JOIN applications a ON a.id = c.application_id CROSS JOIN (${installationMigration}) m
     LEFT JOIN application_runtime_installations owner_install ON owner_install.owner_id = a.owner_id AND owner_install.application_id = a.id
     WHERE a.status <> 'deleted' AND NOT a.development_only
-      AND ${predatesInstallationMigration(Prisma.sql`a.created_at`)}
-      AND ${predatesInstallationMigration(Prisma.sql`c.created_at`)}
+      AND ${legacyApplicationTask}
       AND NOT EXISTS (SELECT 1 FROM application_runtime_installations i WHERE i.owner_id = c.owner_id AND i.application_id = c.application_id)
     ORDER BY c.owner_id, c.application_id, c.updated_at DESC, c.id
   `);

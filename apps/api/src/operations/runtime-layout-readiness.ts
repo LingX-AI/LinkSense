@@ -13,17 +13,30 @@ export const installationMigration = Prisma.sql`
 
 // Prisma's pg adapter writes millisecond UTC wall times without an offset. Sub-millisecond
 // values cannot come from a JS Date and retain the database clock used by historical SQL.
-export function predatesInstallationMigration(createdAt: Prisma.Sql): Prisma.Sql {
+function predatesInstallationMigration(createdAt: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`CASE WHEN ${createdAt} = date_trunc('milliseconds', ${createdAt})
     THEN ${createdAt}::timestamp <= m.prisma_cutoff ELSE ${createdAt} <= m.finished_at END`;
 }
+
+// A database default can land on a whole millisecond too. New service tasks
+// require an installed version. Only unversioned tasks can disambiguate the
+// two clocks without treating a new, unused draft as a legacy installation.
+export const legacyApplicationTask = Prisma.sql`
+  (${predatesInstallationMigration(Prisma.sql`a.created_at`)} OR
+    (c.application_version_id IS NULL AND a.created_at <= m.finished_at))
+  AND (${predatesInstallationMigration(Prisma.sql`c.created_at`)} OR
+    (c.application_version_id IS NULL AND c.created_at <= m.finished_at))
+`;
 
 // Only the migration itself seeded installations that still need an owner snapshot.
 export const pendingApplicationOwners = Prisma.sql`
   FROM applications a CROSS JOIN (${installationMigration}) m
   LEFT JOIN application_runtime_installations i ON i.owner_id = a.owner_id AND i.application_id = a.id
   WHERE a.status <> 'deleted' AND (
-    (i.version_id IS NULL AND ${predatesInstallationMigration(Prisma.sql`a.created_at`)})
+    (i.version_id IS NULL AND (
+      ${predatesInstallationMigration(Prisma.sql`a.created_at`)}
+      OR EXISTS (SELECT 1 FROM conversations c WHERE c.application_id = a.id AND ${legacyApplicationTask})
+    ))
     OR (i.updated_at >= m.started_at AND i.updated_at < m.finished_at)
   )
 `;

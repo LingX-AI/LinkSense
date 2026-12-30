@@ -76,9 +76,9 @@ try {
   await writeFile(join(userDataRoot, oldWorkspace, "keep.txt"), "User work retained");
   await writeFile(join(userDataRoot, creator.id, "home/.codex/auth.json"), '{"fixture":"existing-login"}');
   const legacyConsumer = await historicalTask(recipient.id, legacy.id, legacy.name, "Existing service use");
-  // Cover a database-generated timestamp alongside the timestamps written by Prisma.
+  // Database defaults can land on an exact millisecond, even outside UTC.
   await prisma.$executeRaw`UPDATE conversations
-    SET created_at = date_trunc('milliseconds', CURRENT_TIMESTAMP) + INTERVAL '1 microsecond'
+    SET created_at = date_trunc('milliseconds', CURRENT_TIMESTAMP)
     WHERE id = ${legacyConsumer.id}::uuid`;
   await mkdir(join(userDataRoot, legacyConsumer.workspaceRelPath), { recursive: true });
   await writeFile(join(userDataRoot, legacyConsumer.workspaceRelPath, "service-work.txt"), "Service user data");
@@ -99,6 +99,10 @@ try {
     await prisma.interactiveApplicationPackage.update({ where: { id: page.id }, data: { expandedBytes: [...historicalObjects.entries()].filter(([key]) => key.startsWith(page.id)).reduce((sum, [, data]) => sum + data.length, 0) } });
   }
   const oldTest = await historicalTask(creator.id, legacyPreview.id, legacyPreview.name, "Used test", oldPages[0]!.id);
+  await prisma.$executeRaw`UPDATE applications SET created_at = date_trunc('milliseconds', CURRENT_TIMESTAMP)
+    WHERE id = ${legacyPreview.id}::uuid`;
+  await prisma.$executeRaw`UPDATE applications SET created_at = date_trunc('milliseconds', CURRENT_TIMESTAMP) + INTERVAL '1 microsecond'
+    WHERE id = ${legacy.id}::uuid`;
   await prisma.$executeRaw`INSERT INTO conversation_turns
     (id, conversation_id, sequence_no, submitted_by, submit_mode, capability_generation, capabilities_json,
      started_at, completed_at, status, codex_thread_id, codex_turn_id, updated_at)
@@ -114,6 +118,7 @@ try {
       AND m.finished_at IS NOT NULL AND m.rolled_back_at IS NULL
       AND i.owner_id = ${creator.id}::uuid AND i.application_id = ${legacy.id}::uuid`;
   await assert.rejects(assertRuntimeLayoutReady(prisma, userDataRoot), /MIGRATION_APPLICATION_ENVIRONMENT_REQUIRED/);
+  assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: false }), { owners: 1, consumers: 1, debug: 1, applied: false });
   await convertApplicationEnvironments({ prisma, userDataRoot, outputRoot: join(root, "environment-backup"), apply: true });
   assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: true }), { owners: 1, consumers: 1, debug: 1, applied: true });
   assert.deepEqual(await convertApplicationInstallations({ prisma, capabilityRoot, apply: true }), { owners: 0, consumers: 0, debug: 0, applied: true });
