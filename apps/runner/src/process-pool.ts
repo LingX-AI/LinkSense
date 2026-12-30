@@ -82,6 +82,7 @@ import {
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   RUNNER_EVENT_BATCH_TARGET_BYTES,
   runnerTextDeltaBatchKey,
+  runtimeMcpCredentialSources,
   isRunnerTextDeltaEvent,
   skillCreatorArchivePathSchema,
   skillManagementRequestSchema,
@@ -7618,18 +7619,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
         Object.values(capability.credentialEnvironment ?? {}),
       ),
     );
-    const personalMcpCredentialSources = new Set(
-      servers.flatMap((server) =>
-        server.transport === "stdio"
-          ? server.environmentVariables.map(({ source }) => source)
-          : server.credential
-            ? [
-                server.credential.source,
-                ...(server.requestHeaders ?? []).map(({ source }) => source),
-              ]
-            : (server.requestHeaders ?? []).map(({ source }) => source),
-      ),
-    );
+    const personalMcpCredentialSources = new Set(servers.flatMap(runtimeMcpCredentialSources));
     const childEnvironment = Object.fromEntries(
       Object.entries(input.environment).filter(
         ([name]) =>

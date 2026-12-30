@@ -53,6 +53,7 @@ import {
   runnerEnvironmentSchema,
   runnerCodexAgentKeySchema,
   runnerCodexAgentKeysSchema,
+  runtimeMcpCredentialSources,
   runtimeMcpServerSchema,
   RUNNER_HARNESS_MISMATCH,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
@@ -274,18 +275,7 @@ function validateAuthorizedRuntime(
       mappedSources.push(source);
     }
   }
-  for (const server of body.mcpServers) {
-    if (server.transport === "streamable_http") {
-      if (server.credential) mappedSources.push(server.credential.source);
-      mappedSources.push(
-        ...(server.requestHeaders ?? []).map(({ source }) => source),
-      );
-    } else {
-      mappedSources.push(
-        ...server.environmentVariables.map(({ source }) => source),
-      );
-    }
-  }
+  mappedSources.push(...body.mcpServers.flatMap(runtimeMcpCredentialSources));
   if (new Set(mappedSources).size !== mappedSources.length) {
     context.addIssue({
       code: "custom",

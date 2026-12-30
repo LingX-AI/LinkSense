@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { harnessCapabilityTools, isBuiltInCapabilityId, officialConnectionPluginFor, type RuntimeMcpServer } from "@linksense/shared";
+import { harnessCapabilityTools, isBuiltInCapabilityId, officialConnectionPluginFor, runtimeMcpCredentialSources, type RuntimeMcpServer } from "@linksense/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import pLimit from "p-limit";
 import type { z } from "zod";
@@ -25,14 +25,6 @@ export type HarnessCapabilityInput = {
 
 export type CapabilityRequest = z.infer<typeof capabilityRequest>;
 export type HarnessCapabilityGrant = Awaited<ReturnType<typeof openHarnessCapabilities>>;
-
-function personalSources(server: RuntimeMcpServer): string[] {
-  if (server.transport === "stdio") return server.environmentVariables.map(mapping => mapping.source);
-  return [
-    ...(server.credential ? [server.credential.source] : []),
-    ...(server.requestHeaders ?? []).map(header => header.source),
-  ];
-}
 
 export function selectedSkillGuidance(documents: string[]) {
   return [
@@ -114,7 +106,8 @@ export async function openHarnessCapabilities(input: {
     for (const server of runtime.mcpServers) {
       servers.push({
         key: server.serverKey, name: server.name, id: server.id,
-        target: { kind: "personal", server, workspace: runtime.applicationScoped ? null : paths.workspace }, environment: mapped(personalSources(server)),
+        target: { kind: "personal", server, workspace: runtime.applicationScoped ? null : paths.workspace },
+        environment: mapped(runtimeMcpCredentialSources(server)),
       });
     }
     if (new Set(servers.map(server => server.key)).size !== servers.length) throw new Error("Duplicate server");

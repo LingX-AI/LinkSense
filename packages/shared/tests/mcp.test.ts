@@ -4,6 +4,7 @@ import {
   mcpDefaultStartupTimeoutSeconds,
   mcpDefaultToolTimeoutSeconds,
   mcpServerSchema,
+  runtimeMcpCredentialSources,
   runtimeMcpServerSchema,
 } from "../src/mcp.js";
 
@@ -87,6 +88,14 @@ describe("MCP contracts", () => {
     };
 
     expect(runtimeMcpServerSchema.parse(runtime)).toEqual(runtime);
+    expect(runtimeMcpCredentialSources(runtimeMcpServerSchema.parse(runtime))).toEqual([
+      runtime.credential.source, ...runtime.requestHeaders.map(header => header.source),
+    ]);
+    // Worker admission must still see duplicates across mappings.
+    const repeated = runtimeMcpServerSchema.parse({
+      ...runtime, requestHeaders: [{ headerName: "X-Session-Id", source: runtime.credential.source }],
+    });
+    expect(runtimeMcpCredentialSources(repeated)).toEqual([runtime.credential.source, runtime.credential.source]);
     expect(
       runtimeMcpServerSchema.safeParse({ ...runtime, required: true }).success,
     ).toBe(false);
@@ -149,24 +158,24 @@ describe("MCP contracts", () => {
       updated_at: TIMESTAMP,
     };
     expect(mcpServerSchema.parse(publicServer)).toEqual(publicServer);
-    expect(
-      runtimeMcpServerSchema.parse({
-        id: SERVER_ID,
-        serverKey: "user_01900000000070008000000000000001",
-        name: "mcp-server-weread",
-        transport: "stdio",
-        command: "npx",
-        args: ["-y", "mcp-server-weread"],
-        revision: "a".repeat(64),
-        startupTimeoutSeconds: mcpDefaultStartupTimeoutSeconds,
-        toolTimeoutSeconds: mcpDefaultToolTimeoutSeconds,
-        environmentVariables: [
-          {
-            name: "CC_PASSWORD",
-            source: "LINKSENSE_MCP_STDIO_0123456789ABCDEF0123456789ABCDEF",
-          },
-        ],
-      }),
-    ).toMatchObject({ transport: "stdio", command: "npx" });
+    const stdio = runtimeMcpServerSchema.parse({
+      id: SERVER_ID,
+      serverKey: "user_01900000000070008000000000000001",
+      name: "mcp-server-weread",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "mcp-server-weread"],
+      revision: "a".repeat(64),
+      startupTimeoutSeconds: mcpDefaultStartupTimeoutSeconds,
+      toolTimeoutSeconds: mcpDefaultToolTimeoutSeconds,
+      environmentVariables: [
+        {
+          name: "CC_PASSWORD",
+          source: "LINKSENSE_MCP_STDIO_0123456789ABCDEF0123456789ABCDEF",
+        },
+      ],
+    });
+    expect(stdio).toMatchObject({ transport: "stdio", command: "npx" });
+    expect(runtimeMcpCredentialSources(stdio)).toEqual(["LINKSENSE_MCP_STDIO_0123456789ABCDEF0123456789ABCDEF"]);
   });
 });

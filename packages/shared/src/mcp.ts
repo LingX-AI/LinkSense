@@ -159,3 +159,12 @@ export type McpServerAuthType = z.infer<typeof mcpServerAuthTypeSchema>;
 export type McpServerTestResult = z.infer<typeof mcpServerTestResultSchema>;
 export type McpServerImportResult = z.infer<typeof mcpServerImportResultSchema>;
 export type RuntimeMcpServer = z.infer<typeof runtimeMcpServerSchema>;
+
+// Keep duplicates so Worker admission can reject shared credential slots.
+export function runtimeMcpCredentialSources(server: RuntimeMcpServer): string[] {
+  if (server.transport === "stdio") return server.environmentVariables.map(({ source }) => source);
+  return [
+    ...(server.credential ? [server.credential.source] : []),
+    ...(server.requestHeaders ?? []).map(({ source }) => source),
+  ];
+}

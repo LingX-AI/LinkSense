@@ -113,6 +113,7 @@ import {
   reasoningEffortSchema,
   runnerHarnessRecoveryRuntimeSchema,
   type RunnerHarnessRecoveryRuntime,
+  runtimeMcpCredentialSources,
   runtimeMcpServerSchema,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
@@ -338,14 +339,7 @@ function runnerCatalog(
 ): Pick<RunnerStartInput, "capabilities" | "mcpServers" | "environment"> {
   // Forward only credential slots referenced by this exact authorization.
   const sources = new Set(capabilities.flatMap(capability => Object.values(capability.credentialEnvironment ?? {})));
-  for (const server of mcpServers) {
-    if (server.transport === "stdio") {
-      for (const variable of server.environmentVariables) sources.add(variable.source);
-    } else {
-      if (server.credential) sources.add(server.credential.source);
-      for (const header of server.requestHeaders ?? []) sources.add(header.source);
-    }
-  }
+  for (const source of mcpServers.flatMap(runtimeMcpCredentialSources)) sources.add(source);
   return {
     capabilities: projectRunnerCapabilities(capabilities),
     mcpServers,
