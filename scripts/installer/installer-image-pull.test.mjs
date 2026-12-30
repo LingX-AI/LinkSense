@@ -827,11 +827,12 @@ if [ "$LINKSENSE_CONVERT_CHECK" = true ]; then echo "count=$disk_uncached_images
 }
 
 for (const [edition, missing, mib, inodes] of [
-  ["core", "all", 11912, 227756],
-  ["full", "all", 22408, 362756],
+  ["core", "all", 12936, 292756],
+  ["full", "all", 23432, 427756],
   ["full", "IMAGE_BUSYBOX", 2056, 10256],
   ["full", "IMAGE_DOCLING", 10240, 140000],
-  ["core", "IMAGE_LINKSENSE_WORKER", 6912, 85000],
+  ["core", "IMAGE_LINKSENSE_RUNNER", 3840, 90000],
+  ["core", "IMAGE_LINKSENSE_WORKER", 6912, 100000],
   ["full", "none", 2048, 10000],
 ]) {
   test(`${edition} takes disk and inode reserves from missing roles (${missing}), ignoring inactive containerd`, t => {
@@ -1248,7 +1249,7 @@ fetch_release_resources() { record fetch; }
 host_storage() {
   [ "$1" = "$DIR" ] || return 0
   case "$EDITION:$LINKSENSE_CONVERT_CHECK:$SCENARIO" in
-    full:true:check-cache) test "$2 $3" = '22945792 362756' || return 99 ;;
+    full:true:check-cache) test "$2 $3" = '23994368 427756' || return 99 ;;
     full:true:*) test "$2 $3" = '12845056 145000' || return 99 ;;
     core:true:*) test "$2 $3" = '2097152 10000' || return 99 ;;
     *:false:*) test "$2 $3" = '4661248 85256' || return 99 ;;

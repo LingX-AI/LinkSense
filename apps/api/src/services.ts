@@ -59,6 +59,8 @@ import { HarnessSessionBindingService } from "./modules/conversations/harness-se
 import { FileService } from "./modules/files/service.js";
 import { ConversationEventService } from "./modules/events/service.js";
 import { SystemService } from "./modules/system/service.js";
+import { TelemetryService } from "./modules/telemetry/service.js";
+import { TelemetryScheduler } from "./modules/telemetry/scheduler.js";
 import { SystemUpdateChecker } from "./modules/system/update-checker.js";
 import { AgentRuntimeCatalogReader } from "./modules/system/agent-runtime-catalog.js";
 import { AppError } from "./lib/errors.js";
@@ -245,6 +247,8 @@ export type AppServices = {
   files: FileService;
   events: ConversationEventService;
   system: SystemService;
+  telemetry: TelemetryService;
+  telemetryScheduler: Pick<TelemetryScheduler, "start" | "close">;
   systemUpdate: SystemUpdateChecker;
   agentRuntimeCatalog: AgentRuntimeCatalogReader;
   jobs: BackgroundJobs;
@@ -938,6 +942,7 @@ export function createServices(input: {
     input.config.releaseVersion,
     input.redis,
   );
+  const telemetry = new TelemetryService(input.prisma, input.config);
   const webSiteBackends = new WebSiteBackendService(new WebSiteBackendRepository(input.prisma), input.storage, input.config);
   const webSiteAnalytics = input.config.analytics ? new WebSiteAnalytics(input.config.analytics) : undefined;
   return {
@@ -970,6 +975,8 @@ export function createServices(input: {
     events,
     system,
     systemUpdate,
+    telemetry,
+    telemetryScheduler: new TelemetryScheduler(input.config.redisUrl, telemetry, input.config.telemetry.disabled),
     agentRuntimeCatalog: new AgentRuntimeCatalogReader(input.redis),
     jobs,
     passwordResetMail,

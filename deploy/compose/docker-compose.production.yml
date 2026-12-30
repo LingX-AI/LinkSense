@@ -159,6 +159,9 @@ services:
       LINKSENSE_USER_DATA_ROOT: /srv/linksense/users
     volumes: !override
       - type: volume
+        source: telemetry-data
+        target: /srv/linksense/telemetry
+      - type: volume
         source: user-data
         target: /srv/linksense/users
         volume:

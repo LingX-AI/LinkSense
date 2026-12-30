@@ -812,7 +812,7 @@ function createAuthService(
   app: FastifyInstance,
   services: AppServices,
 ): AuthService {
-  const repository = new PrismaAuthRepository(services.prisma);
+  const repository = new PrismaAuthRepository(services.prisma, services.telemetry);
   const oidc = new ConfigurableOpenIdClientFlow(
     services.authenticationSettings,
     new RedisOidcStateStore(services.redis),

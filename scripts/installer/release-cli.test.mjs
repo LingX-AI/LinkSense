@@ -631,6 +631,38 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  for (const legacy of [false, true]) {
+    cliTest(`telemetry volume ownership and purge after ${legacy ? "an old CLI upgrade" : "a new installation"}`, async () => {
+      const fixture = await createFixture({ edition: "core" })
+      try {
+        const install = fixture.installDir
+        const state = path.join(install, "install-state.env")
+        const owner = legacy ? "legacy" : createHash("sha256").update(`${install}\n2026-12-04T00:00:00Z\n`).digest("hex")
+        await appendFile(path.join(install, "compose.common.yml"), "volumes:\n  telemetry-data:\n    name: linksense-telemetry\n")
+        if (!legacy) {
+          await appendFile(path.join(install, ".env"), `LINKSENSE_TELEMETRY_OWNER=${owner}\nLINKSENSE_TELEMETRY_DISABLED=true\n`)
+          await writeFile(state, (await readFile(state, "utf8")).replace(/^(STATE_DATA_VOLUMES=.+)$/mu, "$1,linksense-telemetry"))
+        }
+        const options = { input: "purge\n", environment: { MOCK_TELEMETRY_OWNER: owner } }
+        const foreign = { ...options, environment: { MOCK_TELEMETRY_OWNER: "foreign" } }
+        assert.notEqual((await runCli(fixture, ["start"], foreign)).status, 0)
+        assert.notEqual((await runCli(fixture, ["uninstall", "--purge"], foreign)).status, 0)
+        assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm|up -d|down --remove-orphans/u)
+        const missing = await runCli(fixture, ["start"], { environment: { MOCK_MISSING_VOLUME: "linksense-telemetry" } })
+        assert.equal(missing.status, 0, missing.stderr)
+        assert.match(await readFile(fixture.dockerLog, "utf8"), /up -d --remove-orphans/u)
+        const kept = await runCli(fixture, ["uninstall"], options)
+        assert.equal(kept.status, 0, kept.stderr)
+        assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm/u)
+        const result = await runCli(fixture, ["uninstall", "--purge"], options)
+        assert.equal(result.status, 0, result.stderr)
+        assert.match(await readFile(fixture.dockerLog, "utf8"), /volume rm linksense-telemetry/u)
+      } finally {
+        await fixture.cleanup()
+      }
+    })
+  }
+
   cliTest("uninstall keeps data by default and requires purge confirmation", async () => {
     const kept = await createFixture()
     try {
@@ -2966,6 +2998,7 @@ exec /usr/bin/sed "$@"
             LINKSENSE_RELEASE_BASE_URL:
               "https://downloads.example/linksense-v0.3.0",
             MOCK_SUDO_EXIT: "73",
+            LINKSENSE_TELEMETRY_DISABLED: "true",
             https_proxy: "http://user:private-proxy-value@proxy.example:8080",
           },
         })
@@ -2975,6 +3008,7 @@ exec /usr/bin/sed "$@"
         assert.doesNotMatch(sudoLog, /(?:^|\s)-E(?:\s|$)/u)
         assert.doesNotMatch(sudoLog, /private-proxy-value/u)
         assert.match(sudoLog, /LINKSENSE_INSTALL_DIR=/u)
+        assert.match(sudoLog, /LINKSENSE_TELEMETRY_DISABLED=true/u)
         assert.match(
           sudoLog,
           /LINKSENSE_RELEASE_BASE_URL=https:\/\/downloads\.example\/linksense-v0\.3\.0/u,
@@ -3458,6 +3492,7 @@ case "$1:$2" in
     ;;
   volume:ls)
     case "$5" in name=*) [ -z "$MOCK_LEFT_VOLUME" ] || echo "$MOCK_LEFT_VOLUME"; exit 0 ;; esac
+    if [ -n "\${MOCK_TELEMETRY_OWNER:-}" ] && [ "\${MOCK_MISSING_VOLUME:-}" != linksense-telemetry ]; then echo linksense-telemetry; fi
     if [ -n "\${MOCK_VOLUME_DIRECTORY:-}" ]; then ls -1 "$MOCK_VOLUME_DIRECTORY"; else
       printf '%s\\n' linksense-postgres linksense-redis linksense-minio linksense-user-data linksense-backups linksense-elasticsearch linksense-tokenizer
     fi
@@ -3506,6 +3541,9 @@ case "$1:$2" in
       exit 0
     fi
     case "$volume" in
+      linksense-telemetry)
+        printf '%s:local:null:linksense-production:critical:telemetry:%s:linksense:telemetry-data\\n' "$volume" "$MOCK_TELEMETRY_OWNER"
+        exit 0 ;;
       linksense-user-data|custom-users) role=user-data ;;
       linksense-backups|custom-backups) role=backups ;;
       *)

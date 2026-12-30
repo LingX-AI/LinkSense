@@ -380,6 +380,7 @@ case "$HOST_OS" in
         exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
           "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
           "LINKSENSE_CLI_LANGUAGE=$requested_language" \
+          "LINKSENSE_TELEMETRY_DISABLED=${LINKSENSE_TELEMETRY_DISABLED-false}" \
           "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
           "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
           "LINKSENSE_RELEASE_BASE_URL=$LINKSENSE_RELEASE_BASE_URL" \
@@ -388,6 +389,7 @@ case "$HOST_OS" in
       exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
         "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
         "LINKSENSE_CLI_LANGUAGE=$requested_language" \
+        "LINKSENSE_TELEMETRY_DISABLED=${LINKSENSE_TELEMETRY_DISABLED-false}" \
         "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
         "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
         "$0" "$@"
@@ -539,6 +541,8 @@ compose() (
   # Compose prioritizes the caller's environment over --env-file, including
   # DATABASE_URL for the migration service. Keep the CLI and Docker settings intact.
   export COMPOSE_PROJECT_NAME=linksense
+  unset LINKSENSE_TELEMETRY_HOST_OS LINKSENSE_TELEMETRY_OWNER
+  requested_telemetry_disabled=${LINKSENSE_TELEMETRY_DISABLED-false}
   unset DATABASE_URL LOG_LEVEL BUSYBOX_IMAGE GATEWAY_IMAGE
   unset WORKFLOW_POSTGRES_MANAGED WORKFLOW_POSTGRES_PASSWORD WORKFLOW_POSTGRES_URL WORKFLOW_POSTGRES_ENCRYPTION_KEYS LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID
   while IFS='=' read -r setting _ || [ -n "$setting" ]; do
@@ -547,6 +551,11 @@ compose() (
       LINKSENSE_*|WORKFLOW_*|POSTGRES_*|REDIS_*|MINIO_*|DOCLING_*|ELASTICSEARCH_*) unset "$setting" ;;
     esac
   done < "$ENV_FILE"
+  case "$requested_telemetry_disabled" in
+    false) ;;
+    true) export LINKSENSE_TELEMETRY_DISABLED=true ;;
+    *) die invalid_install LINKSENSE_TELEMETRY_DISABLED ;;
+  esac
   host_compose --project-directory "$INSTALL_DIR" \
     --env-file "$ENV_FILE" \
     -f "$INSTALL_DIR/compose.common.yml" \
@@ -747,6 +756,14 @@ lock_runtime_operation() {
   check_service_volume LINKSENSE_MINIO_VOLUME linksense-minio
   check_service_volume LINKSENSE_USER_DATA_VOLUME "$user_data_volume"
   check_service_volume LINKSENSE_BACKUP_VOLUME "$backup_volume"
+  if [ "$telemetry_volume" = true ]; then
+    # Compose may recreate a missing private volume. An empty binding cannot
+    # authorize sending, and a foreign volume must never be attached.
+    existing_volumes=$(docker volume ls --format '{{.Name}}') || die volume_invalid linksense-telemetry
+    if printf '%s\n' "$existing_volumes" | grep -Fxq linksense-telemetry; then
+      check_volume_ownership linksense-telemetry || die volume_invalid linksense-telemetry
+    fi
+  fi
   if [ "$EDITION" = full ]; then
     check_service_volume LINKSENSE_ELASTICSEARCH_VOLUME linksense-elasticsearch
     check_service_volume LINKSENSE_TOKENIZER_VOLUME linksense-tokenizer
@@ -1057,6 +1074,25 @@ load_volume_ownership() {
   backup_volume=$(read_key "$ENV_FILE" LINKSENSE_BACKUP_VOLUME) || die invalid_install "$ENV_FILE"
   [ "$user_data_volume" != "$backup_volume" ] || die invalid_install "$ENV_FILE"
   volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES) || die invalid_install "$STATE_FILE"
+  telemetry_volume=false
+  legacy_telemetry=false
+  if grep -Fxq '  telemetry-data:' "$INSTALL_DIR/compose.common.yml"; then
+    [ "$user_data_volume" != linksense-telemetry ] && [ "$backup_volume" != linksense-telemetry ] || die invalid_install "$ENV_FILE"
+    telemetry_volume=true
+    # The old installed upgrade script creates this volume via Compose without
+    # including it in the inventory or writing an installation ID.
+    case "$volumes" in
+      *,linksense-telemetry) ;;
+      *) volumes="$volumes,linksense-telemetry"; legacy_telemetry=true ;;
+    esac
+    if grep -q '^LINKSENSE_TELEMETRY_OWNER=' "$ENV_FILE"; then
+      telemetry_owner=$(read_key "$ENV_FILE" LINKSENSE_TELEMETRY_OWNER) || die invalid_install "$ENV_FILE"
+      if [ "$telemetry_owner" = legacy ]; then legacy_telemetry=true
+      elif [ "$telemetry_owner" != "$(host_installation_id "$installed_at")" ]; then die invalid_install "$ENV_FILE"
+      fi
+    elif [ "$legacy_telemetry" != true ]; then die invalid_install "$ENV_FILE"
+    fi
+  fi
   # Older installations may record custom user and backup names. Never guess a
   # role from one source alone, or pass arbitrary paths or mount options.
   case "$volumes" in *[!A-Za-z0-9_.,-]*) die invalid_install "$STATE_FILE" ;; esac
@@ -1081,6 +1117,7 @@ load_volume_ownership() {
 
 check_volume_ownership() {
   case "$1" in
+    linksense-telemetry) host_check_data_volume "$1" "$installed_at" "$legacy_telemetry" ;;
     "$user_data_volume") host_check_data_volume "$1" "$installed_at" "$legacy_common" user-data ;;
     "$backup_volume") host_check_data_volume "$1" "$installed_at" "$legacy_common" backups ;;
     linksense-elasticsearch|linksense-tokenizer) host_check_data_volume "$1" "$installed_at" "$legacy_full" ;;
@@ -1578,7 +1615,9 @@ prepare_uninstall() {
   # A verified downgrade retains its Full volume inventory, but not its removed network.
   common=linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups
   purge_volumes='linksense-postgres linksense-redis linksense-minio linksense-user-data'
-  case "$EDITION:$volumes" in
+  purge_inventory=$volumes
+  if [ "$telemetry_volume" = true ]; then purge_inventory=${volumes%,linksense-telemetry}; fi
+  case "$EDITION:$purge_inventory" in
     "core:$common") ;;
     *":$common,linksense-elasticsearch,linksense-tokenizer")
       purge_binding LINKSENSE_ELASTICSEARCH_VOLUME linksense-elasticsearch
@@ -1586,6 +1625,7 @@ prepare_uninstall() {
       purge_volumes="$purge_volumes linksense-elasticsearch linksense-tokenizer" ;;
     *) die invalid_install "$STATE_FILE" ;;
   esac
+  if [ "$telemetry_volume" = true ]; then purge_volumes="$purge_volumes linksense-telemetry"; fi
   purge_volumes="$purge_volumes linksense-backups"
 }
 

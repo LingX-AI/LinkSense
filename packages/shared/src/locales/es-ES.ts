@@ -501,6 +501,7 @@ export const auditMessages = {
     "self_registration_unavailable": "Autorregistro no disponible",
     "system_initialization_rejected": "Inicialización del sistema rechazada",
     "system_initialized": "Sistema inicializado",
+    "community_statistics_updated": "Configuración de estadísticas de la comunidad actualizada",
     "usage_exported": "Análisis de uso exportado",
     privacy_masking_settings_updated: "Reglas de protección personal actualizadas",
     conversation_share_revoked: "Enlace compartido de la tarea revocado",
