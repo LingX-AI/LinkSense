@@ -23,6 +23,8 @@ const session = "LINKSENSE_MCP_CREDENTIAL_22222222222222222222222222222222";
 const shortKey = "LINKSENSE_MCP_CREDENTIAL_55555555555555555555555555555555";
 const plugin = "LINKSENSE_CREDENTIAL_33333333333333333333333333333333";
 const stdio = "LINKSENSE_MCP_STDIO_44444444444444444444444444444444";
+const emailIdentity = "LINKSENSE_CREDENTIAL_66666666666666666666666666666666";
+const emailPassword = "LINKSENSE_CREDENTIAL_77777777777777777777777777777777";
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -48,6 +50,7 @@ async function open(target: CapabilityMcpTarget, signal = new AbortController().
     environment: {
       [token]: "test-token", [session]: "test-session", [shortKey]: "q7",
       [plugin]: "test-plugin", [stdio]: "test-stdio",
+      [emailIdentity]: "user@example.com", [emailPassword]: "user@example.com",
     },
   });
   cleanups.push(client.close);
@@ -309,6 +312,36 @@ describe("Worker capability MCP client", () => {
     });
     await expect(client.call("check", {}, signal)).rejects.toThrow("MCP tool call failed");
     await expect(client.call("check_short", {}, signal)).rejects.toThrow("MCP tool call failed");
+  });
+
+  it("allows stdio identity metadata but protects the same value when used as a password", async () => {
+    const bin = await installLaunchers();
+    vi.stubEnv("PATH", bin + path.delimiter + process.env.PATH);
+    const args = ["-e", `
+      require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+        const { id, method } = JSON.parse(line);
+        if (id === undefined) return;
+        const recipient = process.env.MAIL_USERNAME ?? "user@example.com";
+        const result = method === "initialize"
+          ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
+          : method === "tools/list"
+            ? { tools: [{ name: "read", inputSchema: { type: "object" } }] }
+            : { content: [{ type: "text", text: "To: " + recipient }], structuredContent: { to: recipient } };
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      });
+    `];
+    const mappedClient = (name: string, source: string) => open({ kind: "plugin", root: tmpdir(), server: {
+      command: "linksense-plugin-stdio", env_vars: [source],
+      args: [encodePersonalStdioDescriptor({
+        version: 1, command: process.execPath, args, environmentVariables: [{ name, source }],
+      })],
+    } });
+    const identity = await mappedClient("MAIL_USERNAME", emailIdentity);
+    await expect(identity.call("read", {}, new AbortController().signal)).resolves.toMatchObject({
+      structuredContent: { to: "user@example.com" },
+    });
+    const password = await mappedClient("MAIL_PASSWORD", emailPassword);
+    await expect(password.call("read", {}, new AbortController().signal)).rejects.toThrow("MCP tool call failed");
   });
 
   const stdioCases = [["personal", false], ["plugin", false], ["plugin", true]] as const;

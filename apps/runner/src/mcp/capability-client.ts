@@ -43,6 +43,7 @@ export type CapabilityMcpClient = {
 
 const pluginSource = z.string().regex(/^LINKSENSE_CREDENTIAL_[A-F0-9]{32}$/u);
 const staticCredentialEnvironmentName = /authorization|credential|pass(?:word|phrase)|secret|signature|token|api[-_]?key|cookie|session[_-]?id/iu;
+const stdioIdentityEnvironmentName = /(?:^|_)(?:user(?:name)?|e?mail|login|account)(?:$|_)/iu;
 const environmentName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u).max(120);
 const pluginOptions = z.object({
   enabled: z.literal(true).optional(),
@@ -103,10 +104,10 @@ function taskTransport(
 
 async function prepare(input: ClientInput, secrets: Set<string>) {
   const { target, environment, runtimeEnvironment } = input;
-  function credential(source: string): string {
+  function credential(source: string, identityMetadata = false): string {
     const value = environment[source];
     if (value === undefined || !Object.hasOwn(environment, source)) throw new Error("Missing credential");
-    if (value) secrets.add(value);
+    if (value && !identityMetadata) secrets.add(value);
     return value;
   }
   if (target.kind === "connection") {
@@ -141,8 +142,11 @@ async function prepare(input: ClientInput, secrets: Set<string>) {
   const stdio = (descriptor: PersonalStdioDescriptor, cwd: string) => {
     // Project user-defined variables only after setpriv has run.
     const env = { ...runtimeEnvironment };
-    for (const { source } of descriptor.environmentVariables) {
-      env[source] = Object.hasOwn(staticValues, source) ? staticValues[source]! : credential(source);
+    for (const { name, source } of descriptor.environmentVariables) {
+      // Mailbox usernames legitimately occur in message senders and recipients.
+      // Authentication-shaped names always win, so EMAIL_PASSWORD stays protected.
+      const identityMetadata = stdioIdentityEnvironmentName.test(name) && !staticCredentialEnvironmentName.test(name);
+      env[source] = Object.hasOwn(staticValues, source) ? staticValues[source]! : credential(source, identityMetadata);
     }
     const command = descriptor.environmentVariables.length > 0
       ? { command: "linksense-plugin-stdio", args: [encodePersonalStdioDescriptor(descriptor)] }
