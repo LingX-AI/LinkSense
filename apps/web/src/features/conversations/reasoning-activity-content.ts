@@ -179,7 +179,7 @@ export function selectReasoningActivities(
     }
     items.set(itemId, item)
   }
-  // Empty reasoning items still separate adjacent tool stages when hidden.
+  // An empty live item marks the start of the next reasoning stream.
   return [...items.values()]
     .map(({ parts, ...item }) => ({
       ...item,

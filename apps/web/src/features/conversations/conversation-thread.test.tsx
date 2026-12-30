@@ -5024,7 +5024,8 @@ describe("conversation turn responses", () => {
         <ConversationThread conversation={running} onDownload={vi.fn()} />
       )
       expect(screen.queryByText("再运行测试")).toBeNull()
-      expect(screen.getAllByText("运行了一个命令")).toHaveLength(2)
+      expect(screen.getByText("已运行 2 条命令")).toBeVisible()
+      expect(screen.getByText("pnpm list")).toBeVisible()
       expect(screen.getByText("pnpm test")).toBeVisible()
       rerender(
         <ConversationThread
@@ -5049,7 +5050,7 @@ describe("conversation turn responses", () => {
     }
   )
 
-  it("groups only calls from the same model step even without visible reasoning", () => {
+  it("groups adjacent calls across steps and keeps a failure next to its command", () => {
     const turn = {
       ...completedConversation.turns![0]!,
       status: "running" as const,
@@ -5069,7 +5070,7 @@ describe("conversation turn responses", () => {
               action: "working_in_workspace",
               tool_activity: "command",
               ...(offset
-                ? { tool_outcome: "completed" }
+                ? { tool_outcome: index === 1 ? "failed" : "completed" }
                 : {
                     tool_step: step,
                     tool_preview: {
@@ -5096,13 +5097,115 @@ describe("conversation turn responses", () => {
         onDownload={vi.fn()}
       />
     )
-    expect(screen.getByText("已运行 2 条命令")).toBeVisible()
+    expect(screen.queryByText("运行了一个命令")).toBeNull()
     fireEvent.click(
-      screen.getByRole("button", { name: "展开“运行了一个命令”的详情" })
+      screen.getByRole("button", { name: "展开“已运行 3 条命令”的详情" })
     )
-    expect(screen.getByText("echo 2")).toBeVisible()
-    expect(screen.queryByText("echo 0")).toBeNull()
+    const rows = within(
+      screen.getByTestId("turn-summary-turn-1")
+    ).getAllByRole("listitem")
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveTextContent("echo 0")
+    expect(rows[1]).toHaveTextContent(/失败.*echo 1/)
+    expect(rows[2]).toHaveTextContent("echo 2")
     expect(screen.getByText("正在思考")).toBeVisible()
+  })
+
+  it.each(["live", "history"])(
+    "includes a named integration in the adjacent %s tool summary",
+    async (source) => {
+      const event = {
+        id: "used-integration",
+        type: "conversation.capability.used",
+        turn_id: "turn-1",
+        sequence_no: 1,
+        created_at: "2026-07-11T08:00:01.000Z",
+        payload: { capability_type: "plugin", name: "Video Understanding" },
+      }
+      const activities =
+        source === "live"
+          ? [mapLegacyConversationActivity(event, event.id)]
+          : conversationDetailSchema.parse({
+              conversation: completedConversation,
+              activities: [{ ...event, capability_name: event.payload.name }],
+            }).activities
+      render(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            activities,
+            events: [2, 3].map((sequence) =>
+              nativeLifecycleEvent({
+                id: "command-event-" + sequence,
+                itemId: "command-" + sequence,
+                sequence,
+                method: "item/completed",
+                status: "completed",
+                command: "echo " + sequence,
+              })
+            ),
+          }}
+          defaultActivityOpen
+          onDownload={vi.fn()}
+        />
+      )
+      const summary = screen.getByTestId("turn-summary-turn-1")
+      expect(summary.querySelectorAll(".activity-item")).toHaveLength(1)
+      await userEvent.click(
+        within(summary).getByText("已使用 Video Understanding 已运行 2 条命令")
+      )
+      expect(summary).toHaveTextContent(/Video Understanding.*echo 2.*echo 3/)
+    }
+  )
+
+  it("counts adjacent image views in a separate disclosure between command groups after reload", async () => {
+    const command = (sequence: number) =>
+      nativeLifecycleEvent({
+        id: "command-event-" + sequence,
+        itemId: "command-" + sequence,
+        sequence,
+        method: "item/completed",
+        status: "completed",
+        command: "echo " + sequence,
+      })
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          events: [
+            command(1),
+            command(2),
+            ...[3, 4].map((sequence) =>
+              nativeItemLifecycleEvent({
+                id: "image-event-" + sequence,
+                sequence,
+                method: "item/completed",
+                item: {
+                  id: "image-" + sequence,
+                  type: "imageView",
+                  path: "$WORKSPACE/page-" + sequence + ".png",
+                },
+              })
+            ),
+            command(5),
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    await userEvent.click(screen.getByRole("button", { name: "展开中间过程" }))
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    expect(summary).toHaveTextContent(
+      /已运行 2 条命令.*已查看 2 张图像.*运行了一个命令/
+    )
+    await userEvent.click(
+      within(summary).getByRole("button", {
+        name: "展开“已查看 2 张图像”的详情",
+      })
+    )
+    expect(summary).not.toHaveTextContent(/路径|page-[34]\.png/)
+    expect(summary).toHaveTextContent("图片暂不可用")
+    expect(summary).not.toHaveTextContent("echo")
   })
 
   it("shows only the active command while the 21-call group retains prior results and stays expandable", async () => {
@@ -6724,7 +6827,7 @@ describe("conversation turn responses", () => {
     )
   })
 
-  it("keeps both adjoining tools independently expandable when reasoning is hidden", () => {
+  it("groups both adjoining tools outside the thinking row when reasoning is hidden", () => {
     const turn = {
       ...completedConversation.turns![0]!,
       status: "running" as const,
@@ -6766,13 +6869,12 @@ describe("conversation turn responses", () => {
         onDownload={vi.fn()}
       />
     )
-    const commands = screen.getAllByRole("button", {
-      name: "展开“运行了一个命令”的详情",
+    const commands = screen.getByRole("button", {
+      name: "展开“已运行 2 条命令”的详情",
     })
-    expect(commands).toHaveLength(2)
-    fireEvent.click(commands[1]!)
+    fireEvent.click(commands)
     expect(screen.getByText("pnpm current-stage")).toBeVisible()
-    expect(screen.queryByText("pnpm old-stage")).toBeNull()
+    expect(screen.getByText("pnpm old-stage")).toBeVisible()
     expect(
       container.querySelector(
         ".turn-thinking-activity .native-activity-details"
