@@ -1,32 +1,34 @@
-# 工程脚本
+# Engineering scripts
 
-从仓库根目录运行 [package.json](../package.json) 中的命令。日常开发用 `pnpm dev`，停止开发环境用 `pnpm dev:stop`。直接调用脚本时，按下表查找原文件名。
+English | [简体中文](./README.zh-CN.md)
 
-| 目录 | 用途 |
+From the repository root, run `pnpm dev` to start the development environment and `pnpm dev:stop` to stop it. See [package.json](../package.json) for other commands. To run a script directly, find its directory below.
+
+| Directory | Purpose |
 | --- | --- |
-| [dev](dev/) | 开发环境、启动和停止进程、热更新、Web 格式化 |
-| [installer](installer/) | 安装包组装、终端管理器、跨平台测试和安装升级验收 |
-| [deployment](deployment/) | Compose、生产部署控制、服务和任务生命周期检查 |
-| [images](images/) | 镜像基线、构建缓存、依赖补丁和构建产物校验 |
-| [release](release/) | 版本清单、镜像合并与发布、镜像同步和源码快照 |
-| [agents](agents/) | Agent 包构建、分发、运行时历史兼容验证 |
-| [runtime](runtime/) | Worker 隔离、Codex、插件与会话测试 |
-| [benchmarks](benchmarks/) | 响应延迟、知识库负载和启动缓存测量 |
-| [database](database/) | 数据库迁移测试和应用环境转换 |
-| [security](security/) | 密钥检测、依赖审计和镜像安全策略 |
-| [repository](repository/) | 仓库结构、贡献者、许可证、README 和 CI 检查 |
-| [fixtures](fixtures/) | 测试模型、测试服务和旧版解析器 |
+| [dev](dev/) | Development setup, process management, hot reload, and web formatting |
+| [installer](installer/) | Installer packaging, terminal manager, cross-platform tests, and installation and upgrade checks |
+| [deployment](deployment/) | Compose, production deployment controls, and service and task lifecycle checks |
+| [images](images/) | Image baselines, build caches, dependency patches, and build artifact checks |
+| [release](release/) | Release manifests, image assembly, publishing, mirroring, and source snapshots |
+| [agents](agents/) | Agent package builds, distribution, and compatibility with earlier runtime versions |
+| [runtime](runtime/) | Worker isolation, Codex, plugin, and session tests |
+| [benchmarks](benchmarks/) | Response latency, knowledge base load, and startup cache measurements |
+| [database](database/) | Database migration tests and application environment conversion |
+| [security](security/) | Secret scanning, dependency audits, and image security policies |
+| [repository](repository/) | Repository layout, contributors, licenses, README files, and CI checks |
+| [fixtures](fixtures/) | Test models, test services, and legacy parsers |
 
-## 运行测试
+## Running tests
 
-首次运行部署测试前，执行 `pnpm --filter '@linksense/ai-adapter...' build`。部分用例还需要 Docker CLI、Compose 和 Buildx。
+Before running deployment tests for the first time, run `pnpm --filter '@linksense/ai-adapter...' build`. Some tests also require the Docker CLI, Compose, and Buildx.
 
-- `pnpm test:deployment` 递归执行本目录的 `*.test.mjs`。单独验证对话测试模型可用 `node --test scripts/release-installation-smoke.test.mjs`。
-- `uv run --no-project python -m unittest discover -s scripts/images -p 'test_patch_*.py'` 运行镜像补丁测试。
-- 完整安装升级验收会启动容器、写入安装状态并重启服务。只在可丢弃的隔离环境中按[发版指南](../.github/RELEASING.md)执行。
+- `pnpm test:deployment` runs all `*.test.mjs` files in this directory and its subdirectories. To test the conversation model fixture separately, run `node --test scripts/release-installation-smoke.test.mjs`.
+- `uv run --no-project python -m unittest discover -s scripts/images -p 'test_patch_*.py'` runs the image patch tests.
+- Full installation and upgrade checks start containers, write installation state, and restart services. Run them only in an isolated, disposable environment following the [release guide](../.github/RELEASING.md).
 
-## 放置新脚本
+## Adding scripts
 
-按用途选择子目录，把测试放在同一功能目录。新增安装平台测试时，同步检查[平台测试清单](installer/installer-platform-tests.mjs)和[工作流触发路径](../.github/workflows/installer-platforms.yml)。
+Choose a directory by purpose and keep related tests alongside the script. When adding installer platform tests, check both the [platform test list](installer/installer-platform-tests.mjs) and the [workflow path filters](../.github/workflows/installer-platforms.yml).
 
-顶层保留跨版本发版入口与构建时使用的固定路径。[发版工作流](../.github/workflows/release.yml)可以检出早于当前工作流的源码。[镜像基线](../deploy/baselines/tools/baseline-images.mjs)还会校验部分脚本及 `deploy/runtime` 的路径和内容，其中的字体说明直接引用 `worker-fonts.test.mjs`。移动这些文件前需同步验证历史版本发版流程和基线指纹。
+Some release and build scripts need stable paths at the top level. The [release workflow](../.github/workflows/release.yml) can check out source revisions that predate the workflow. The [image baseline](../deploy/baselines/tools/baseline-images.mjs) checks the paths and contents of selected scripts and `deploy/runtime`, where the font guide references `worker-fonts.test.mjs` directly. Before moving these files, verify that releases from older revisions still work and that the baseline fingerprint remains valid.
