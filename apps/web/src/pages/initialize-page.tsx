@@ -321,14 +321,11 @@ export function InitializePage() {
                 <Checkbox
                   className="mt-0.5"
                   name="telemetry_opt_in"
-                  aria-describedby="telemetry-description"
+                  defaultChecked
                   disabled={mutation.isPending}
                 />
                 {t("telemetry.optIn")}
               </Label>
-              <p id="telemetry-description" className="form-hint">
-                {t("telemetry.description")}
-              </p>
               <TelemetryDetails />
             </div>
           )}

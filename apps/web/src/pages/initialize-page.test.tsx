@@ -77,16 +77,20 @@ describe("InitializePage", () => {
   })
 
   it.each([...supportedLocales, "de-DE"] as const)(
-    "localizes the unchecked choice and explicit public links in %s",
+    "shows the preselected choice and public links without a field preview in %s",
     async (locale) => {
       await i18n.changeLanguage(locale)
       renderPage(undefined, true)
       const selected = locale === "de-DE" ? "zh-CN" : locale
       const labels = telemetryMessages[selected]
       const language = selected === "zh-CN" ? "zh" : "en"
+      const choice = screen.getByRole("checkbox", { name: labels.optIn })
+      expect(choice).toBeChecked()
+      expect(screen.queryByText(/linksense\.org/i)).not.toBeInTheDocument()
       expect(
-        screen.getByRole("checkbox", { name: labels.optIn })
-      ).not.toBeChecked()
+        screen.queryByRole("button", { name: labels.preview })
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText(labels.id)).not.toBeInTheDocument()
       for (const page of ["method", "privacy"] as const) {
         const link = screen.getByRole("link", { name: labels[page] })
         expect(link).toHaveAttribute("rel", "noopener noreferrer")
@@ -104,7 +108,7 @@ describe("InitializePage", () => {
     [true, false],
     [true, true],
   ] as const)(
-    "submits the explicit choice only when supported (capability %s, opt-in %s)",
+    "submits the current choice only when supported (capability %s, enabled %s)",
     async (available, optIn) => {
       const request = vi.fn<typeof fetch>(async () =>
         json({ success: false, error_code: "VALIDATION_ERROR" }, 400)
@@ -114,22 +118,10 @@ describe("InitializePage", () => {
       renderPage(undefined, available)
       const checkbox = screen.queryByRole("checkbox")
       if (available) {
-        expect(checkbox).toHaveAccessibleName(
-          "帮助我们了解 LinkSense 的部署情况"
-        )
-        expect(checkbox).not.toBeChecked()
-        await interaction.click(
-          screen.getByRole("button", { name: "查看发送内容" })
-        )
-        expect(screen.getByText("随机实例标识")).toBeVisible()
-        expect(
-          screen.getByRole("link", { name: "了解统计机制" })
-        ).toHaveAttribute(
-          "href",
-          "https://linksense.org/stats/?lang=zh&page=method"
-        )
+        expect(checkbox).toHaveAccessibleName("参与 LinkSense 社区统计（可选）")
+        expect(checkbox).toBeChecked()
+        if (!optIn) await interaction.click(screen.getByRole("checkbox"))
         expect(request).not.toHaveBeenCalled()
-        if (optIn) await interaction.click(screen.getByRole("checkbox"))
       } else {
         expect(checkbox).toBeNull()
       }
@@ -140,8 +132,12 @@ describe("InitializePage", () => {
       await screen.findByRole("alert")
       expect(request).toHaveBeenCalledTimes(1)
       const submitted = JSON.parse(String(request.mock.calls[0]?.[1]?.body))
-      if (available) expect(submitted.telemetry_opt_in).toBe(optIn)
-      else expect(submitted).not.toHaveProperty("telemetry_opt_in")
+      if (available) {
+        expect(submitted.telemetry_opt_in).toBe(optIn)
+        expect(checkbox).toHaveAttribute("aria-checked", String(optIn))
+      } else {
+        expect(submitted).not.toHaveProperty("telemetry_opt_in")
+      }
     }
   )
 

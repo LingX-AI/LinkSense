@@ -1,13 +1,13 @@
 export const telemetryMessages = {
   "zh-CN": {
     title: "隐私与统计",
-    optIn: "帮助我们了解 LinkSense 的部署情况",
+    optIn: "参与 LinkSense 社区统计（可选）",
     invitation: "一起了解 LinkSense 的社区规模",
     description:
       "自愿分享随机生成的实例标识、版本、部署类型和运行环境，帮助社区了解 LinkSense 的使用规模。开启后约每 24 小时发送一次，不含账号、对话、文件、模型配置或地理位置。可随时在系统设置中关闭。",
     preview: "查看发送内容",
     id: "随机实例标识",
-    generated: "首次同意后生成",
+    generated: "首次启用统计时生成",
     version: "软件版本",
     edition: "部署类型",
     arch: "运行架构",
@@ -37,13 +37,13 @@ export const telemetryMessages = {
   },
   "en-US": {
     title: "Privacy and statistics",
-    optIn: "Help us understand how LinkSense is deployed",
+    optIn: "Share LinkSense deployment statistics (optional)",
     invitation: "Help measure the LinkSense community",
     description:
       "You can share a deployment ID, version, edition and runtime details to help measure LinkSense adoption. Reports go out about every 24 hours and exclude accounts, chats, files, model settings and location. Turn them off anytime in system settings.",
     preview: "Review shared fields",
     id: "Random deployment ID",
-    generated: "Generated after first consent",
+    generated: "Generated when statistics are first enabled",
     version: "Software version",
     edition: "Edition",
     arch: "Runtime architecture",
@@ -75,13 +75,13 @@ export const telemetryMessages = {
   },
   "es-ES": {
     title: "Privacidad y estadísticas",
-    optIn: "Ayúdanos a conocer las instalaciones de LinkSense",
+    optIn: "Compartir estadísticas de despliegue de LinkSense (opcional)",
     invitation: "Ayúdanos a medir el tamaño de la comunidad de LinkSense",
     description:
       "Puedes compartir el identificador de la instancia, la versión, la edición y el entorno de ejecución para conocer el alcance de LinkSense. Los informes se envían cada 24 horas aproximadamente. Excluyen cuentas, chats, archivos, configuración de modelos y ubicación. Puedes desactivarlos en los ajustes del sistema en cualquier momento.",
     preview: "Ver los datos que se envían",
     id: "Identificador aleatorio de instancia",
-    generated: "Se genera al dar tu consentimiento por primera vez",
+    generated: "Se genera al activar las estadísticas por primera vez",
     version: "Versión del software",
     edition: "Edición",
     arch: "Arquitectura de ejecución",
@@ -115,13 +115,13 @@ export const telemetryMessages = {
   },
   "pt-BR": {
     title: "Privacidade e estatísticas",
-    optIn: "Ajude a entender como o LinkSense é implantado",
+    optIn: "Compartilhar estatísticas de implantação do LinkSense (opcional)",
     invitation: "Ajude a medir o tamanho da comunidade do LinkSense",
     description:
       "Você pode compartilhar o ID da instância, a versão, a edição e o ambiente de execução para ajudar a medir a adoção do LinkSense. Os relatórios são enviados a cada 24 horas, aproximadamente. Não incluem contas, conversas, arquivos, configurações de modelos ou localização. Desative a qualquer momento nas configurações do sistema.",
     preview: "Ver dados enviados",
     id: "ID aleatório da instância",
-    generated: "Gerado após o primeiro consentimento",
+    generated: "Gerado ao ativar as estatísticas pela primeira vez",
     version: "Versão do software",
     edition: "Edição",
     arch: "Arquitetura de execução",
@@ -156,13 +156,13 @@ export const telemetryMessages = {
   },
   "fr-FR": {
     title: "Confidentialité et statistiques",
-    optIn: "Aidez-nous à comprendre les déploiements de LinkSense",
+    optIn: "Partager les statistiques de déploiement de LinkSense (facultatif)",
     invitation: "Aidez-nous à mesurer la taille de la communauté LinkSense",
     description:
       "Vous pouvez partager l’identifiant de l’instance, la version, l’édition et l’environnement d’exécution pour mesurer l’adoption de LinkSense. Les rapports sont envoyés environ toutes les 24 heures. Ils excluent les comptes, les conversations, les fichiers, les paramètres des modèles et la localisation. Désactivez-les à tout moment dans les paramètres système.",
     preview: "Voir les données envoyées",
     id: "Identifiant aléatoire de l’instance",
-    generated: "Généré après le premier consentement",
+    generated: "Généré à la première activation des statistiques",
     version: "Version du logiciel",
     edition: "Édition",
     arch: "Architecture d’exécution",
@@ -197,13 +197,13 @@ export const telemetryMessages = {
   },
   "ja-JP": {
     title: "プライバシーと統計",
-    optIn: "LinkSense の導入状況の把握にご協力ください",
+    optIn: "LinkSense の導入統計を共有する（任意）",
     invitation: "LinkSense コミュニティの規模を把握するために",
     description:
       "ご希望の場合、インスタンス ID、バージョン、エディション、実行環境を共有して LinkSense の導入状況の把握にご協力いただけます。約 24 時間ごとに送信し、アカウント、会話、ファイル、モデル設定、位置情報は含めません。システム設定でいつでも停止できます。",
     preview: "送信内容を確認",
     id: "ランダムなインスタンス ID",
-    generated: "初回の同意後に生成",
+    generated: "統計を初めて有効にしたときに生成",
     version: "ソフトウェアのバージョン",
     edition: "エディション",
     arch: "実行アーキテクチャ",
