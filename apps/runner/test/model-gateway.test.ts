@@ -1,3 +1,4 @@
+import { defaultProtectionPolicy } from "@linksense/shared";
 import {
   createServer,
   request as requestHttp,
@@ -29,6 +30,14 @@ import { noisePng } from "./fixtures/model-image.js";
 type JsonObject = Record<string, unknown>;
 
 const closers: Array<() => Promise<void>> = [];
+const protectedLease = {
+  privacyMasking: {
+    organization: defaultProtectionPolicy, policy_revision: 1,
+    revision: 1, placeholder_key: "b".repeat(64),
+    secrets: true, personal: false, words: [], words_any_case: true, words_whole: true,
+    kinds: {}, actions: {}, allow: [],
+  },
+};
 const leaseMetering = {
   ownerId: "10000000-0000-4000-8000-000000000001",
   pricing: {
@@ -60,7 +69,7 @@ describe("ModelGateway", () => {
       Response.json({ id: "fixture", status: "completed", output: [] }));
     const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay });
     const lease = gateway.issueLease({
-      ...leaseMetering, conversationId: projection, revision: 1, upstreamBaseUrl: "https://cloud.example.test/v1",
+      ...leaseMetering, ...protectedLease, conversationId: projection, revision: 1, upstreamBaseUrl: "https://cloud.example.test/v1",
       apiKey: "cloud-key", protocolMode: "native_responses", model: "cloud-a",
     });
     lease.setTurnCorrelation({ turnId: projection, codexTurnId: "native", modelTransitionNonce: null });
@@ -83,7 +92,7 @@ describe("ModelGateway", () => {
       model: "local-a", input: [cloudCall, toolResult], reasoning: { effort: "medium" },
     });
     expect(relay.mock.calls.map(([, request]) => request.kind)).toEqual([
-      "transport", "inspect", "inspect", "selection",
+      "inspect", "inspect", "selection",
     ]);
   });
 
@@ -94,7 +103,7 @@ describe("ModelGateway", () => {
       .mockResolvedValueOnce({ action: "blocked" });
     const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay });
     const lease = gateway.issueLease({
-      ...leaseMetering, conversationId: "privacy-fixture", revision: 1, upstreamBaseUrl: "https://cloud.example.test/v1",
+      ...leaseMetering, ...protectedLease, conversationId: "privacy-fixture", revision: 1, upstreamBaseUrl: "https://cloud.example.test/v1",
       apiKey: "cloud-key", protocolMode: "native_responses", model: "cloud-a",
     });
     const request = { model: "cloud-a", input: "fixture" };
@@ -127,7 +136,7 @@ describe("ModelGateway", () => {
       Response.json({ id: "local-vision", status: "completed", output: [] }));
     const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay });
     const lease = gateway.issueLease({
-      ...leaseMetering, conversationId: "local-vision", revision: 1,
+      ...leaseMetering, ...protectedLease, conversationId: "local-vision", revision: 1,
       upstreamBaseUrl: "https://cloud.example.test/v1", apiKey: "cloud-key",
       protocolMode: "native_responses", model: "cloud-a", supportsImageInput: original,
     });
@@ -136,17 +145,20 @@ describe("ModelGateway", () => {
       model: "cloud-a", input: [{ role: "user", content: [image] }],
     });
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(forwardsImage ? 200 : 422);
     await response.text();
     expect(relay).toHaveBeenCalledWith(
       leaseMetering.ownerId, expect.objectContaining({ kind: "inspect", context: null }), expect.any(AbortSignal),
     );
+    if (!forwardsImage) {
+      expect(upstream).not.toHaveBeenCalled();
+      return;
+    }
     expect(upstream).toHaveBeenCalledTimes(1);
     const [target, forwarded] = upstream.mock.calls[0] ?? [];
     expect(String(target)).toBe("http://local.example.test/v1/responses");
-    const expected = forwardsImage ? image : { type: "input_text", text: modelImageOmittedPlaceholder };
     expect(JSON.parse(String(forwarded?.body))).toMatchObject({
-      model: "local-a", input: [{ role: "user", content: [expected] }],
+      model: "local-a", input: [{ role: "user", content: [image] }],
     });
   });
 
@@ -178,7 +190,7 @@ describe("ModelGateway", () => {
     );
     const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay });
     const lease = gateway.issueLease({
-      ...leaseMetering, conversationId: "local-switch", revision: 1,
+      ...leaseMetering, ...protectedLease, conversationId: "local-switch", revision: 1,
       upstreamBaseUrl: "https://cloud.example.test/v1", apiKey: "cloud-key",
       protocolMode: "native_responses", model: "cloud-a",
     });
@@ -663,7 +675,7 @@ describe("ModelGateway", () => {
       }),
     });
     const lease = gateway.issueLease({
-      ...leaseMetering, conversationId: "text-harness", revision: 1,
+      ...leaseMetering, ...protectedLease, conversationId: "text-harness", revision: 1,
       upstreamBaseUrl: "https://cloud.example.test/v1", apiKey: "provider-key",
       protocolMode: "native_responses", model: "model-a", toolPolicy: "none",
       onHarnessUsage: async (capture) => { captures.push(capture); },
@@ -813,13 +825,14 @@ describe("ModelGateway", () => {
       });
       const captures: RunnerHarnessUsage[] = [];
       const onMemoryUsage = vi.fn(async () => {});
-      const gateway = await startGateway({ onMemoryUsage });
+      const gateway = await startGateway({ onMemoryUsage, sensitiveDataRelay: async () => ({ action: "forward" }) });
       const lease = gateway.issueLease({
         ...leaseMetering, conversationId: `text-harness-masking-${stream}`, revision: 1,
         upstreamBaseUrl: `${upstream.baseUrl}/v1`, apiKey: "provider-key",
         protocolMode: "native_responses", model: "model-a", toolPolicy: "none",
         onHarnessUsage: async (capture) => { captures.push(capture); },
         privacyMasking: {
+          organization: defaultProtectionPolicy, policy_revision: 1,
           revision: 1, secrets: true, personal: false, kinds: {}, words: [privateWord],
           words_any_case: true, words_whole: true, actions: {}, allow: [],
           placeholder_key: "d".repeat(64),

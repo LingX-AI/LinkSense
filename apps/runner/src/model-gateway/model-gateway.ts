@@ -38,7 +38,8 @@ import type {
   ModelTokenPricing,
   LocalModelUsage,
   PrivacyMaskingHint,
-  PrivacyMaskingRuntime,
+  TaskProtectionRuntime,
+  ProtectionDecision,
   RunnerHarnessUsage,
   RunnerMemoryUsageCapture,
   RunnerPrivacyMaskingCapture,
@@ -58,6 +59,7 @@ import {
   modelTransitionCompactionFromTurnMetadata,
   nativeProviderSpendLimitCode,
   omitUnsupportedModelImages,
+  usesRuleEngine,
   type ModelTransitionCompactionAuthorization,
 } from "@linksense/shared";
 
@@ -240,7 +242,7 @@ export type ModelGatewayLeaseInput = {
   supportsImageInput?: boolean | undefined;
   memoryExtraction?: MemoryExtractionRuntime;
   /** Present only while the owner's privacy masking is enabled. */
-  privacyMasking?: PrivacyMaskingRuntime;
+  privacyMasking?: TaskProtectionRuntime;
 };
 
 export type ModelGatewayTransitionSource = Omit<
@@ -344,6 +346,7 @@ type ModelGatewayRequestContext = {
   tokenEstimate?: ModelTokenEstimate;
   modelInfo?: { model: string; harness: string; contextWindow: number | null };
   localSensitiveDataRoute?: boolean;
+  protectionOutcome?: ProtectionDecision["outcome"];
   latency?: UpstreamLatency;
   upstreamStreaming?: boolean;
   requestId: string;
@@ -530,7 +533,8 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (!this.listeningBaseUrl || this.closing) {
       throw new Error("model gateway is unavailable");
     }
-    const masker = input.privacyMasking ? new PrivacyMasker(input.privacyMasking) : null;
+    const masker = input.privacyMasking && "placeholder_key" in input.privacyMasking
+      ? new PrivacyMasker(input.privacyMasking) : null;
     const token = randomBytes(32).toString("base64url");
     const turnCorrelation: StoredLease["turnCorrelation"] = { current: null };
     const transitionSource: StoredLease["transitionSource"] = {
@@ -1545,6 +1549,8 @@ export class ModelGateway implements ModelGatewayRuntime {
     response.once("close", abortOnResponse);
     const abortOnRelease = () => upstreamAbort.abort("lease_released");
     lease.claudeLifetime?.signal.addEventListener("abort", abortOnRelease);
+    let maskingHits: MaskRequestHit[] = [];
+    let protectedModel: string | undefined;
     try {
       const raw = await readJsonRequest(request, this.incomingRequestBodyLimit);
       upstreamAbort.controller.signal.throwIfAborted();
@@ -1626,10 +1632,13 @@ export class ModelGateway implements ModelGatewayRuntime {
         return;
       }
       const masker = this.privacyMaskers.get(token) ?? null;
-      if (authorizedLease.privacyMasking && !masker) {
-        throw new GatewayHttpError(503, "privacy_masking_unavailable");
+      const policy = lease.privacyMasking;
+      if (policy && !("pinned" in policy)) {
+        protectedModel = authorizedLease.model;
+        if (!masker && usesRuleEngine(policy.organization.mode)) {
+          throw new GatewayHttpError(503, "privacy_masking_unavailable");
+        }
       }
-      let maskingHits: MaskRequestHit[] = [];
       if (masker) {
         const began = performance.now();
         try {
@@ -1654,8 +1663,9 @@ export class ModelGateway implements ModelGatewayRuntime {
           throw new GatewayHttpError(503, "privacy_masking_unavailable");
         }
       }
-      if (this.options.sensitiveDataRelay) {
+      if (policy) {
         try {
+          if (!this.options.sensitiveDataRelay) throw new SensitiveDataRequestBlocked();
           const auxiliary = context.memoryOperation !== null || authorizedLease !== lease;
           const routed = await resolveSensitiveDataRequest(
             this.options.sensitiveDataRelay,
@@ -1669,6 +1679,8 @@ export class ModelGateway implements ModelGatewayRuntime {
               model: authorizedLease.model,
               baseUrl: authorizedLease.upstreamBaseUrl,
               auxiliary,
+              policy,
+              localOnly: maskingHits.some((hit) => hit.action === "local"),
             },
             body,
             upstreamAbort.controller.signal,
@@ -1682,6 +1694,7 @@ export class ModelGateway implements ModelGatewayRuntime {
           }
           if (routed.local) {
             context.localSensitiveDataRoute = true;
+            if (protectedModel) protectedModel = routed.local.model;
             authorizedLease = {
               ...authorizedLease,
               model: routed.local.model,
@@ -1708,7 +1721,6 @@ export class ModelGateway implements ModelGatewayRuntime {
         context,
       );
       if (masker) {
-        this.reportPrivacyMasking(maskingHits, authorizedLease, context);
         if (authorizedLease.protocolMode !== "chat_completions_bridge") {
           body = withPlaceholderNote(body);
         }
@@ -1784,6 +1796,9 @@ export class ModelGateway implements ModelGatewayRuntime {
       }
       throw failure;
     } finally {
+      if (protectedModel) {
+        this.reportPrivacyMasking(maskingHits, { ...lease, model: protectedModel }, context);
+      }
       lease.claudeLifetime?.signal.removeEventListener("abort", abortOnRelease);
       request.off("aborted", abortOnRequest);
       response.off("close", abortOnResponse);
@@ -1908,12 +1923,14 @@ export class ModelGateway implements ModelGatewayRuntime {
   }
 
   private async requiresGuardedHttp(lease: StoredLease, signal: AbortSignal): Promise<boolean> {
-    if (!this.options.sensitiveDataRelay) return false;
+    // Active turns carry an authorized policy snapshot. Unbound sockets
+    // (prewarm / between turns) have no such fence and must recheck before reuse.
+    if (lease.turnCorrelation.current || !this.options.sensitiveDataRelay) return false;
     const result = await this.options.sensitiveDataRelay(lease.ownerId, {
       kind: "transport",
       conversation_id: lease.conversationId,
       execution_model: lease.model,
-      turn_id: lease.turnCorrelation.current?.turnId ?? null,
+      turn_id: null,
     }, signal);
     return result.action !== "forward";
   }
@@ -2432,6 +2449,7 @@ export class ModelGateway implements ModelGatewayRuntime {
           throw new GatewayHttpError(413, "request_body_too_large");
         }
         const init = { ...requestInit, body: serialized };
+        context.protectionOutcome = "unknown";
         if (this.options.fetch) return this.options.fetch(input, init);
         return await undiciFetch(input instanceof Request ? input.url : input, {
           ...init,
@@ -2440,6 +2458,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       };
       const transport = createModelProviderFetch(baseUrl, fetcher);
       const upstream = await transport(endpointUrl(baseUrl, endpoint), requestInit);
+      context.protectionOutcome = upstream.ok ? "accepted" : "rejected";
       context.upstreamStreaming = isEventStream(upstream.headers.get("content-type"));
       latency.mark("upstream_headers");
       if (!upstream.ok || !upstream.body) return upstream;
@@ -2778,7 +2797,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     hits: readonly MaskRequestHit[],
     lease: Pick<
       ModelGatewayLeaseInput,
-      "ownerId" | "conversationId" | "model"
+      "ownerId" | "conversationId" | "model" | "privacyMasking"
     >,
     context: ModelGatewayRequestContext,
   ): void {
@@ -2787,8 +2806,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     const hintsByShape = new Map<string, PrivacyMaskingHint>();
     let maskedCount = 0;
     for (const hit of hits) {
-      if (hit.action !== "mask") continue;
-      maskedCount += 1;
+      if (hit.action === "mask") maskedCount += 1;
       kinds[hit.kind] = Number(kinds[hit.kind] ?? 0) + 1;
       const key = `${hit.kind}\u0000${hit.length}\u0000${hit.location}`;
       const hint = hintsByShape.get(key);
@@ -2802,7 +2820,11 @@ export class ModelGateway implements ModelGatewayRuntime {
         });
       }
     }
-    if (maskedCount === 0) return;
+    const policy = lease.privacyMasking;
+    if (!policy) return;
+    const outcome = context.protectionOutcome ?? "not_sent";
+    const action = outcome === "not_sent" ? "blocked" : context.localSensitiveDataRoute ? "local"
+      : maskedCount ? "mask" : hits.length ? "warn" : "forward";
     const hints = [...hintsByShape.values()]
       .sort(
         (left, right) =>
@@ -2822,6 +2844,10 @@ export class ModelGateway implements ModelGatewayRuntime {
       model: lease.model,
       kinds,
       masked_count: maskedCount,
+      decision: {
+        revision: policy.policy_revision, source: "model", action, outcome,
+        ...("placeholder_key" in policy && { personal_revision: policy.revision }),
+      },
       hints,
       observed_at: new Date(context.startedAt).toISOString(),
     };
@@ -2829,7 +2855,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       .then(() => this.options.onPrivacyMasking?.(capture))
       .catch((error: unknown) => {
         this.options.logger.warn(
-          { err: error, requestId: capture.request_id },
+          { errorClass: error instanceof Error ? error.name : "unknown", requestId: capture.request_id },
           "privacy masking report failed",
         );
       });

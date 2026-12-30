@@ -997,6 +997,7 @@ export class DurableTurnController {
           readableAttachmentPathsFingerprint: attachmentPathsFingerprint(preparedTurn.readableAttachmentPaths),
           model: body.model,
           modelProviderRevision: body.modelProvider.revision,
+          protectionRevision: body.modelProvider.privacyMasking?.policy_revision,
           privacyMaskingRevision: body.modelProvider.privacyMasking?.revision ?? null,
         },
       });

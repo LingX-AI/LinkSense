@@ -23,6 +23,7 @@ export function durableTurnAuthorizationFingerprint(
     provider.supportsImageInput,
     provider.pricing,
     provider.privacyMasking?.revision ?? null,
+    ...(provider.privacyMasking?.policy_revision === undefined ? [] : [{ protectionRevision: provider.privacyMasking.policy_revision }]),
     ...(organizationMemoryEnabled ? [{ organizationMemoryEnabled }] : []),
   ])).digest("hex");
 }
