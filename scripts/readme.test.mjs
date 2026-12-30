@@ -12,8 +12,8 @@ test("both READMEs link opt-in badges next to Stars to the localized dashboard",
   for (const [name, lang] of [["README.md", "en"], ["README.zh-CN.md", "zh"]]) {
     const row = (await read(name)).split("\n").find(line => line.includes('alt="Stars"'))
     for (const badge of ["installations", "running"]) {
-      assert.ok(row?.includes(`href="https://stats.linksense.org/?lang=${lang}"><img alt="`))
-      assert.ok(row?.includes(`src="https://stats.linksense.org/badges/${badge}.svg"`))
+      const anchor = row?.split("</a>").find(item => item.includes(`src="${website}/stats/badges/${badge}.svg"`))
+      assert.ok(anchor?.includes(`href="${website}/stats/?lang=${lang}"><img alt="`), `${name}: ${badge}`)
     }
   }
 })

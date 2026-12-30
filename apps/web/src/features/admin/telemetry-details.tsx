@@ -17,7 +17,7 @@ export function TelemetryDetails({
   const { t, i18n } = useTranslation()
   const lang =
     normalizeLanguage(i18n.resolvedLanguage) === "zh-CN" ? "zh" : "en"
-  const dashboard = `https://stats.linksense.org/?lang=${lang}`
+  const dashboard = `https://linksense.org/stats/?lang=${lang}`
   const link =
     "inline-flex min-h-9 items-center rounded-sm text-link-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
   return (

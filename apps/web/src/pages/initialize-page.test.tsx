@@ -92,7 +92,7 @@ describe("InitializePage", () => {
         expect(link).toHaveAttribute("rel", "noopener noreferrer")
         expect(link).toHaveAttribute(
           "href",
-          `https://stats.linksense.org/?lang=${language}&page=${page}`
+          `https://linksense.org/stats/?lang=${language}&page=${page}`
         )
       }
     }
@@ -126,7 +126,7 @@ describe("InitializePage", () => {
           screen.getByRole("link", { name: "了解统计机制" })
         ).toHaveAttribute(
           "href",
-          "https://stats.linksense.org/?lang=zh&page=method"
+          "https://linksense.org/stats/?lang=zh&page=method"
         )
         expect(request).not.toHaveBeenCalled()
         if (optIn) await interaction.click(screen.getByRole("checkbox"))

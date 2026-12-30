@@ -194,7 +194,7 @@ describe("system update notice", () => {
       expect(within(dialog).getByText("v0.3.16")).toBeVisible()
       expect(
         within(dialog).getByRole("link", { name: "查看统计看板" })
-      ).toHaveAttribute("href", "https://stats.linksense.org/?lang=zh")
+      ).toHaveAttribute("href", "https://linksense.org/stats/?lang=zh")
       expect(fetch).toHaveBeenCalledTimes(3)
       if (choice === "Escape") await userEvent.keyboard("{Escape}")
       else
