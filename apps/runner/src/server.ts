@@ -120,6 +120,7 @@ import type {
 } from "./steer-operation.js";
 import {
   sanitizeZodIssues,
+  TURN_START_BODY_LIMIT,
   TURN_START_CONTRACT_VERSION,
 } from "./turn-start-contract.js";
 import {
@@ -1928,6 +1929,7 @@ export function buildRunnerServer(
 
   app.post<{ Params: { conversationId: string } }>(
     "/conversations/:conversationId/turns/start",
+    { bodyLimit: TURN_START_BODY_LIMIT },
     async (request, reply) => {
       const conversationId = uuid.parse(request.params.conversationId);
       const parsedBody = startTurnBodySchema.safeParse(request.body);
@@ -2452,7 +2454,10 @@ export function buildRunnerServer(
     });
     // The Controller scans every five seconds. Keep a separate burst allowance per
     // operation and conversation on this Worker so prepares cannot starve recovery.
-    const options = { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
+    const options = {
+      bodyLimit: TURN_START_BODY_LIMIT,
+      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+    };
     routes.post<{ Params: { conversationId: string } }>(
       "/conversations/:conversationId/turns/durable/prepare",
       options,

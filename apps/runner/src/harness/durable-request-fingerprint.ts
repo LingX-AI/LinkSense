@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { z } from "zod";
 
+import { canonicalValue } from "../canonical-value.js";
 import type { startTurnBodySchema } from "../server.js";
 
 type StartTurn = z.infer<typeof startTurnBodySchema>;
@@ -35,7 +36,7 @@ export function durableTurnAuthorizationFingerprint(
     ...(organizationMemoryEnabled ? [{ organizationMemoryEnabled }] : []),
     ...(body.capabilityCatalog ? [
       body.capabilityGeneration, body.mcpGeneration, body.applicationScoped === true,
-      body.capabilities, body.mcpServers,
+      canonicalValue(body.capabilities), canonicalValue(body.mcpServers),
       body.context ? capabilityPriorityIds({ context: body.context }) : body.priorityCapabilityIds,
     ] : []),
   ])).digest("hex");

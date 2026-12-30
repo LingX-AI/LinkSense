@@ -19,6 +19,8 @@ import {
   RUNNER_TURN_INTERRUPT_REQUESTED,
   completedHarnessGoal,
   coreMcpServerKey,
+  errorCodeSchema,
+  getErrorCatalogEntry,
   reasoningEffortSchema,
   runnerHarnessStatusInputSchema,
   capabilitySelectionIdSchema,
@@ -302,12 +304,20 @@ function errorClass(error: unknown): string {
   ].find((known) => error instanceof known)?.name ?? "unknown";
 }
 
+const recoveryDenial = errorCodeSchema.extract([
+  "FORBIDDEN", "USER_DISABLED", "CONVERSATION_NOT_FOUND", "CAPABILITY_NOT_FOUND",
+  "APPLICATION_NOT_FOUND", "APPLICATION_DELETED", "APPLICATION_DISABLED", "APPLICATION_DEPENDENCY_UNAVAILABLE",
+  "APPLICATION_CENTER_UNAVAILABLE", "APPLICATION_INSTALLATION_REQUIRED",
+  "CREDENTIAL_BINDING_REQUIRED", "CREDENTIAL_BINDING_CONFLICT", "EXECUTION_ENVIRONMENT_INVALID",
+  "MCP_CREDENTIAL_REQUIRED",
+]);
+
 function permanentRecoveryFailure(error: unknown): boolean {
   if (error instanceof DurableHttpError) return error.errorCode === "RUNNER_RUNTIME_GENERATION_MISMATCH";
   if (error instanceof HarnessBindingClientError) {
     // API CONFLICT can mean a stale lease, so re-claim before drawing conclusions.
-    return (error.statusCode === 403 && error.errorCode === "FORBIDDEN") ||
-      (error.statusCode === 404 && error.errorCode === "CONVERSATION_NOT_FOUND");
+    const denial = recoveryDenial.safeParse(error.errorCode);
+    return denial.success && getErrorCatalogEntry(denial.data).http_status === error.statusCode;
   }
   if (!(error instanceof DurableWorkerRequestError)) return false;
   const body = z.object({ error_code: z.string() }).safeParse(error.responseBody);

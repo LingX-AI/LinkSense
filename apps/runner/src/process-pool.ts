@@ -1,6 +1,7 @@
 import { setTimeout as waitForFormPoll } from "node:timers/promises";
 import { runBrowserPanel } from "./browser/panel-client.js";
 import { BrowserPanelError } from "./browser/session-control.js";
+import { canonicalValue } from "./canonical-value.js";
 import type { LinkSenseEdition, WebSearchRequest } from "@linksense/shared";
 import { WebSearchRequestError } from "./web-search-error.js";
 import {
@@ -8767,18 +8768,6 @@ function hashCanonicalValue(value: unknown): string {
   return createHash("sha256")
     .update(JSON.stringify(canonicalValue(value)), "utf8")
     .digest("hex");
-}
-
-function canonicalValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, nested]) => [key, canonicalValue(nested)]),
-    );
-  }
-  return value;
 }
 
 function assertStartOperationMatches(

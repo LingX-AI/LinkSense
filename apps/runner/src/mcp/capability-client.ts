@@ -21,7 +21,7 @@ import {
 
 const connectionProvider = z.union([z.literal("microsoft-files"), workspaceProviderSchema]);
 export type CapabilityMcpTarget =
-  | { kind: "personal"; server: RuntimeMcpServer }
+  | { kind: "personal"; server: RuntimeMcpServer; workspace: string | null }
   | { kind: "connection"; provider: z.infer<typeof connectionProvider>; workspace: string }
   | { kind: "plugin"; root: string; server: unknown };
 
@@ -47,7 +47,8 @@ const pluginOptions = z.object({
   enabled: z.literal(true).optional(),
   enabled_tools: z.array(z.string()).optional(),
   disabled_tools: z.array(z.string()).optional(),
-  startup_timeout_sec: z.number().positive().max(120).default(mcpDefaultStartupTimeoutSeconds),
+  startup_timeout_sec: z.number().positive().max(120).optional(),
+  startup_timeout_ms: z.int().positive().max(120_000).optional(),
   tool_timeout_sec: z.number().positive().max(600).default(mcpDefaultToolTimeoutSeconds),
 });
 const pluginServer = z.union([
@@ -66,7 +67,7 @@ const pluginServer = z.union([
     env: z.record(environmentName, z.string()).optional(),
     env_vars: z.array(z.union([
       environmentName,
-      z.object({ name: environmentName, source: z.enum(["local", "remote"]).optional() }),
+      z.object({ name: environmentName, source: z.enum(["local", "remote"]).nullish() }),
     ])).max(256).default([]),
   }),
 ]);
@@ -128,6 +129,11 @@ async function prepare(input: ClientInput, secrets: Set<string>) {
     validateMcpHeader(name, value, auth);
     if (headers.has(name)) throw new Error("Duplicate MCP header");
     headers.set(name, value);
+    // A server can echo a normalized header or just the credential after
+    // the Authorization scheme, including for a statically configured token.
+    const normalized = value.trim();
+    secrets.add(normalized);
+    if (name.toLowerCase() === "authorization") secrets.add(normalized.replace(/^\S+\s+/u, ""));
   }
 
   const staticValues: Record<string, string> = {};
@@ -148,9 +154,11 @@ async function prepare(input: ClientInput, secrets: Set<string>) {
     const toolTimeout = server.toolTimeoutSeconds * 1000;
     let transport: Transport;
     if (server.transport === "stdio") {
+      // Personal commands can reference files in their task. An application's
+      // publisher-bound command must not load scripts from the recipient's workspace.
       transport = stdio({
         version: 1, command: server.command, args: server.args, environmentVariables: server.environmentVariables,
-      }, runtimeEnvironment.LINKSENSE_USER_NODE_PROJECT ?? runtimeEnvironment.HOME ?? "");
+      }, target.workspace ?? runtimeEnvironment.LINKSENSE_USER_NODE_PROJECT ?? runtimeEnvironment.HOME ?? "");
     } else {
       const auth = server.credential;
       if (auth?.type === "bearer") header("Authorization", "Bearer " + credential(auth.source), true);
@@ -162,7 +170,8 @@ async function prepare(input: ClientInput, secrets: Set<string>) {
   }
 
   const server = pluginServer.parse(target.server);
-  const startupTimeout = Math.ceil(server.startup_timeout_sec * 1000);
+  const startupTimeout = server.startup_timeout_ms ??
+    Math.ceil((server.startup_timeout_sec ?? mcpDefaultStartupTimeoutSeconds) * 1000);
   const toolTimeout = Math.ceil(server.tool_timeout_sec * 1000);
   let transport: Transport;
   if (server.url !== undefined) {
@@ -170,7 +179,6 @@ async function prepare(input: ClientInput, secrets: Set<string>) {
     for (const [name, source] of Object.entries(server.env_http_headers ?? {})) header(name, credential(source), true);
     for (const [name, value] of Object.entries(server.http_headers ?? {})) {
       header(name, value, true);
-      secrets.add(value);
     }
     transport = httpTransport(server.url, headers, Math.max(startupTimeout, toolTimeout));
   } else {

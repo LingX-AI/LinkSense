@@ -62,8 +62,9 @@ async function automatic(root: string): Promise<boolean> {
   try {
     return allowsImplicitSkillInvocation(await readText(path.join(root, "agents/openai.yaml"), 32_000))
   } catch (error) {
-    if (missing(error)) return true
-    throw error
+    // Installed plugins may contain unvalidated optional policy files. Only
+    // an absent file permits implicit use. Invalid policies affect this Skill alone.
+    return missing(error)
   }
 }
 
@@ -139,7 +140,7 @@ export async function openHarnessCapabilityCatalog(input: {
         servers.push({ name, capabilityId: capability.id, root, server })
       }
       if (manifest.skills) {
-        const directory = manifest.skills === "./" ? root : resolveChildPath(root, manifest.skills)
+        const directory = path.resolve(root, manifest.skills) === root ? root : resolveChildPath(root, manifest.skills)
         if (await realpath(directory) !== directory) throw new CapabilityRuntimeError()
         const paths = await readdir(directory, { recursive: true, withFileTypes: true })
         const entries = paths.filter(file => file.isFile() && file.name === "SKILL.md").map(file => file.parentPath).sort()

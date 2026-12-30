@@ -1626,6 +1626,34 @@ it("discovers priority servers before slow optional services and stays inside th
   expect(close).toHaveBeenCalledOnce();
 });
 
+it("accepts reordered MCP schema keys on recovery but detects an actual tool change", async () => {
+  const { runtime, input } = await fixture({ coreToolEnvironmentFor: () => ({}) });
+  const plugin = { id: randomUUID(), type: "plugin" as const, name: "reports", revision: "1" };
+  const catalog = vi.spyOn(capabilityCatalog, "openHarnessCapabilityCatalog").mockResolvedValue({
+    skills: [], readSkill: async () => "", release: async () => undefined,
+    servers: [{ name: "docs", capabilityId: plugin.id, root: tmpdir(), server: {} }],
+  });
+  const title = { type: "string" };
+  const count = { type: "number" };
+  const client = vi.spyOn(mcpClient, "openCapabilityMcpClient").mockImplementation(async () => ({
+    tools: [{ name: "read", inputSchema: { type: "object", properties: client.mock.calls.length === 1
+      ? { title, count } : { count, title } } }],
+    call: async () => ({ content: [] }), close: async () => undefined,
+  }));
+  cleanup.push(async () => { catalog.mockRestore(); client.mockRestore(); });
+  const turn = {
+    ...input, readableAttachmentPaths: [], capabilityRuntime: {
+      capabilities: [plugin], capabilityGeneration: "a".repeat(64), mcpGeneration: "b".repeat(64),
+      mcpServers: [], applicationScoped: false, environment: {}, priorityCapabilityIds: [],
+    },
+  };
+  const original = await runtime.prepareDurableTurn(turn);
+  expect(original.availableCapabilityIds).toEqual([plugin.id]);
+  expect((await runtime.recoverDurableTurn(turn)).capabilityDigest).toBe(original.capabilityDigest);
+  count.type = "string";
+  expect((await runtime.recoverDurableTurn(turn)).capabilityDigest).not.toBe(original.capabilityDigest);
+});
+
 it("binds discovery to the verified snapshot and rotates access on durable recovery", async () => {
   const { runtime, input } = await fixture({
     coreToolEnvironmentFor: (conversationId, tokens) => ({

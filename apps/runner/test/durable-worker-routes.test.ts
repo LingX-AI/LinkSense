@@ -138,6 +138,10 @@ async function createWorker(expectedConversationIds = [conversationId]) {
   const executeCapability = vi.fn(async () => ({ content: [{ type: "text", text: "reports" }] }));
   const runtime = {
     executeCapability,
+    beginStartOperation: async () => ({
+      status: "starting", conversationId, projectionTurnId,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    }),
     size: 1,
     prepareDurableTurn,
     recoverDurableTurn,
@@ -175,6 +179,58 @@ async function createWorker(expectedConversationIds = [conversationId]) {
 }
 
 describe("worker durable harness HTTP routes", () => {
+  it("preserves the fingerprint when JSONB reorders plugin credential keys but rejects remapping", () => {
+    const plugin = { id: randomUUID(), name: "reports", type: "plugin", revision: new Date().toISOString() };
+    const a = "LINKSENSE_CREDENTIAL_" + "A".repeat(32);
+    const b = "LINKSENSE_CREDENTIAL_" + "B".repeat(32);
+    const fingerprint = (credentialEnvironment: Record<string, string>) => durableTurnRequestFingerprint(
+      startTurnBodySchema.parse({
+        ...startBody(), capabilityCatalog: true, mcpGeneration: "b".repeat(64),
+        capabilities: [{ ...plugin, credentialEnvironment }], environment: { [a]: "first", [b]: "second" },
+      }),
+    );
+    const original = fingerprint({ ACCESS_KEY: a, TOKEN: b });
+    expect(fingerprint({ TOKEN: b, ACCESS_KEY: a })).toBe(original);
+    expect(fingerprint({ TOKEN: a, ACCESS_KEY: b })).not.toBe(original);
+  });
+
+  it.each(["start", "durable/prepare", "durable/recover"])(
+    "accepts an existing catalog larger than 1 MiB on %s", async route => {
+      const worker = await createWorker();
+      // Individual credentials were accepted separately, then combined at dispatch.
+      const mcpServers = Array.from({ length: 17 }, (_, index) => {
+        const id = randomUUID();
+        const source = "LINKSENSE_MCP_CREDENTIAL_" + id.replaceAll("-", "").toUpperCase();
+        return {
+          id, serverKey: "user_" + id.replaceAll("-", ""), name: "Reports " + index, revision: "1",
+          transport: "streamable_http", url: "https://fixture.invalid/mcp", startupTimeoutSeconds: 60,
+          toolTimeoutSeconds: 600, credential: { type: "bearer", source },
+        };
+      });
+      const body = startBody();
+      const payload = {
+        ...(route === "durable/recover" ? { ...recoveryBody(body), priorityCapabilityIds: [] } : body),
+        capabilityCatalog: true, capabilityGeneration, mcpGeneration: "b".repeat(64), mcpServers,
+        environment: Object.fromEntries(mcpServers.map(({ credential }) => [credential.source, "x".repeat(64 * 1024)])),
+      };
+      try {
+        const response = await worker.server.inject({
+          method: "POST", url: `/conversations/${conversationId}/turns/${route}`,
+          headers: {
+            authorization: "Bearer " + workerSecret,
+            "x-linksense-owner-id": ownerId, "x-linksense-ai-harness": "ai-sdk",
+            "x-linksense-workspace": "workspace", "x-linksense-binding-owner": "controller-a",
+            "x-linksense-binding-epoch": "1",
+          }, payload,
+        });
+        expect(response.statusCode).toBe(route === "start" ? 202 : 200);
+        expect(response.body).not.toContain("x".repeat(100));
+      } finally {
+        await worker.server.close();
+      }
+    },
+  );
+
   it("passes authorized extensions to prepare and fences a changed recovery catalog", async () => {
     const worker = await createWorker();
     const post = (operation: string, payload: object) => worker.server.inject({

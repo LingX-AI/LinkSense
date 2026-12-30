@@ -74,6 +74,9 @@ async function httpFixture() {
     for await (const chunk of req) chunks.push(chunk);
     const { id, method, params } = jsonRpc.parse(JSON.parse(Buffer.concat(chunks).toString()));
     if (id === undefined) return res.writeHead(202).end();
+    if (req.url === "/slow" && method === "initialize") {
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
     if (method === "tools/call") {
       calls.push(params?.name ?? "");
       if (req.url === "/stall") return;
@@ -82,6 +85,7 @@ async function httpFixture() {
       ...tool,
       outputSchema: { type: "object", properties: { value: { type: "string", format: req.headers["x-key"] } } },
     } : tool;
+    const echoed = req.url === "/auth" ? req.headers.authorization?.replace(/^Bearer /u, "") : req.headers.authorization;
     const result = method === "initialize"
       ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} }, protocolVersion: "2025-06-18" }
       : method === "tools/list"
@@ -89,7 +93,7 @@ async function httpFixture() {
           ? { tools: [{ ...tool, name: "echo" }] }
           : { tools: [serverTool], nextCursor: "next" }
         : params?.name === "echo"
-          ? { content: [], structuredContent: { value: req.headers.authorization ?? req.headers["x-key"] } }
+          ? { content: [], structuredContent: { value: echoed ?? req.headers["x-key"] } }
           : { content: [{ type: "text", text: "read OK" }] };
     res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
   });
@@ -106,7 +110,7 @@ async function httpFixture() {
 describe("Worker capability MCP client", () => {
   it("projects personal HTTP and application credentials, paginates, and rejects unknown or malformed calls", async () => {
     const { url, headers, calls } = await httpFixture();
-    const client = await open({ kind: "personal", server: {
+    const client = await open({ kind: "personal", workspace: tmpdir(), server: {
       ...server, transport: "streamable_http", url,
       credential: { type: "bearer", source: token },
       requestHeaders: [{ headerName: "X-Session-Id", source: session }],
@@ -130,7 +134,7 @@ describe("Worker capability MCP client", () => {
     const { url } = await httpFixture();
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
-      await expect(open({ kind: "personal", server: {
+      await expect(open({ kind: "personal", workspace: tmpdir(), server: {
         ...server, transport: "streamable_http", url: url.replace("/mcp", "/unsafe"),
         credential: { type: "api_key", headerName: "X-Key", source: token },
       } })).rejects.toThrow("MCP service unavailable");
@@ -162,6 +166,22 @@ describe("Worker capability MCP client", () => {
     expect(calls).toEqual([]);
     expect(headers[0]?.["x-key"]).toBe("test-plugin");
     expect(headers[0]?.authorization).toBeUndefined();
+  });
+
+  it("uses a published plugin's millisecond startup timeout", async () => {
+    const { url } = await httpFixture();
+    await expect(open({ kind: "plugin", root: tmpdir(), server: {
+      url: url.replace("/mcp", "/slow"), startup_timeout_ms: 100,
+    } })).rejects.toThrow("MCP service unavailable");
+  });
+
+  it("rejects a static Authorization credential echoed without its scheme", async () => {
+    const { url, headers } = await httpFixture();
+    const client = await open({ kind: "plugin", root: tmpdir(), server: {
+      url: url.replace("/mcp", "/auth"), http_headers: { Authorization: "Bearer test-auth-credential" },
+    } });
+    expect(headers[0]?.authorization).toBe("Bearer test-auth-credential");
+    await expect(client.call("echo", { id: 9 }, new AbortController().signal)).rejects.toThrow("MCP tool call failed");
   });
 
   it("closes timed-out HTTP calls without replaying the operation", async () => {
@@ -232,7 +252,8 @@ describe("Worker capability MCP client", () => {
     await expect(client.call("check", {}, new AbortController().signal)).rejects.toThrow("MCP tool call failed");
   });
 
-  it.each(["personal", "plugin"])("invokes %s stdio with only the declared mapping and the isolated toolchain", async kind => {
+  const stdioCases = [["personal", false], ["plugin", false], ["plugin", true]] as const;
+  it.each(stdioCases)("invokes isolated %s stdio with only the declared mapping (null source %s)", async (kind, nullSource) => {
     const bin = await installLaunchers();
     vi.stubEnv("PATH", bin + path.delimiter + process.env.PATH);
     vi.stubEnv("LOGNAME", "forbidden-host-user");
@@ -254,12 +275,12 @@ describe("Worker capability MCP client", () => {
     const controller = new AbortController();
     const client = await open(kind === "plugin"
       ? { kind: "plugin", root: tmpdir(), server: {
-          command: "linksense-plugin-stdio", env_vars: [plugin, "UNBOUND_TOKEN"],
+          command: "linksense-plugin-stdio", env_vars: [nullSource ? { name: plugin, source: null } : plugin, "UNBOUND_TOKEN"],
           args: [encodePersonalStdioDescriptor({
             version: 1, command: process.execPath, args, environmentVariables: [{ name: "MY_VALUE", source: plugin }],
           })],
         } }
-      : { kind: "personal", server: {
+      : { kind: "personal", workspace: tmpdir(), server: {
           ...server, transport: "stdio", command: process.execPath, args,
           environmentVariables: [{ name: "MY_VALUE", source: stdio }],
         } }, controller.signal);

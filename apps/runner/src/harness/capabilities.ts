@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import pLimit from "p-limit";
 import type { z } from "zod";
 
+import { canonicalValue } from "../canonical-value.js";
 import type { ProcessIdentity } from "../child-process-isolation.js";
 import { openCapabilityMcpClient, type CapabilityMcpClient, type CapabilityMcpTarget } from "../mcp/capability-client.js";
 import { failureToolResult, successToolResult } from "../mcp/core-service-module.js";
@@ -113,7 +114,7 @@ export async function openHarnessCapabilities(input: {
     for (const server of runtime.mcpServers) {
       servers.push({
         key: server.serverKey, name: server.name, id: server.id,
-        target: { kind: "personal", server }, environment: mapped(personalSources(server)),
+        target: { kind: "personal", server, workspace: runtime.applicationScoped ? null : paths.workspace }, environment: mapped(personalSources(server)),
       });
     }
     if (new Set(servers.map(server => server.key)).size !== servers.length) throw new Error("Duplicate server");
@@ -185,7 +186,7 @@ export async function openHarnessCapabilities(input: {
     // the set of upstream tools that the original submission could call.
     const capabilityDigest = createHash("sha256").update(JSON.stringify([
       availability, catalog.skills.map(skill => skill.name).sort(),
-      [...clients.keys()].sort().map(key => [key, clients.get(key)?.tools.map(t => [t.name, t.inputSchema] as const)
+      [...clients.keys()].sort().map(key => [key, clients.get(key)?.tools.map(t => [t.name, canonicalValue(t.inputSchema)] as const)
         .sort(([a], [b]) => a.localeCompare(b))]),
     ])).digest("hex");
     return {

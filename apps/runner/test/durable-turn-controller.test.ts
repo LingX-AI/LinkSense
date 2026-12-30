@@ -576,7 +576,7 @@ it.each(["ack", "receipt"])("keeps a dispatched steer uncertain after %s loss", 
 });
 
 it.each([
-  "offline", "malformed", "busy", "unknown-404", "conflict", "worker-fenced", "worker-rate-limited",
+  "offline", "malformed", "busy", "unknown-404", "conflict", "updating", "mismatched-status", "worker-fenced", "worker-rate-limited",
 ])("re-attaches the original submission when recovery was %s", async (kind) => {
   const first = await createController({ blocksReadStream: true });
   expect((await first.controller.handleConversationRequest(start))?.statusCode).toBe(200);
@@ -590,6 +590,10 @@ it.each([
       vi.mocked(fetch).mockRejectedValueOnce(new TypeError("connection reset"));
     } else if (kind === "conflict") {
       vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: "CONFLICT" }, { status: 409 }));
+    } else if (kind === "updating") {
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: "APPLICATION_RUNTIME_UPDATING" }, { status: 409 }));
+    } else if (kind === "mismatched-status") {
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: "CAPABILITY_NOT_FOUND" }, { status: 503 }));
     } else if (workerFailure) {
       const fenced = kind === "worker-fenced";
       request.mockResolvedValueOnce({
@@ -624,17 +628,29 @@ it.each([
   }
 });
 
-it.each(["access", "generation"])("settles a confirmed %s denial without resubmitting", async (denial) => {
+it.each([
+  [403, "FORBIDDEN"],
+  [403, "USER_DISABLED"],
+  [403, "APPLICATION_CENTER_UNAVAILABLE"],
+  [404, "CAPABILITY_NOT_FOUND"],
+  [409, "APPLICATION_INSTALLATION_REQUIRED"],
+  [410, "APPLICATION_DELETED"],
+  [422, "MCP_CREDENTIAL_REQUIRED"],
+  [409, "APPLICATION_DEPENDENCY_UNAVAILABLE"],
+  [409, "CREDENTIAL_BINDING_REQUIRED"],
+  [409, "CREDENTIAL_BINDING_CONFLICT"],
+  [409, "RUNNER_RUNTIME_GENERATION_MISMATCH"],
+] as const)("settles a confirmed %i %s denial without resubmitting", async (status, denial) => {
   const first = await createController({ blocksReadStream: true });
   expect((await first.controller.handleConversationRequest(start))?.statusCode).toBe(200);
   await first.controller.close();
   const { controller, supervisor, request } = await createController({ root: first.root, backend: "world" });
   try {
-    if (denial === "access") {
-      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: "FORBIDDEN" }, { status: 403 }));
+    if (denial !== "RUNNER_RUNTIME_GENERATION_MISMATCH") {
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: denial }, { status }));
     } else {
       request.mockResolvedValueOnce({
-        statusCode: 409, headers: {}, body: Buffer.from(JSON.stringify({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" })),
+        statusCode: status, headers: {}, body: Buffer.from(JSON.stringify({ error_code: denial })),
       });
     }
     await controller.recoverPendingTurns();
