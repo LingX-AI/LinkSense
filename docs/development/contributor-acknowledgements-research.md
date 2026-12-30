@@ -24,8 +24,8 @@
 
 以下结论来自本地代码和 README 的实际内容：
 
-- [`scripts/update-contributors.mjs:5–7`](../../scripts/update-contributors.mjs#L5) 已定义起止标记和两份 README；[`76–91`](../../scripts/update-contributors.mjs#L76) 在两份文档都没有标记时直接返回 `[]`，不会请求 GitHub。当前 [`README.md`](../../README.md#L103) 和 [`README.zh-CN.md`](../../README.zh-CN.md#L98) 底部已有社区致谢，但没有这些标记。
-- [`26–49`](../../scripts/update-contributors.mjs#L26) 排除机器人和匿名作者，按提交数降序、用户名排序、账号 ID 去重；[`52–58`](../../scripts/update-contributors.mjs#L52) 只生成链接和 64px 头像，`alt` / `title` 使用 `login`，没有直接显示的文字昵称。
+- [`scripts/repository/update-contributors.mjs:5–7`](../../scripts/repository/update-contributors.mjs#L5) 已定义起止标记和两份 README；[`76–91`](../../scripts/repository/update-contributors.mjs#L76) 在两份文档都没有标记时直接返回 `[]`，不会请求 GitHub。当前 [`README.md`](../../README.md#L103) 和 [`README.zh-CN.md`](../../README.zh-CN.md#L98) 底部已有社区致谢，但没有这些标记。
+- [`26–49`](../../scripts/repository/update-contributors.mjs#L26) 排除机器人和匿名作者，按提交数降序、用户名排序、账号 ID 去重；[`52–58`](../../scripts/repository/update-contributors.mjs#L52) 只生成链接和 64px 头像，`alt` / `title` 使用 `login`，没有直接显示的文字昵称。
 - [`.github/workflows/contributors.yml:3–6`](../../.github/workflows/contributors.yml#L3) 每周一 03:23 UTC（北京时间 11:23）或手动触发；[`65–83`](../../.github/workflows/contributors.yml#L65) 只提出中英文 README 的更新 PR，由维护者合并。它不是每次访问 README 时即时更新。
 - [`.github/CONTRIBUTING.md:84–96`](../../.github/CONTRIBUTING.md#L84) 仍描述两份 README 已有头像区，与当前 README 内容不一致。若后续实施，应同步实际展示和这段说明，并更新已有回归测试。
 

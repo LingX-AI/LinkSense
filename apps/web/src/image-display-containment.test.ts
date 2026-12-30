@@ -16,7 +16,10 @@ describe("image display containment", () => {
       /\.assistant-markdown\s+img:not\(\.conversation-image-thumbnail-image\):not\(\.image-preview-image\):not\(\s*\[data-diagram-image\]\s*\):where\(:not\(\[data-slot="rich-output"\] \*\)\)\s*\{[^}]*object-fit:\s*contain;/u
     )
     expect(appStyles).toMatch(
-      /\.conversation-image-thumbnail-image,\s*\.native-activity-image-preview-image\s*\{[^}]*object-fit:\s*cover;/u
+      /\.conversation-image-thumbnail-image\s*\{[^}]*object-fit:\s*cover;/u
+    )
+    expect(appStyles).not.toMatch(
+      /\.native-activity-image-preview-image\s*\{[^}]*object-fit:\s*cover;/u
     )
 
     const previewSources = [

@@ -56,7 +56,7 @@ pnpm --filter @linksense/shared test
 pnpm --filter @linksense/shared build
 pnpm --filter @linksense/api test test/saml.protocol.test.ts test/saml.settings.test.ts test/saml.routes.test.ts test/saml.state.test.ts test/auth.service.test.ts test/auth.routes.test.ts test/authentication-settings.test.ts test/users.service.test.ts test/social-auth.routes.test.ts
 pnpm --filter @linksense/web exec vitest run src/features/saml/saml.test.tsx src/features/social-auth/social-auth.test.tsx src/pages/admin-settings.test.tsx src/App.test.tsx src/i18n.test.ts src/pages/auth-pages.test.tsx src/app/route-guards.maintenance.test.tsx --maxWorkers=4
-pnpm exec node --test scripts/security-dependencies.test.mjs scripts/saml-migration.test.mjs
+pnpm exec node --test scripts/security/security-dependencies.test.mjs scripts/database/saml-migration.test.mjs
 pnpm --filter @linksense/api typecheck
 pnpm --filter @linksense/web typecheck
 pnpm --filter @linksense/api lint

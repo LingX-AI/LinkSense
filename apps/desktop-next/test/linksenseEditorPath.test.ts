@@ -53,7 +53,8 @@ test('desktop exposes the Web personal settings in the same order and keeps admi
   for (const [index, key] of personalSettings.entries()) {
     assert.equal(settingsIcons[key], Reflect.get(lucide, glyphs[index]), key + ' uses the Web glyph')
   }
-  assert.equal(new Set([...personalSettings, ...desktopSettings].map(key => settingsIcons[key])).size, 17)
+  const icons = [...personalSettings, ...desktopSettings].map(key => settingsIcons[key])
+  assert.equal(new Set(icons).size, icons.length)
   assert.deepEqual(desktopSettings, ['connection', 'models', 'device', 'updates'])
   assert.throws(() => linkSenseEditorPath('/admin/users'))
 })
@@ -68,8 +69,8 @@ test('the inline editor accepts a scoped account form and refuses untrusted inpu
   assert.ok(request.type === 'show')
   const origin = 'https://app.example'
   assert.equal(editorDestination(request, origin, 'signed-in'), origin + '/settings/security?desktop_settings=1')
-  assert.equal(editorDestination({ ...request, target: 'privacyMasking' }, origin, 'signed-in'),
-    origin + '/settings/mask?desktop_settings=1')
+  assert.equal(editorDestination({ ...request, target: 'sensitiveData' }, origin, 'signed-in'),
+    origin + '/settings/sensitive-data?desktop_settings=1')
   assert.throws(() => editorDestination(request, origin, 'other-account'))
   assert.throws(() => editorDestination(request, 'http://app.example', 'signed-in'))
   assert.throws(() => editorDestination({ ...request, target: 'https://outside.example' }, origin, 'signed-in'))

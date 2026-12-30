@@ -78,7 +78,7 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 1. 修改 `deploy/baselines/Dockerfile.runtime`、基础环境锁文件或 `deploy/hardened/` 配方，合入 main 后等待 CI 和 Security（公开仓库包括 CodeQL）成功。
 2. 由 `LINKSENSE_RELEASE_ACTOR` 运行 `Maintain image baselines`。它冻结厂商源摘要，原生构建四个运行环境和六个安全更新衍生镜像的两种架构，生成 SBOM/provenance，执行双架构扫描、存储升级测试和匿名可用性校验。
-3. 仅下载成功任务的 `verified-baseline` artifact，将 `images.lock.json` 放入 `deploy/baselines/`。用 `node deploy/baselines/tools/baseline-images.mjs verify-proof deploy/baselines/images.lock.json` 确认来源成功，再用 `node scripts/baseline-adoption.mjs --write` 同步三个应用 Dockerfile 的默认摘要。
+3. 仅下载成功任务的 `verified-baseline` artifact，将 `images.lock.json` 放入 `deploy/baselines/`。用 `node deploy/baselines/tools/baseline-images.mjs verify-proof deploy/baselines/images.lock.json` 确认来源成功，再用 `node scripts/images/baseline-adoption.mjs --write` 同步三个应用 Dockerfile 的默认摘要。
 4. 提交清单和机械生成的 Docker 默认参数，运行相关测试后合入 main。清单是权威来源，部署测试会拒绝未同步的 Docker 默认值。直接 Docker/Compose 构建、开发启动和发布使用同一基线；无需在本地环境文件重复维护摘要。
 5. 业务代码修改与版本号更新复用已有基线。环境配方变化却未维护基线时，发布和开发启动会在构建前明确失败，不隐藏地回退或重建。定期主动维护安全更新；固定摘要不意味着可以永久不升级。
 
@@ -102,9 +102,9 @@ CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品
 
 1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建打包的 Agent，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出归档并扫描。
 2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记，并在运行摘要中提示发布人自行 mirror。
-3. 工作流不上传 OSS。发布人在仓库检出目录中从 GitHub Release 下载全部附件，将固定校验的 `ossutil` 放到 `$RUNNER_TEMP/ossutil`，设置 `TAG`、`OSS_BUCKET`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET` 后运行 `scripts/mirror-agent-packages.sh <附件目录>`：脚本先用公钥和版本信息复核签名、文件集合及每个归档，再并行上传归档到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`。同步后确认 `https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/vX.Y.Z/agent-packages.json` 与 Release 中的清单逐字节一致。
+3. 工作流不上传 OSS。发布人在仓库检出目录中从 GitHub Release 下载全部附件，将固定校验的 `ossutil` 放到 `$RUNNER_TEMP/ossutil`，设置 `TAG`、`OSS_BUCKET`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET` 后运行 `scripts/agents/mirror-agent-packages.sh <附件目录>`：脚本先用公钥和版本信息复核签名、文件集合及每个归档，再并行上传归档到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`。同步后确认 `https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/vX.Y.Z/agent-packages.json` 与 Release 中的清单逐字节一致。
 
-如果同步失败，GitHub Release 仍可下载。检查桶权限、域名回源和 CDN 缓存后重跑 `scripts/mirror-agent-packages.sh`。脚本会对已存在的文件按字节比对，仅上传缺失文件；内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。产品和独立运行时在构建前验证对应版本的 GitHub 清单签名、组件版本及归档的元数据，并要求 CDN 返回完全相同的清单。两种架构仍需分别下载并验证实际归档。
+如果同步失败，GitHub Release 仍可下载。检查桶权限、域名回源和 CDN 缓存后重跑 `scripts/agents/mirror-agent-packages.sh`。脚本会对已存在的文件按字节比对，仅上传缺失文件；内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。产品和独立运行时在构建前验证对应版本的 GitHub 清单签名、组件版本及归档的元数据，并要求 CDN 返回完全相同的清单。两种架构仍需分别下载并验证实际归档。
 
 Controller 优先访问 CDN，网络、超时、版本、签名或文件校验失败时从 GitHub Releases 重新获取同一版本的清单和归档。两处均失败时不启用新包。已验证的缓存继续复用。此流程只同步 Agent 分包，Worker 镜像和 `agent-runtime.json` 保持各自的发布路径。
 
@@ -127,7 +127,7 @@ Controller 优先访问 CDN，网络、超时、版本、签名或文件校验�
 先在当前项目上完成安全审计和发布验证，再在项目目录之外创建独立快照：
 
 ```bash
-scripts/create-public-snapshot.sh /absolute/path/to/linksense-github
+scripts/release/create-public-snapshot.sh /absolute/path/to/linksense-github
 ```
 
 首次导入时，无论仓库是否私有，都使用同一套公开快照规则，避免需求文档或历史敏感内容进入 GitHub。初始化新仓库前至少检查：
@@ -140,7 +140,7 @@ test ! -e /absolute/path/to/linksense-github/training
 test ! -e /absolute/path/to/linksense-github/design-qa.md
 ```
 
-在快照上再次运行 `scripts/run-gitleaks.sh` 和完整验证，人工检查文件清单。不要复制原项目的 `.git` 目录或 GitLab 历史。此步骤用于首次导入；已有 GitHub 仓库切换为 Public 不需要重新初始化、复制快照或改写历史。
+在快照上再次运行 `scripts/security/run-gitleaks.sh` 和完整验证，人工检查文件清单。不要复制原项目的 `.git` 目录或 GitLab 历史。此步骤用于首次导入；已有 GitHub 仓库切换为 Public 不需要重新初始化、复制快照或改写历史。
 
 ## 发布一个版本
 

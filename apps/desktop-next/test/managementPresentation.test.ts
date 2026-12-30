@@ -63,7 +63,7 @@ test('resource gates show one description and only the action available to this 
 })
 
 test('account settings show the active form inline on selection with no second launch action', () => {
-  for (const target of ['security', 'privacyMasking', 'profile', 'quota', 'mcp'] as const) {
+  for (const target of ['security', 'sensitiveData', 'profile', 'quota', 'mcp'] as const) {
     const page = (connection: LinkSenseConnectionState) => render(createElement(AccountSettings, {
       connection, target, onConnect: () => {},
     }))

@@ -430,10 +430,12 @@ describe("LinkSense application", () => {
     const interaction = userEvent.setup()
     renderApp("/settings/security")
 
-    expect(await screen.findByRole("heading", { name: "安全" })).toBeVisible()
+    expect(
+      await screen.findByRole("heading", { name: "账号安全" })
+    ).toBeVisible()
     expect(
       screen.getByText(
-        "密码需为 8～16 个字符，至少包含两类字符（大写字母、小写字母、数字、标点或符号）。"
+        "密码需为 8～128 个字符，至少包含两类字符（大写字母、小写字母、数字、标点或符号）。"
       )
     ).toBeVisible()
     expect(screen.queryByText(/Unicode/u)).not.toBeInTheDocument()

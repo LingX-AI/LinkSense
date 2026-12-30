@@ -529,7 +529,7 @@ type ConversationComposerProps = Readonly<{
   sendShortcut?: ComposerSendShortcut
   /** Public Q&A permits typed text only, without file uploads or the add menu. */
   addContentAvailable?: boolean
-  /** Task creation is independent of the native plugin and Skill pickers. */
+  /** Task creation is independent of the plugin and Skill pickers. */
   taskCommandsAvailable?: boolean
   capabilitiesAvailable?: boolean
   maxLength?: number
@@ -850,7 +850,7 @@ export const ConversationComposer = forwardRef<
     () => findConversationSlashCommandTrigger(value),
     [value]
   )
-  const fullSlashMenu = !textOnly && capabilitiesAvailable
+  const fullSlashMenu = !textOnly
   const slashTaskStartDisabled = !taskCommandsAvailable || taskStartDisabled
   // Unmatched commands must still submit as ordinary text on other Agents.
   const taskSlashMenu =
@@ -877,7 +877,6 @@ export const ConversationComposer = forwardRef<
     [value]
   )
   const skillMenuOpen =
-    !textOnly &&
     capabilitiesAvailable &&
     !managedApplicationName &&
     slashPanel === null &&
@@ -1059,10 +1058,11 @@ export const ConversationComposer = forwardRef<
     [capabilities]
   )
   const capabilityMenuLabel =
-    capabilityGroups.length > 0 &&
-    capabilityGroups.every(({ type }) => type === "plugin")
-      ? t("conversation.pluginGroup")
-      : t("conversation.skillGroup")
+    capabilityGroups.length > 1
+      ? t("capability.title")
+      : capabilityGroups[0]?.type === "plugin"
+        ? t("conversation.pluginGroup")
+        : t("conversation.skillGroup")
   const knowledgeBasesById = useMemo(
     () =>
       new Map(
@@ -1869,6 +1869,9 @@ export const ConversationComposer = forwardRef<
         <ConversationSlashCommandMenu
           ref={commandMenuRef}
           scope={fullSlashMenu ? "all" : taskSlashMenu ? "tasks" : "compact"}
+          capabilityScope={
+            !capabilitiesAvailable ? "none" : planMode ? "skills" : "all"
+          }
           panel={slashPanel ?? "root"}
           query={slashPanel === null ? (slashTrigger?.query ?? "") : ""}
           capabilities={capabilities}
@@ -2241,6 +2244,7 @@ export const ConversationComposer = forwardRef<
             setDismissedTaskReferenceValue(null)
             setTaskReferenceCaret(nextSelectionStart)
             if (
+              !textOnly &&
               capabilitiesAvailable &&
               !onTaskReferencesChange &&
               !attachmentActionDisabled &&

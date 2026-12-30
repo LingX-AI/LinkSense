@@ -11,7 +11,7 @@ import {
   type CodexHarnessSettings,
 } from "@ai-sdk/harness-codex";
 import { harnessSessionDataDirectoryPathV2, readWorkDirSkillsV2 } from "@ai-sdk/harness/utils";
-import { conversationFormToolTimeoutSeconds, coreMcpServerKey, modelAutoCompactTokenLimitFor, organizationMemoryToolNames } from "@linksense/shared";
+import { conversationFormToolTimeoutSeconds, coreMcpServerKey, harnessCapabilityTools, modelAutoCompactTokenLimitFor, organizationMemoryToolNames } from "@linksense/shared";
 import type { CoreMcpServer } from "./core-mcp-tools.js";
 import { z } from "zod";
 
@@ -42,7 +42,8 @@ function codexResumeTools(server: CoreMcpServer & { cwd: string } | {
   url: string;
   http_headers: Readonly<Record<string, string>>;
 }, planning: boolean, organizationMemoryEnabled: boolean) {
-  const enabledTools = planning ? [] : ["request_user_form", "view_image"];
+  const capabilities = planning ? [] : Object.values(harnessCapabilityTools);
+  const enabledTools = planning ? [] : ["request_user_form", "view_image", ...capabilities];
   if (organizationMemoryEnabled) {
     enabledTools.push(organizationMemoryToolNames.full, organizationMemoryToolNames.entry);
     if (!planning) enabledTools.push(organizationMemoryToolNames.propose);
@@ -53,6 +54,8 @@ function codexResumeTools(server: CoreMcpServer & { cwd: string } | {
       [coreMcpServerKey]: {
         ...server,
         enabled_tools: enabledTools,
+        // Match host-tool admission on old threads. Only the turn-scoped Worker can authorize a call.
+        ...(!planning ? { tools: Object.fromEntries(capabilities.map(name => [name, { approval_mode: "approve" }])) } : {}),
         required: true,
         tool_timeout_sec: conversationFormToolTimeoutSeconds,
       },

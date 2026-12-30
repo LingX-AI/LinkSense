@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AppError } from "../src/lib/errors.js";
 import { sendAppError } from "../src/lib/http.js";
 import { internalRunnerRoutes } from "../src/modules/events/routes.js";
 import type { AppServices } from "../src/services.js";
@@ -27,7 +28,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-async function fixture() {
+async function fixture(ownsTask = true) {
   const app = Fastify();
   apps.push(app);
   app.setErrorHandler((error, request, reply) =>
@@ -37,6 +38,9 @@ async function fixture() {
   await app.register(internalRunnerRoutes, {
     services: {
       config: { runnerSharedSecret: "runner-secret" },
+      conversations: { assertOwner: vi.fn(async () => {
+        if (!ownsTask) throw new AppError("CONVERSATION_NOT_FOUND")
+      }) },
       privacyMaskingActivity: { record },
     } as unknown as AppServices,
   });
@@ -44,6 +48,16 @@ async function fixture() {
 }
 
 describe("internal privacy masking activity", () => {
+  it("rejects recording decisions against someone else's task", async () => {
+    const { app, record } = await fixture(false)
+    const response = await app.inject({
+      method: "POST", url: "/runner/privacy-masking", headers,
+      payload: { ...capture, decision: { source: "model", action: "mask", outcome: "accepted", revision: 2 } },
+    })
+    expect(response.statusCode).toBe(404)
+    expect(record).not.toHaveBeenCalled()
+  })
+
   it("records a counts-only capture for the authenticated owner", async () => {
     const { app, record } = await fixture();
     const response = await app.inject({

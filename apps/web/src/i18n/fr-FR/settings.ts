@@ -210,7 +210,7 @@ export const settingsResources = {
     personalizationDescription: "Instructions personnalisées et mémoire",
     appearance: "Apparence",
     appearanceDescription: "Thème de l’interface et taille de police",
-    security: "Sécurité",
+    security: "Sécurité du compte",
     securityDescription: "Modifier le mot de passe de connexion",
     credentials: "Identifiants des plugins",
     credentialsDescription: "Gérer les identifiants personnels des plugins",
@@ -303,12 +303,12 @@ export const settingsResources = {
       "Cette action est irréversible. Vos tâches, instructions personnalisées, plugins et compétences seront conservés.",
     resettingMemories: "Réinitialisation de la mémoire…",
     memoriesReset: "Mémoire réinitialisée",
-    privacyMasking: "Masquage de confidentialité",
+    privacyMasking: "Règles personnelles",
     privacyMaskingDescription:
-      "Remplace les secrets par des jetons avant l’envoi au fournisseur du modèle et les restaure avant que la réponse n’atteigne l’environnement d’exécution.",
-    privacyMaskingEnabled: "Activer le masquage de confidentialité",
+      "Choisissez les autres contenus à protéger. L’historique conserve le texte original.",
+    privacyMaskingEnabled: "Appliquer mes règles",
     privacyMaskingEnabledDescription:
-      "Masque le texte envoyé par la passerelle de modèles des tâches. Il ne protège pas les titres automatiques, les recherches web, la génération d’images ni la vectorisation de la base de connaissances. L’historique et les événements conservent le texte d’origine.",
+      "Ce réglage concerne vos ajouts. Les règles de l’organisation restent actives.",
     privacyMaskingSecrets: "Secrets et identifiants",
     privacyMaskingSecretsDescription:
       "Clés d’API, jetons, clés privées, mots de passe et valeurs des en-têtes Authorization ou Cookie.",
@@ -323,24 +323,24 @@ export const settingsResources = {
     privacyMaskingWholeWord: "Mots entiers uniquement",
     privacyMaskingWholeWordDescription:
       "Ne masque pas un mot à l’intérieur d’un mot ou d’un identifiant plus long.",
-    privacyMaskingAllow: "Valeurs autorisées",
+    privacyMaskingAllow: "Exceptions personnelles",
     privacyMaskingAllowDescription:
-      "Une valeur par ligne. Une valeur détectée n’est envoyée telle quelle que si elle correspond en entier et respecte la casse. Le réglage de casse des mots personnalisés n’affecte pas cette liste.",
+      "Une valeur exacte par ligne. La comparaison respecte la casse. Les règles de l’organisation restent applicables.",
     privacyMaskingAllowPlaceholder: "exemple@exemple.test",
-    privacyMaskingSaved: "Paramètres de masquage enregistrés.",
-    privacyMaskingSave: "Enregistrer le masquage",
+    privacyMaskingSaved: "Règles personnelles enregistrées.",
+    privacyMaskingSave: "Enregistrer mes règles",
     privacyMaskingPageDescription:
-      "Choisissez ce qui ne part jamais vers le fournisseur du modèle et testez les règles sur un texte d'exemple avant de lancer une tâche.",
+      "Complétez les règles de votre organisation en précisant les contenus à masquer ou à bloquer. Testez le résultat sur un exemple avant d’enregistrer.",
     privacyMaskingWhatToMask: "Quoi masquer",
     privacyMaskingTryIt: "Essayer",
     privacyMaskingTryItDescription:
-      "Collez un texte qu'un agent pourrait envoyer. Il est masqué ici comme dans une vraie requête, et rien n'est conservé.",
+      "Testez les règles communes et votre brouillon. L’aperçu n’utilise pas d’IA et ne conserve pas l’exemple.",
     privacyMaskingTryItPlaceholder:
       "Déployez avec la clé sk-proj-… puis appelez l'API de préproduction",
     privacyMaskingTryItOutput: "Aperçu du texte avec les règles du brouillon",
     privacyMaskingTryItEmpty: "Rien dans ce texte ne serait masqué.",
     privacyMaskingTryItOffNote:
-      "Le masquage est désactivé. Cet aperçu montre ce qui serait remplacé une fois activé.",
+      "Vos règles sont désactivées. L’aperçu montre leur effet une fois activées.",
     privacyMaskingKindPrivateKey: "Clé privée",
     privacyMaskingKindApiKey: "Clé d'API",
     privacyMaskingKindToken: "Jeton",
@@ -351,19 +351,18 @@ export const settingsResources = {
     privacyMaskingKindPhone: "Numéro de téléphone",
     privacyMaskingKindIdCard: "Numéro de pièce d'identité",
     privacyMaskingKindBankCard: "Numéro de carte bancaire",
-    privacyMaskingActivity: "Activité de masquage",
+    privacyMaskingActivity: "Historique de protection",
     privacyMaskingActivityDescription:
-      "Consultez les requêtes avec des remplacements des 30 derniers jours. L’activité indique les types, les longueurs, les emplacements et les nombres de remplacements, jamais les valeurs d’origine.",
+      "Consultez les décisions et l’état des envois. Le texte détecté n’est pas conservé ici.",
     privacyMaskingSections: "Configuration et activité",
-    privacyMaskingSectionSettings: "Configuration",
-    privacyMaskingSectionActivity: "Activité",
+    privacyMaskingSectionSettings: "Mes règles",
+    privacyMaskingSectionActivity: "Historique",
     privacyMaskingActivityPeriod: "Période",
     privacyMaskingActivity7Days: "7 jours",
     privacyMaskingActivity30Days: "30 jours",
     privacyMaskingActivityMasked: "valeurs remplacées",
     privacyMaskingActivityRequests: "requêtes",
-    privacyMaskingActivityEmpty:
-      "Aucune requête masquée sur cette période pour l'instant.",
+    privacyMaskingActivityEmpty: "Aucune activité sur cette période.",
     privacyMaskingActivityLoadMore: "Charger plus",
     privacyMaskingActivityHintLength: "{{length}} caractères",
     privacyMaskingActivityLocationPrompt: "Invite",
@@ -373,7 +372,7 @@ export const settingsResources = {
     privacyMaskingActivityLocationTools: "Définitions d’outils",
     privacyMaskingActivityLocationOther: "Autre",
     privacyMaskingBehaviorNote:
-      "Le modèle voit des jetons au lieu des valeurs réelles. Les tâches qui doivent examiner un secret peuvent échouer tant que vous n’ajoutez pas cette valeur à la liste autorisée.",
+      "Le masquage peut affecter les tâches nécessitant des valeurs exactes. Évitez de coller des identifiants réels dans le chat.",
     appearancePageDescription:
       "Choisissez le thème de {{productName}} et la taille de police de base.",
     theme: "Thème",

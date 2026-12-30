@@ -235,7 +235,7 @@ try {
     recursive: true,
   });
   await cp(
-    join(repository, "scripts/public-knowledge-load-controller.mjs"),
+    join(repository, "scripts/benchmarks/public-knowledge-load-controller.mjs"),
     join(root, "controller.mjs"),
   );
   const baseImage =

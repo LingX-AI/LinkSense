@@ -12,7 +12,7 @@
 
 ### 用户实际运行的版本
 
-- [入口脚本](../../deploy/install/install-core.sh#L3) 由官网 `/raw/` 提供。实取 Core 入口 2,650 字节，与该 main 文件逐字节一致。随后从 GitHub latest 下载 212,704 字节的正式安装器，SHA-256 与 v0.3.16 清单一致。正式安装器及 CLI 由 [打包器](../../scripts/bundle-release-installers.mjs#L15) 内联公共函数生成。入口使用 POSIX `sh`。
+- [入口脚本](../../deploy/install/install-core.sh#L3) 由官网 `/raw/` 提供。实取 Core 入口 2,650 字节，与该 main 文件逐字节一致。随后从 GitHub latest 下载 212,704 字节的正式安装器，SHA-256 与 v0.3.16 清单一致。正式安装器及 CLI 由 [打包器](../../scripts/installer/bundle-release-installers.mjs#L15) 内联公共函数生成。入口使用 POSIX `sh`。
 - 截至审查时，`main` 的历史记录保留、containerd 路径检查、并行队列停滞判断和拉取失败详情尚未随 v0.3.16 发布。后文涉及 20 分钟批次停滞的是 main 行为。不能把它当作旧版现场报障的原因。
 - [已装 CLI](../../deploy/release/linksense-cli.sh#L911) 调用本机 `bin/upgrade.sh`。[官网升级入口](../../deploy/install/upgrade.sh#L25) 下载目标版本脚本。旧安装使用前者时，至少本次升级的前置检查和备份仍由旧逻辑执行。新脚本即使修复也须覆盖这两条路径。[宿主适配说明](../../deploy/release/HOST-ADAPTATION.md#L124) 已指出该边界。不要静默改写已发布资产。
 
@@ -32,7 +32,7 @@
 
 **证据。** [原卷检查](../../deploy/release/linksense-installer.sh#L1684)对纯 Core 只查五个卷。新目标卷在[预检通过](../../deploy/release/linksense-installer.sh#L2423)前未确认归属。[创建逻辑](../../deploy/release/linksense-installer.sh#L1398)复用已有的同名卷，[发布分词器](../../deploy/release/linksense-installer.sh#L1612)会写入、替换和清除目录。
 
-**复现。** Core 状态只登记五个卷，模拟 Docker 里另有未登记的 `linksense-elasticsearch` 和 `linksense-tokenizer`。`convert --to full --check` 返回 0，未检查两卷。正式路径向分词器卷发出读写挂载和替换命令，测试在 `compose config` 处拦截。[现有测试](../../scripts/installer-runtime-regressions.test.mjs#L235)覆盖首次创建与已登记卷丢失，未覆盖陌生同名卷。
+**复现。** Core 状态只登记五个卷，模拟 Docker 里另有未登记的 `linksense-elasticsearch` 和 `linksense-tokenizer`。`convert --to full --check` 返回 0，未检查两卷。正式路径向分词器卷发出读写挂载和替换命令，测试在 `compose config` 处拦截。[现有测试](../../scripts/installer/installer-runtime-regressions.test.mjs#L235)覆盖首次创建与已登记卷丢失，未覆盖陌生同名卷。
 
 **修复与验收。** 检查和执行共用目标资源清单，在停机前拒绝冲突，写入前再次验证。已登记的 Full 保留卷可经身份核验复用。首次创建须能识别属于本次操作的卷，覆盖刚创建就断电的场景。旧实例缺标签不能直接判成外部资源，也不能单凭名字认领。无法证明归属时原地停止，给出核对方式。
 
@@ -150,7 +150,7 @@ Ubuntu 24.04.2，Linux AMD64，16 vCPU，约 78.5 GiB 内存，ext4、overlay2�
 | --- | --- | --- |
 | 镜像源选择 | [main](../../deploy/release/linksense-host.sh#L829)固定先 ACR，批次无有效进展可等 1,200 秒，[整段](../../deploy/release/linksense-installer.sh#L1466)可到 2,700 秒。先用已需下载的小镜像验证 Engine 真实路径，按本次操作记录成功源与错误，明确不可达或缺摘要时及时转同摘要候选。区分排队、传输、解压和真正停滞。 | 不把所有超时改为 30 秒。保留双槽和排队保护，避免在慢盘上增加并发或取消已在解压的层。计时目标超出后继续安全执行并记录超标。 |
 | 进度和终止 | [当前 PTY](../../deploy/release/linksense-host.sh#L737)依赖 `script` 和重复扫描拉取日志。先分离记录和渲染，限制日志体积。独立包可试 [Docker Engine 的结构化拉取进度](https://docs.docker.com/reference/api/engine/version-history/)，逐层聚合，处理无总量、已缓存和错误事件。 | 先验证本地 Unix socket、Desktop context、代理、凭据助手、取消和 API 版本协商。继续让 Compose 管理服务拓扑。没有验证等价性前保留 Docker CLI 路径。 |
-| 服务启动 | [启动函数](../../deploy/release/linksense-host.sh#L16)全栈启动后再次强制重建 Gateway。仅在确定全新且无旧网关时试验省去第二次重建。对 [健康快照](../../deploy/release/linksense-host.sh#L1126)尝试一次收集全部容器 ID、批量 inspect，按服务及副本稳定排序。 | 旧部署 Web 替换后的 DNS 和模板刷新仍必需。保留 30 秒稳定窗口和所有副本的重启、OOM、健康检查，覆盖 [网关回归](../../scripts/installer-runtime-regressions.test.mjs#L653)。 |
+| 服务启动 | [启动函数](../../deploy/release/linksense-host.sh#L16)全栈启动后再次强制重建 Gateway。仅在确定全新且无旧网关时试验省去第二次重建。对 [健康快照](../../deploy/release/linksense-host.sh#L1126)尝试一次收集全部容器 ID、批量 inspect，按服务及副本稳定排序。 | 旧部署 Web 替换后的 DNS 和模板刷新仍必需。保留 30 秒稳定窗口和所有副本的重启、OOM、健康检查，覆盖 [网关回归](../../scripts/installer/installer-runtime-regressions.test.mjs#L653)。 |
 | Full 启动和功能验证 | 分别记录 ES 可用、Docling API、worker 首个任务、OCR、分块、迁移、网关和稳定观察。先量耗时，再测试将只读稳定观察与真实功能探针重叠。若观察期已过而探针仍在运行，持续观察至二者完成。 | 重叠部分理论最多节省两者中较短的时间。禁止将 Full 验证改成后台任务后提前显示成功。保留 [Compose 依赖条件](https://docs.docker.com/compose/how-tos/startup-order/)和失败现场。 |
 
 ### 4. 终端技术选型
@@ -342,7 +342,7 @@ Full 用了 429 秒下载余下镜像和分词器，约占总时长 75%。Core �
 - [镜像选择](../../deploy/release/linksense-host.sh)默认先用公司 ACR，`off` 仅向原仓库发起新请求。现在还能指定一个可信的就近仓库，按发布清单的同一摘要下载，失败后回源。拒绝含凭据、标签、协议或歧义路径的值，错误消息只显示配置项名称。以前未记录在文档中的任意字符串曾被当作默认值，升级前应改成 `auto`、`off` 或合规仓库名。没有改动发布清单格式和已安装状态格式。
 - [拉取流程](../../deploy/release/linksense-installer.sh)先检查 BusyBox 和 PostgreSQL。随后优先下载 Docling、Worker 和 Elasticsearch，Core 跳过两个 Full 专属镜像。并发上限仍是两个。普通磁盘预检发现缺失镜像后立即使用完整空间预算，转换预检继续逐项统计。预检遇到已安装的同摘要别名时只验证本地缓存，磁盘和 CPU 探测不会改写回源地址。拉取时重新检查缓存，避免在预检后镜像被清理时请求旧仓库。
 - 安装耗时文件保留原有字段，并按镜像记录等待秒数和最终来源。该耗时覆盖缓存检查、重试、传输和解压，允许重叠。字段不包含仓库地址和凭据。旧版只有阶段数据的文件仍可读取。
-- Docker 29 实测会访问索引里关联当前平台的证明清单。首轮测试仓库遗漏此类清单时，BusyBox 和 PostgreSQL 在两个架构清单都存在的情况下仍收到 404。[同步脚本](../../scripts/release-image-mirror.mjs)现在也核对这些证明清单的摘要，启用匿名验证时以未登录身份读取。缺失、权限不足或内容损坏都会阻止同步脚本报告成功。未执行实际推送。
+- Docker 29 实测会访问索引里关联当前平台的证明清单。首轮测试仓库遗漏此类清单时，BusyBox 和 PostgreSQL 在两个架构清单都存在的情况下仍收到 404。[同步脚本](../../scripts/release/release-image-mirror.mjs)现在也核对这些证明清单的摘要，启用匿名验证时以未登录身份读取。缺失、权限不足或内容损坏都会阻止同步脚本报告成功。未执行实际推送。
 
 ### 可复核的样本
 

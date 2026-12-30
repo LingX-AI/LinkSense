@@ -22,6 +22,29 @@ afterEach(async () => {
 })
 
 describe("administrator audit privacy contracts", () => {
+  it("only exposes boolean local search and sharing permissions in settings metadata", () => {
+    const data = { mode: "local", local_search_allowed: true, local_share_allowed: false }
+    expect(sanitizeAuditMetadata("sensitive_data_settings_updated", data)).toEqual(data)
+    expect(sanitizeAuditMetadata("sensitive_data_settings_updated", { ...data, local_share_allowed: "private" }))
+      .toEqual({ mode: "local", local_search_allowed: true })
+  })
+
+  it("preserves typed protection revisions and counts and rejects raw content", () => {
+    const metadata = {
+      revision: 3, enabled: false, inspection: "every_request", word_count: 5, custom_rule_count: 7,
+      words: "private", decision_endpoint: "private", prompt: "private", allow_count: "private",
+    }
+    expect(sanitizeAuditMetadata("sensitive_data_settings_updated", metadata)).toEqual({
+      revision: 3, enabled: false, inspection: "every_request", word_count: 5, custom_rule_count: 7,
+    })
+    expect(sanitizeAuditMetadata("privacy_masking_settings_updated", metadata)).toEqual({
+      revision: 3, enabled: false, word_count: 5, custom_rule_count: 7,
+    })
+    expect(sanitizeAuditMetadata("data_protection_decided", {
+      revision: 3, source: "model", action: "blocked", outcome: "not_sent", request_id: "private",
+    })).toEqual({ revision: 3, source: "model", action: "blocked", outcome: "not_sent" })
+  })
+
   it("preserves nullable targets in the permanent audit log response", async () => {
     const fixture = await auditFixture()
     const createdAt = new Date("2026-07-11T08:00:00.000Z")
@@ -54,6 +77,29 @@ describe("administrator audit privacy contracts", () => {
         target_id: null,
       }),
     ])
+  })
+
+  it("returns only the requested community statistics action and effective state", async () => {
+    const fixture = await auditFixture()
+    fixture.prisma.auditLog.findMany.mockResolvedValueOnce([{
+      id: "audit-community-statistics",
+      actorId: ADMIN_ID,
+      action: "community_statistics_updated",
+      targetType: "system_settings",
+      targetId: null,
+      result: "success",
+      metadataJson: {
+        action: "enable", enabled: false, token: "secret", grant: "private",
+        community_statistics_opt_in: true,
+      },
+      ipAddress: null,
+      userAgent: null,
+      createdAt: new Date("2026-07-11T08:00:00.000Z"),
+    }])
+
+    const response = await fixture.app.inject({ method: "GET", url: "/admin/audit" })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().data.items[0].metadata).toEqual({ action: "enable", enabled: false })
   })
 
   it("projects only safe conversation metadata and never reads, searches, or returns titles", async () => {
@@ -723,6 +769,17 @@ describe("audit CSV page streaming", () => {
 })
 
 describe("AuditService metadata boundary", () => {
+  it("retains explicit community statistics choices without inventing one for older installations", () => {
+    const legacy = { role: "admin", initialized_at: "2026-07-11T08:00:00.000Z" }
+    expect(sanitizeAuditMetadata("system_initialized", legacy)).toEqual(legacy)
+    for (const community_statistics_opt_in of [true, false]) {
+      const metadata = { ...legacy, community_statistics_opt_in }
+      expect(sanitizeAuditMetadata("system_initialized", {
+        ...metadata, token: "secret", community_statistics: "private", enabled: true,
+      })).toEqual(metadata)
+    }
+  })
+
   it("keeps request provenance but drops secret, content, URL, object-key, and nested metadata", async () => {
     const create = vi.fn(async () => ({}))
     const service = new AuditService({ auditLog: { create } } as never)

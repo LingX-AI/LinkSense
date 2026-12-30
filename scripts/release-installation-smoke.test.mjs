@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, assertCleanDaemon, assertPreserved, configureInstalledHarness, createSmokeCertificates, ensureInstalledAgentPackage, installationBudget, installedAgentBootstrap, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, verificationPassword, verifyDefaultWorldEnvironment, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
-import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, configureInstalledHarness, createSmokeCertificates, ensureInstalledAgentPackage, installationBudget, installedAgentBootstrap, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, verificationPassword, verifyDefaultWorldEnvironment, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus, verifyTelemetryIsolation } from "./release-installation-smoke.mjs"
+import { createHarnessModelFixture, harnessFixtureCancellation, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
 
 test("smoke TLS uses a temporary CA signing a non-self-signed loopback server certificate", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-smoke-cert-test-"))
@@ -340,24 +340,61 @@ for (const [harness, streamMatchesTurn, afterRestart] of [
   })
 }
 
-test("the isolated model fixture requires authorization and prior context to answer a follow-up", async t => {
-  const id = "01900000-0000-7000-8000-000000000001"
-  const key = "b".repeat(64)
-  const server = createHarnessModelFixture(id, key).listen(0, "127.0.0.1")
+const harnessTestId = "01900000-0000-7000-8000-000000000001"
+const harnessTestKey = "b".repeat(64)
+const historyNote = "These are persisted messages from the conversation before this task. Use them as prior conversation context; the current request below is authoritative."
+const instructionPrefix = "Installed harness task instructions, environment, and skills.\n".repeat(60)
+const instructionSuffix = "\n\n<linksense_goal_round>\nFollow the current request.\n</linksense_goal_round>"
+const wrapped = prompt => `${instructionPrefix}${prompt}${instructionSuffix}`
+const user = content => ({ role: "user", content })
+const assistant = content => ({ role: "assistant", content })
+const [first, second] = harnessFixtureTurns(harnessTestId)
+const completed = [
+  { role: "user", text: first.prompt },
+  { role: "assistant", text: first.reply },
+]
+const interrupted = [...completed, { role: "user", text: harnessFixtureCancellation.prompt }]
+
+function rebuiltHistoryPrompt(entries, prompt, note = historyNote) {
+  return [
+    "<linksense_conversation_history>",
+    note,
+    entries.map(entry => JSON.stringify(entry)).join("\n"),
+    "</linksense_conversation_history>",
+    prompt,
+  ].join("\n\n")
+}
+
+async function harnessModelRequest(t, options = {}) {
+  const server = createHarnessModelFixture(harnessTestId, harnessTestKey, options).listen(0, "127.0.0.1")
   t.after(() => new Promise(resolve => {
     server.close(resolve)
     server.closeAllConnections()
   }))
   await once(server, "listening")
-  const [first, second] = harnessFixtureTurns(id)
-  const user = content => ({ role: "user", content })
-  const request = (messages, token = key) => fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ model: harnessFixtureModel, stream: true, messages }),
-    signal: AbortSignal.timeout(2000),
-  })
-  assert.equal((await request([user(first.prompt)], "incorrect")).status, 401)
+  return (messages, { token = harnessTestKey, signal = AbortSignal.timeout(2000) } = {}) =>
+    fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ model: harnessFixtureModel, stream: true, messages }),
+      signal,
+    })
+}
+
+test("the isolated model fixture requires authorization and prior context to answer a follow-up", async t => {
+  const request = await harnessModelRequest(t)
+  const completedReply = async (messages, reply) => {
+    const response = await request(messages)
+    assert.equal(response.status, 200, JSON.stringify(messages))
+    const body = await response.text()
+    assert.ok(body.includes(reply))
+    assert.ok(body.includes('"role":"assistant"'))
+    assert.ok(body.includes('"finish_reason":"stop"'))
+    assert.ok(body.includes('"total_tokens":16'))
+    assert.ok(body.includes("data: [DONE]"))
+    assert.ok(!body.includes(harnessFixtureCancellation.partial))
+  }
+  assert.equal((await request([user(first.prompt)], { token: "incorrect" })).status, 401)
   for (const messages of [[user(second.prompt)], [user(first.prompt), user(second.prompt)]]) {
     assert.equal((await request(messages)).status, 400)
   }
@@ -372,50 +409,113 @@ test("the isolated model fixture requires authorization and prior context to ans
   const body = await resumed.text()
   assert.ok(body.includes(second.reply))
   assert.ok(body.includes('"total_tokens":16'))
-})
-
-test("the model fixture holds a partial reply open until the client cancels", { timeout: 5000 }, async t => {
-  const id = "01900000-0000-7000-8000-000000000001"
-  const key = "b".repeat(64)
-  const cancelled = Promise.withResolvers()
-  const server = createHarnessModelFixture(id, key, { onCancellation: cancelled.resolve }).listen(0, "127.0.0.1")
-  t.after(() => new Promise(resolve => {
-    server.close(resolve)
-    server.closeAllConnections()
-  }))
-  await once(server, "listening")
-  const abort = new AbortController()
-  const first = harnessFixtureTurns(id)[0]
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: harnessFixtureModel, stream: true, messages: [
-        { role: "user", content: first.prompt },
-        { role: "assistant", content: first.reply },
-        { role: "user", content: "Start the installation cancellation check." },
-      ],
-    }),
-    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(4000)]),
-  })
-  assert.equal(response.status, 200)
-  const reader = response.body.getReader()
-  try {
-    let data = ""
-    while (!data.includes("Streaming before cancellation.")) {
-      const { value, done } = await reader.read()
-      assert.equal(done, false)
-      data += new TextDecoder().decode(value)
-    }
-    assert.doesNotMatch(data, /finish_reason":"stop"|\[DONE\]/u)
-    abort.abort()
-    await cancelled.promise
-  } finally {
-    abort.abort()
-    reader.releaseLock()
+  const rebuilt = rebuiltHistoryPrompt(interrupted, wrapped(second.prompt))
+  const splitAt = rebuilt.lastIndexOf(wrapped(second.prompt)) + 10
+  const valid = [
+    [[{ role: "system", content: "Installed harness system instructions." }, user(wrapped(first.prompt))], first.reply],
+    [[user("Agent instructions"), user(wrapped(first.prompt))], first.reply],
+    [[
+      { role: "system", content: "Installed harness system instructions." },
+      user("Agent instructions"),
+      user(wrapped(first.prompt)),
+      assistant(wrapped(first.reply)),
+      { role: "tool", content: "tool output" },
+      user(wrapped(second.prompt)),
+    ], second.reply],
+    [[user(rebuiltHistoryPrompt(completed, second.prompt))], second.reply],
+    [[
+      { role: "system", content: "Installed harness system instructions." },
+      user(rebuiltHistoryPrompt(completed, wrapped(second.prompt))),
+    ], second.reply],
+    [[user(`${instructionPrefix}${rebuiltHistoryPrompt(interrupted, wrapped(second.prompt))}${instructionSuffix}`)], second.reply],
+    [[user(`instructions: ${harnessFixtureCancellation.prompt}\n${rebuiltHistoryPrompt(interrupted, second.prompt)}`)], second.reply],
+    [[user(rebuiltHistoryPrompt([
+      ...completed,
+      { role: "user", text: harnessFixtureCancellation.prompt },
+      { role: "user", text: "Another interrupted input." },
+    ], second.prompt))], second.reply],
+    [[user(rebuiltHistoryPrompt(completed, second.prompt, "Prior persisted conversation:"))], second.reply],
+    [[user(first.prompt), assistant(first.reply), user(rebuiltHistoryPrompt(completed, wrapped(second.prompt)))], second.reply],
+    [[
+      user([{ type: "text", text: first.prompt }]),
+      assistant([{ type: "text", text: first.reply }]),
+      user([{ type: "text", text: second.prompt }]),
+    ], second.reply],
+    [[user([{ type: "text", text: rebuilt.slice(0, splitAt) }, { type: "text", text: rebuilt.slice(splitAt) }])], second.reply],
+  ]
+  for (const [messages, reply] of valid) await completedReply(messages, reply)
+  const validHistory = rebuiltHistoryPrompt(completed, second.prompt)
+  const invalid = [
+    [user(rebuiltHistoryPrompt([completed[0]], second.prompt))],
+    [user(rebuiltHistoryPrompt([{ role: "user", text: first.prompt }, { role: "user", text: first.reply }], second.prompt))],
+    [user(rebuiltHistoryPrompt([{ role: "assistant", text: first.reply }, { role: "user", text: first.prompt }], second.prompt))],
+    [user(rebuiltHistoryPrompt([{ role: "user", text: first.prompt }, { role: "assistant", text: "Wrong reply" }], second.prompt))],
+    [user(rebuiltHistoryPrompt([{ role: "user", text: wrapped(first.prompt) }, completed[1]], second.prompt))],
+    [user(rebuiltHistoryPrompt([completed[0], { role: "assistant", text: wrapped(first.reply) }], second.prompt))],
+    [user(validHistory.replace(JSON.stringify(completed[0]), '{"role":"user","text":'))],
+    [user(rebuiltHistoryPrompt([{ role: "user", text: first.prompt }, { role: "system", text: first.reply }], second.prompt))],
+    [user(`${first.prompt}\n${first.reply}`), user(second.prompt)],
+    [user(first.prompt), user(first.reply), user(second.prompt)],
+    [user(first.prompt), { role: "unknown", content: "wrapper" }, user(second.prompt)],
+    [assistant(first.reply), user(first.prompt), user(second.prompt)],
+    [user(first.prompt), assistant("Wrong reply"), user(second.prompt)],
+    [user(first.prompt), assistant(first.reply), user("Unexpected current question.")],
+  ]
+  for (const messages of invalid) {
+    const response = await request(messages)
+    assert.equal(response.status, 400, JSON.stringify(messages))
+    await response.arrayBuffer()
   }
 })
 
+test("the model fixture holds a partial reply open until the client cancels", { timeout: 5000 }, async t => {
+  const cases = [
+    {
+      followUp: [user(first.prompt), assistant(first.reply), user(harnessFixtureCancellation.prompt), user(second.prompt)],
+      cancel: [user(first.prompt), assistant(first.reply), user("Start the installation cancellation check.")],
+    },
+    {
+      followUp: [user(rebuiltHistoryPrompt(interrupted, wrapped(second.prompt)))],
+      cancel: [user(`${instructionPrefix}${rebuiltHistoryPrompt(completed, wrapped(harnessFixtureCancellation.prompt))}${instructionSuffix}`)],
+    },
+  ]
+  for (const { followUp, cancel } of cases) {
+    let cancelledCount = 0
+    const cancelled = Promise.withResolvers()
+    const request = await harnessModelRequest(t, {
+      onCancellation: () => {
+        cancelledCount += 1
+        cancelled.resolve()
+      },
+    })
+    const followUpResponse = await request(followUp)
+    assert.equal(followUpResponse.status, 200)
+    const followBody = await followUpResponse.text()
+    assert.ok(followBody.includes(second.reply))
+    assert.ok(followBody.includes("data: [DONE]"))
+    assert.ok(!followBody.includes(harnessFixtureCancellation.partial))
+    assert.equal(cancelledCount, 0)
+    const abort = new AbortController()
+    const response = await request(cancel, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(4000)]) })
+    assert.equal(response.status, 200)
+    const reader = response.body.getReader()
+    try {
+      let data = ""
+      while (!data.includes("Streaming before cancellation.")) {
+        const { value, done } = await reader.read()
+        assert.equal(done, false)
+        data += new TextDecoder().decode(value)
+      }
+      assert.doesNotMatch(data, /finish_reason":"stop"|\[DONE\]/u)
+      abort.abort()
+      await cancelled.promise
+      assert.equal(cancelledCount, 1)
+    } finally {
+      abort.abort()
+      reader.releaseLock()
+    }
+  }
+})
 
 test("installation accepts only a canonical administrator UUID and never reports the raw response", () => {
   const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
@@ -443,6 +543,27 @@ test("smoke commands remove every installation Agent selector from child environ
     env: { LINKSENSE_AI_HARNESS: "dsh", LINKSENSE_INSTALLED_AI_HARNESS: "ai-sdk" },
   })
   assert.equal(install.stdout, "unset:unset")
+})
+
+test("release smoke blocks telemetry even in production mode and checks every API replica", async () => {
+  const command = await runSmokeCommand("sh", ["-ec", 'echo "$LINKSENSE_TELEMETRY_DISABLED:${LINKSENSE_TELEMETRY_HOST_OS-unset}"'], {
+    env: { NODE_ENV: "production", LINKSENSE_TELEMETRY_DISABLED: "false", LINKSENSE_TELEMETRY_HOST_OS: "macos" },
+  })
+  assert.equal(command.stdout.trim(), "true:unset")
+  const api = {
+    Config: { Labels: { "com.docker.compose.service": "api" }, Env: [
+      "LINKSENSE_TELEMETRY_DISABLED=true", "LINKSENSE_TELEMETRY_HOST_OS=linux",
+      "LINKSENSE_TELEMETRY_STATE_DIR=/srv/linksense/telemetry",
+    ] },
+    Mounts: [{ Name: "linksense-telemetry", Destination: "/srv/linksense/telemetry", RW: true }],
+  }
+  verifyTelemetryIsolation([api, structuredClone(api)], "linux")
+  assert.throws(() => verifyTelemetryIsolation([api, { ...api, Mounts: [] }], "linux"), /volume/u)
+  const second = structuredClone(api)
+  second.Config.Env.shift()
+  assert.throws(() => verifyTelemetryIsolation([api, second], "linux"), /every API/u)
+  second.Config.Labels["com.docker.compose.service"] = "runner"
+  assert.throws(() => verifyTelemetryIsolation([api, second], "linux"), /Only the API/u)
 })
 
 test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {
@@ -603,7 +724,7 @@ test("installation HTTPS uses the distribution's available CA bundle and fails c
   await assert.rejects(readSystemCaBundle([directory, rpm]), { code: "EISDIR" })
 })
 
-test("installation accounts use random passwords within the application's 8–16 character policy", () => {
+test("installation accounts use random passwords compatible with previous releases limited to 16 characters", () => {
   const passwords = Array.from({ length: 20 }, verificationPassword)
   assert.equal(new Set(passwords).size, passwords.length)
   for (const password of passwords) {
@@ -684,6 +805,9 @@ test("logs redact credentials, credential-bearing URLs, and bearer tokens", () =
 test("repair and upgrade verification reject changed secrets or replaced persistent volumes without disclosing values", () => {
   const snapshot = { installedAt: "2026-10-01T00:00:00Z", secrets: { SECRET: "private-value" }, resources: { LINKSENSE_WORKER_MEMORY_MB: "6144" }, volumes: [{ Name: "data", CreatedAt: "original" }] }
   assert.doesNotThrow(() => assertPreserved(snapshot, structuredClone(snapshot)))
+  const upgraded = { ...snapshot, volumes: [...snapshot.volumes, { Name: "linksense-telemetry", CreatedAt: "new" }] }
+  assertPreserved(snapshot, upgraded)
+  assert.throws(() => assertPreserved(upgraded, snapshot), /Persistent volumes/u)
   for (const changed of [{ installedAt: "another-time" }, { secrets: { SECRET: "different-value" } }, { resources: { LINKSENSE_WORKER_MEMORY_MB: "4096" } }, { volumes: [{ Name: "data", CreatedAt: "replacement" }] }]) {
     assert.throws(() => assertPreserved(snapshot, { ...snapshot, ...changed }), error => !error.message.includes("private-value") && !error.message.includes("different-value"))
   }

@@ -1,3 +1,4 @@
+import { defaultProtectionPolicy } from "@linksense/shared";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -200,8 +201,13 @@ describe("controller and dynamic worker HTTP contracts", () => {
           serviceSessionId ? { serviceSessionId } : {},
         );
 
-        await expect(sink.recordPrivacyMasking(capture)).resolves.toBeUndefined();
-        expect(record).toHaveBeenCalledExactlyOnceWith(legacyApi ? { ...capture, hints: [] } : capture);
+        if (legacyApi) {
+          await expect(sink.recordPrivacyMasking(capture)).rejects.toThrow("400");
+          expect(record).not.toHaveBeenCalled();
+        } else {
+          await expect(sink.recordPrivacyMasking(capture)).resolves.toBeUndefined();
+          expect(record).toHaveBeenCalledExactlyOnceWith(capture);
+        }
         expect(workers.request).not.toHaveBeenCalled();
       } finally {
         await sink?.close();
@@ -236,8 +242,20 @@ describe("controller and dynamic worker HTTP contracts", () => {
     expect(timeoutSpy).toHaveBeenCalledWith(110_000);
   });
 
-  it("preserves capability metadata and privacy masking over Fetch", async () => {
+  it.each([false, true])("preserves capability metadata and privacy masking over Fetch (catalog granted: %s)", async (catalogGranted) => {
+    const credentialSource = "LINKSENSE_CREDENTIAL_" + "A".repeat(32);
+    const capability = {
+      id: capabilityId,
+      name: "pdf",
+      type: "plugin",
+      revision: "2026-07-19T00:00:00.000Z",
+      credentialEnvironment: { PDF_API_KEY: credentialSource },
+    };
+    const environment = { [credentialSource]: "fixture-plugin-credential" };
+    const capabilityGeneration = "a".repeat(64);
+    const mcpGeneration = "c".repeat(64);
     const privacyMasking = {
+      organization: defaultProtectionPolicy, policy_revision: 1,
       revision: 3,
       secrets: true,
       personal: false,
@@ -372,7 +390,9 @@ describe("controller and dynamic worker HTTP contracts", () => {
               privacyMasking,
             },
             expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
-            capabilityGeneration: "a".repeat(64),
+            ...(catalogGranted ? { capabilityCatalog: true } : {}),
+            capabilityGeneration,
+            mcpGeneration,
             codexThreadId: null,
             context: {
               userInput: "Use the selected PDF plugin.",
@@ -388,14 +408,8 @@ describe("controller and dynamic worker HTTP contracts", () => {
               ],
               prioritySkills: [],
             },
-            capabilities: [
-              {
-                id: capabilityId,
-                name: "pdf",
-                type: "plugin",
-                revision: "2026-07-19T00:00:00.000Z",
-              },
-            ],
+            capabilities: [capability],
+            environment,
           },
         });
 
@@ -405,7 +419,9 @@ describe("controller and dynamic worker HTTP contracts", () => {
           ownerId,
           contentType: "application/json",
         });
-        expect(forwardedBody?.environment).toEqual({});
+        expect(forwardedBody?.capabilities).toEqual([capability]);
+        expect(forwardedBody?.environment).toEqual(environment);
+        expect(forwardedBody?.modelProvider).toMatchObject({ privacyMasking });
         expect(forwardedBody?.context).toMatchObject({
           requireFinalResponse: true,
           selectedKnowledgeBases: [{ id: "10000000-0000-4000-8000-000000000001", name: "Knowledge base" }],
@@ -427,16 +443,23 @@ describe("controller and dynamic worker HTTP contracts", () => {
               name: "Knowledge base",
             },
           ],
-          capabilities: [
-            {
-              id: capabilityId,
-              name: "pdf",
-              type: "plugin",
-              revision: "2026-07-19T00:00:00.000Z",
-            },
-          ],
-          environment: {},
         });
+        expect(workerInput).not.toHaveProperty("capabilities");
+        expect(workerInput).not.toHaveProperty("environment");
+        if (catalogGranted) {
+          expect(workerInput?.capabilityRuntime).toEqual({
+            capabilities: [capability],
+            capabilityGeneration,
+            mcpGeneration,
+            mcpServers: [],
+            environment,
+            applicationScoped: false,
+            priorityCapabilityIds: [capabilityId],
+          });
+        } else {
+          expect(workerInput).not.toHaveProperty("capabilityRuntime");
+          expect(JSON.stringify(workerInput)).not.toContain(environment[credentialSource]);
+        }
         expect(forwardedBody).not.toHaveProperty("capabilities.0.sourcePath");
       } finally {
         await controllerServer.close();

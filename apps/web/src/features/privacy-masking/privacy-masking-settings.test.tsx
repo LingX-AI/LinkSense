@@ -1,15 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   defaultPrivacyMaskingSettings,
   updatePrivacyMaskingSettingsSchema,
 } from "@linksense/shared"
 
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog"
 import i18n from "@/i18n"
-import { PrivacyMaskingSettingsPage } from "@/features/privacy-masking/privacy-masking-settings"
+import { ProtectionTabs } from "@/features/privacy-masking/privacy-masking-settings"
 import { privacyMaskingRuleMessages } from "@/features/privacy-masking/rule-messages"
 
 afterEach(() => {
@@ -45,67 +46,127 @@ function renderPage() {
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <PrivacyMaskingSettingsPage />
+      <ProtectionTabs />
     </QueryClientProvider>
   )
 }
 
-describe("privacy masking settings page", () => {
-  it("keeps a desktop masking draft on Escape and stops prompting after save", async () => {
-    const url = window.location.href
-    window.history.replaceState(null, "", "/settings/mask")
-    window.sessionStorage.setItem("linksense.desktopEditor", "1")
-    try {
-      await i18n.changeLanguage("zh-CN")
-      const interaction = userEvent.setup()
-      const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (isActivityRequest(input)) return emptyActivity()
-        if (init?.method === "PUT") {
-          const { settings } = updatePrivacyMaskingSettingsSchema.parse(
-            JSON.parse(String(init.body))
-          )
-          return envelope({ revision: 1, settings })
-        }
-        return envelope({ revision: 0, settings: defaultPrivacyMaskingSettings })
-      })
-      vi.stubGlobal("fetch", request)
-      renderPage()
-      const leave = () =>
-        window.dispatchEvent(
-          new Event("linksense:settings:leave", { cancelable: true })
-        )
-      const toggle = await screen.findByRole("switch", {
-        name: i18n.t("settings.privacyMaskingEnabled"),
-      })
-      const save = screen.getByRole("button", { name: i18n.t("settings.privacyMaskingSave") })
-      expect(leave()).toBe(true)
-      await interaction.click(toggle)
-      await act(async () => expect(leave()).toBe(false))
-      expect(await screen.findByRole("alertdialog")).toBeVisible()
-      await interaction.keyboard("{Escape}")
-      expect(screen.queryByRole("alertdialog")).toBeNull()
-      expect(toggle).toBeChecked()
-      expect(save).toBeEnabled()
-      await interaction.click(save)
-      await waitFor(() => expect(save).toBeDisabled())
-      await waitFor(() => expect(leave()).toBe(true))
-      expect(request.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1)
-    } finally {
-      window.history.replaceState(null, "", url)
-      window.sessionStorage.removeItem("linksense.desktopEditor")
+describe("desktop protection drafts", () => {
+  let url: string
+  const decisions: boolean[] = []
+  const recordDecision = (event: Event) => {
+    if (event instanceof CustomEvent && typeof event.detail === "boolean") {
+      decisions.push(event.detail)
     }
+  }
+  const leave = () =>
+    window.dispatchEvent(
+      new Event("linksense:settings:leave", { cancelable: true })
+    )
+
+  beforeEach(async () => {
+    url = window.location.href
+    window.history.replaceState(null, "", "/settings/sensitive-data")
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    window.addEventListener("linksense:settings:decision", recordDecision)
+    await i18n.changeLanguage("zh-CN")
   })
 
-  it.each([
-    ["zh-CN", /不保护自动标题/u],
-    ["en-US", /does not protect automatic titles/u],
-    ["es-ES", /no protege los títulos automáticos/iu],
-    ["pt-BR", /não protege os títulos automáticos/iu],
-    ["fr-FR", /ne protège pas les titres automatiques/u],
-    ["ja-JP", /自動タイトル.*対象外/u],
-  ] as const)(
+  afterEach(() => {
+    window.removeEventListener("linksense:settings:decision", recordDecision)
+    window.sessionStorage.removeItem("linksense.desktopEditor")
+    window.history.replaceState(null, "", url)
+    decisions.length = 0
+  })
+
+  it("keeps a desktop masking draft on Escape and stops prompting after save", async () => {
+    window.history.replaceState(null, "", "/settings/mask")
+    const interaction = userEvent.setup()
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isActivityRequest(input)) return emptyActivity()
+      if (init?.method === "PUT") {
+        const { settings } = updatePrivacyMaskingSettingsSchema.parse(
+          JSON.parse(String(init.body))
+        )
+        return envelope({ revision: 1, settings })
+      }
+      return envelope({ revision: 0, settings: defaultPrivacyMaskingSettings })
+    })
+    vi.stubGlobal("fetch", request)
+    renderPage()
+    const toggle = await screen.findByRole("switch", {
+      name: i18n.t("settings.privacyMaskingEnabled"),
+    })
+    const save = screen.getByRole("button", { name: i18n.t("settings.privacyMaskingSave") })
+    expect(leave()).toBe(true)
+    await interaction.click(toggle)
+    await interaction.click(
+      screen.getByRole("tab", {
+        name: i18n.t("settings.privacyMaskingSectionActivity"),
+      })
+    )
+    await act(async () => expect(leave()).toBe(false))
+    expect(await screen.findByRole("alertdialog")).toBeVisible()
+    await interaction.keyboard("{Escape}")
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    await interaction.click(
+      screen.getByRole("tab", {
+        name: i18n.t("settings.privacyMaskingSectionSettings"),
+      })
+    )
+    expect(toggle).toBeChecked()
+    expect(save).toBeEnabled()
+    await interaction.click(save)
+    await waitFor(() => expect(save).toBeDisabled())
+    await waitFor(() => expect(leave()).toBe(true))
+    expect(request.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1)
+    expect(decisions).toEqual([false])
+  })
+
+  it.each(["escape", "discard"] as const)(
+    "answers once when two protection drafts are dirty and the user chooses %s",
+    async (choice) => {
+      render(
+        <>
+          <SettingsLeaveDialog dirty pending={false} />
+          <SettingsLeaveDialog dirty pending={false} />
+        </>
+      )
+
+      await act(async () => expect(leave()).toBe(false))
+      expect(screen.getAllByRole("alertdialog", { hidden: true })).toHaveLength(1)
+      const user = userEvent.setup()
+      if (choice === "escape") await user.keyboard("{Escape}")
+      else {
+        await user.click(
+          screen.getByRole("button", { name: i18n.t("settings.discardChanges") })
+        )
+      }
+      expect(decisions).toEqual([choice === "discard"])
+    }
+  )
+
+  it.each([true, false])(
+    "blocks leaving while a protection save is pending (pending form mounts first: %s)",
+    async (pendingFirst) => {
+      render(
+        <>
+          <SettingsLeaveDialog dirty pending={pendingFirst} />
+          <SettingsLeaveDialog dirty pending={!pendingFirst} />
+        </>
+      )
+
+      await act(async () => expect(leave()).toBe(false))
+      expect(decisions).toEqual([false])
+      expect(screen.queryByRole("alertdialog", { hidden: true })).toBeNull()
+    }
+  )
+})
+
+describe("privacy masking settings page", () => {
+  it.each(["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"] as const)(
     "renders the saved settings in %s",
-    async (language, scope) => {
+    async (language) => {
       await i18n.changeLanguage(language)
       vi.stubGlobal(
         "fetch",
@@ -141,10 +202,13 @@ describe("privacy masking settings page", () => {
       })).toEqual(expect.stringContaining("×3"))
       expect(
         screen.getByRole("heading", {
-          level: 1,
+          level: 2,
           name: i18n.t("settings.privacyMasking"),
         })
       ).toBeInTheDocument()
+      expect(
+        screen.getByText(i18n.t("settings.privacyMaskingPageDescription"))
+      ).toBeVisible()
       expect(
         screen.getByRole("button", {
           name: i18n.t("settings.privacyMaskingSave"),
@@ -155,9 +219,32 @@ describe("privacy masking settings page", () => {
           name: i18n.t("settings.privacyMaskingEnabled"),
         })
       ).toHaveAccessibleDescription(i18n.t("settings.privacyMaskingEnabledDescription"))
-      expect(i18n.t("settings.privacyMaskingEnabledDescription")).toMatch(scope)
+      expect(screen.getByText(i18n.t("settings.privacyMaskingBehaviorNote"))).toBeVisible()
+      expect(screen.queryByRole("switch", { name: i18n.t("settings.privacyMaskingSecrets") })).not.toBeInTheDocument()
     }
   )
+
+  it("shows blocked disclosures with zero replacements and their tracking reference", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const requestId = "30000000-0000-4000-8000-000000000001"
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      isActivityRequest(input) ? envelope({
+        summary: { masked_count: 0, request_count: 1 },
+        records: [{
+          id: "40000000-0000-4000-8000-000000000001", request_id: requestId,
+          decision: { action: "blocked", outcome: "not_sent", revision: 3, source: "share" },
+          masked_count: 0, hints: [], kinds: { EMAIL: 1 }, model: "share", created_at: "2026-11-17T08:00:00.000Z",
+        }],
+        next_before: null,
+      }) : envelope({ revision: 0, settings: defaultPrivacyMaskingSettings })))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(screen.getByRole("tab", { name: "处理记录" }))
+    expect(await screen.findByText("已拦截")).toBeVisible()
+    for (const text of ["公开分享", "未发送", "策略版本 3", requestId]) {
+      expect(screen.getByText(text)).toBeVisible()
+    }
+  })
 
   it("splits configuration and activity into two tabs", async () => {
     await i18n.changeLanguage("en-US")
@@ -183,7 +270,7 @@ describe("privacy masking settings page", () => {
     })
     expect(settingsTab).toHaveAttribute("aria-selected", "true")
     expect(
-      screen.getByRole("switch", {
+      await screen.findByRole("switch", {
         name: i18n.t("settings.privacyMaskingEnabled"),
       })
     ).toBeVisible()
@@ -322,7 +409,10 @@ describe("privacy masking settings page", () => {
       i18n.t("errors.conflict")
     )
     await waitFor(() => expect(words).toHaveValue("Saved in another tab"))
-    await user.type(words, "\nSecond draft")
+    await user.click(words)
+    await user.keyboard("{End}{Enter}Second draft")
+    expect(words).toHaveValue("Saved in another tab\nSecond draft")
+    expect(save).toBeEnabled()
     await user.click(save)
     await waitFor(() => expect(savedRevisions).toEqual([0, 1]))
     await waitFor(() => expect(save).toBeDisabled())

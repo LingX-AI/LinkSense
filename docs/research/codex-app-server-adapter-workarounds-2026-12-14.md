@@ -115,6 +115,6 @@ Runner 和 Desktop 共用 Agent 适配层。AI SDK、Pi、Claude Code 和 Codex 
 [vcompact]: https://github.com/vercel/ai/blob/2c6308e770ace7cbce9d83e953e123571b5119ba/packages/harness-codex/src/codex-harness.ts#L1036-L1048
 [approval]: https://github.com/vercel/ai/blob/2c6308e770ace7cbce9d83e953e123571b5119ba/packages/harness-codex/src/codex-harness.ts#L246-L264
 [cont]: https://github.com/vercel/ai/blob/2c6308e770ace7cbce9d83e953e123571b5119ba/packages/harness-codex/src/codex-harness.ts#L985-L1032
-[history]: ../../scripts/codex-history-upgrade-smoke.mts
-[worker-test]: ../../scripts/agent-runtime-history-smoke.mjs
-[candidate]: ../../scripts/verify-agent-runtime-candidate.sh
+[history]: ../../scripts/runtime/codex-history-upgrade-smoke.mts
+[worker-test]: ../../scripts/agents/agent-runtime-history-smoke.mjs
+[candidate]: ../../scripts/agents/verify-agent-runtime-candidate.sh

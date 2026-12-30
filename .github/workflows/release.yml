@@ -586,7 +586,7 @@ jobs:
           if [ "$GITHUB_SHA" != "$(git rev-parse HEAD)" ]; then
             git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
           fi
-          git show "$GITHUB_SHA:scripts/merge-release-index.sh" > "$RUNNER_TEMP/merge-release-index.sh"
+          git show "$GITHUB_SHA:scripts/release/merge-release-index.sh" > "$RUNNER_TEMP/merge-release-index.sh"
           mkdir image-references
           xargs -n 1 -P 3 bash "$RUNNER_TEMP/merge-release-index.sh" "$CANDIDATE_TAG" <<< "$names"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -958,7 +958,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
         run: |
           set -euo pipefail
-          git show "$GITHUB_SHA:scripts/promote-release-image.sh" > "$RUNNER_TEMP/promote-release-image.sh"
+          git show "$GITHUB_SHA:scripts/release/promote-release-image.sh" > "$RUNNER_TEMP/promote-release-image.sh"
           names=$(node scripts/release-image-inventory.mjs names)
           test -n "$names"
           for name in $names; do

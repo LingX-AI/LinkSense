@@ -96,7 +96,7 @@ try {
   const initialWindows = await windowCount()
   const settings = page.locator('.settings-category-list')
   const security = settings.getByRole('button', { name: 'Security', exact: true })
-  const mask = settings.getByRole('button', { name: 'Privacy masking', exact: true })
+  const dataSecurity = settings.getByRole('button', { name: 'Data security', exact: true })
   await security.click()
   await page.locator('[data-editor-target=security][aria-busy=false]').waitFor()
   const editor = app.context().pages().find(p => new URL(p.url()).pathname === '/settings/security')
@@ -104,7 +104,7 @@ try {
   await editor.locator('input[type=password]').first().waitFor()
   // These headers render in the isolated account view, outside the desktop renderer.
   const checkDensity = async () => {
-    const title = editor.locator('.settings-page-header h1')
+    const title = editor.getByRole('main').getByRole('heading', { level: 1 })
     assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), '18px')
     if (process.platform === 'darwin' || process.platform === 'win32') {
       assert.equal(await title.evaluate(el => getComputedStyle(el).fontFamily),
@@ -143,7 +143,7 @@ try {
   await editor.locator('#current-password').fill('x')
   await page.evaluate(() => {
     const items = Array.from(document.querySelectorAll('.settings-category-list button'))
-    items.find(item => item.title === 'Privacy masking').click()
+    items.find(item => item.title === 'Data security').click()
     items.find(item => item.title === 'Security').click()
   })
   const backToSecurity = editor.getByRole('button', { name: 'Discard Changes' })
@@ -151,16 +151,17 @@ try {
   await editor.getByRole('alertdialog').waitFor({ state: 'hidden' })
   assert.equal(await security.getAttribute('aria-current'), 'page')
   await editor.locator('#current-password').fill('')
-  await mask.click()
+  await dataSecurity.click()
   await security.click()
-  await mask.click()
-  await editor.waitForURL(url => url.pathname === '/settings/mask')
+  await dataSecurity.click()
+  await editor.waitForURL(url => url.pathname === '/settings/sensitive-data')
+  await editor.getByRole('tab', { name: 'Personal rules', exact: true }).click()
   await editor.locator('form[aria-labelledby=privacy-masking-title]').waitFor()
   assert.equal(await windowCount(), initialWindows)
-  assert.equal(new URL(editor.url()).pathname, '/settings/mask')
+  assert.equal(new URL(editor.url()).pathname, '/settings/sensitive-data')
   await checkDensity()
   phase = 'unsaved account settings'
-  const privacyToggle = editor.getByRole('switch', { name: 'Enable privacy masking', exact: true })
+  const privacyToggle = editor.getByRole('switch', { name: 'Apply personal rules', exact: true })
   // The settings pane can be much narrower than the desktop window.
   const [width, height] = await app.evaluate(({ BrowserWindow }) => {
     const host = BrowserWindow.getAllWindows().find(win => win.contentView.children.length)
@@ -178,7 +179,7 @@ try {
   await privacyToggle.click()
   await security.click()
   await editor.getByRole('button', { name: 'Stay on Page' }).click()
-  assert.equal(await mask.getAttribute('aria-current'), 'page')
+  assert.equal(await dataSecurity.getAttribute('aria-current'), 'page')
   assert.notEqual(await privacyToggle.getAttribute('aria-checked'), privacyBefore)
   await privacyToggle.click()
   const personalization = settings.getByRole('button', { name: 'Personalization', exact: true })

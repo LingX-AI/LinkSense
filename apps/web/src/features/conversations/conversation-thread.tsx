@@ -99,12 +99,17 @@ import {
   formatFirstPartyCapabilityName,
   useProductName,
 } from "@/app/product-branding"
-import { harnessToolActivity, recoveredArtifactCalls } from "@/features/conversations/harness-tool-activity"
+import {
+  harnessToolActivity,
+  isHarnessImageGeneration,
+  recoveredArtifactCalls,
+} from "@/features/conversations/harness-tool-activity"
 import {
   collapseActivityLifecycle,
   isHarnessTool,
 } from "@/features/conversations/legacy-conversation-activity"
 import {
+  StreamingThinkingActivity,
   TurnActivityItem,
   type TurnActivitySource,
 } from "@/features/conversations/turn-activity-item"
@@ -2532,6 +2537,7 @@ type MessageProps = Readonly<{
   hideActions?: boolean
   messageReferenceAction?: MessageReferenceAction
   generatedImages?: ReactNode
+  watchStreamPause?: boolean
 }>
 
 const Message = memo(function Message({
@@ -2563,6 +2569,7 @@ const Message = memo(function Message({
   hideActions = false,
   messageReferenceAction,
   generatedImages,
+  watchStreamPause,
 }: MessageProps) {
   const { t, i18n } = useTranslation()
   const user = message.role === "user"
@@ -3197,6 +3204,9 @@ const Message = memo(function Message({
         )
       )}
       {generatedImages}
+      {watchStreamPause && (
+        <StreamingThinkingActivity content={message.content} />
+      )}
       {showMessageActions && (
         <div
           className={cn(
@@ -3313,6 +3323,7 @@ function areMessagePropsEqual(previous: MessageProps, next: MessageProps) {
       next.goalCompletion?.durationLabel &&
     previous.proposedPlan === next.proposedPlan &&
     previous.hideActions === next.hideActions &&
+    previous.watchStreamPause === next.watchStreamPause &&
     previous.generatedImages === next.generatedImages
   )
 }
@@ -3385,6 +3396,29 @@ function isVisibleNativeLifecycleEntry(activity: NativeLifecycleEntry) {
   const model = buildNativeActivityViewModel(activity.item, activity.method)
   return Boolean(
     model.summary?.trim() || model.summaryKey || model.summaryParts.length > 0
+  )
+}
+
+// These calls have a completion signal but no file IDs. Codex MCP results
+// already identify their outputs and use the exact IDs instead.
+function hasImageGenerationWithoutFileIds(
+  activities: readonly ConversationActivity[],
+  nativeActivities: readonly NativeLifecycleEntry[]
+) {
+  return (
+    activities.some(
+      (activity) =>
+        activity.type === "tool_completed" &&
+        activity.tool_outcome === "completed" &&
+        isHarnessTool(activity) &&
+        isHarnessImageGeneration(activity)
+    ) ||
+    nativeActivities.some(
+      ({ item, method }) =>
+        method === "item/completed" &&
+        item.type === "imageGeneration" &&
+        item.status === "completed"
+    )
   )
 }
 
@@ -3516,7 +3550,6 @@ type TurnTimelineEntry =
   | {
       id: string
       kind: "native_activity"
-      step?: number
       activity: NativeToolActivity
       sequence?: number
       createdAt?: string
@@ -3525,7 +3558,6 @@ type TurnTimelineEntry =
   | {
       id: string
       kind: "native_tool_group"
-      step?: number
       activities: NativeToolActivity[]
       sequence?: number
       createdAt?: string
@@ -3594,7 +3626,9 @@ function isCollapsibleNativeToolActivity(
     return false
 
   return (
+    entry.activity.item.type === "capabilityUse" ||
     entry.activity.item.type === "commandExecution" ||
+    entry.activity.item.type === "imageView" ||
     entry.activity.item.type === "fileChange" ||
     entry.activity.item.type === "mcpToolCall" ||
     entry.activity.item.type === "toolCall" ||
@@ -3604,10 +3638,8 @@ function isCollapsibleNativeToolActivity(
 }
 
 /**
- * Codex Desktop presents adjacent tool lifecycle items as one semantic
- * activity sentence (for example, "已读取文件 运行了多个命令 已搜索网页").
- * Keep message and reasoning entries as hard boundaries so the summary still
- * describes the exact block of work surrounding the assistant's narration.
+ * Only visible timeline entries separate runs of tools. A new model step
+ * alone has no visual boundary. Viewed images have their own disclosure.
  */
 function groupAdjacentToolActivities(
   entries: TurnTimelineEntry[]
@@ -3623,7 +3655,8 @@ function groupAdjacentToolActivities(
     const previous = grouped.at(-1)
     if (
       previous?.kind === "native_tool_group" &&
-      previous.step === entry.step
+      (previous.activities[0]?.item.type === "imageView") ===
+        (entry.activity.item.type === "imageView")
     ) {
       previous.activities.push(entry.activity)
       continue
@@ -3632,7 +3665,6 @@ function groupAdjacentToolActivities(
     grouped.push({
       id: entry.id,
       kind: "native_tool_group",
-      step: entry.step,
       activities: [entry.activity],
       sequence: entry.sequence,
       createdAt: entry.createdAt,
@@ -3706,8 +3738,8 @@ function TurnSummary({
   onActivityOpenChange,
   nativeActivityOpen,
   onNativeActivityOpenChange,
-  activities,
-  nativeEvents,
+  visibleActivities,
+  nativeActivities,
   contextEvents,
   subAgentSummaries,
   intermediateMessages,
@@ -3729,12 +3761,12 @@ function TurnSummary({
   usedCapabilities,
   plan,
   hasProcessedContent,
-  hasActiveProcessing,
+  liveProgress,
   reasoningActivities,
   reasoningSummary,
   showReasoning,
   hasBlockingRequest,
-  hasStreamingResponse,
+  hasStreamingAnswer,
   completedWithoutOutput,
   processedStartedAt,
   conversationGoal,
@@ -3753,9 +3785,9 @@ function TurnSummary({
   activityCollapseAvailable: boolean
   onActivityOpenChange: (open: boolean) => void
   nativeActivityOpen: (itemId: string) => boolean
-  onNativeActivityOpenChange: (itemId: string, open: boolean) => void
-  activities: ConversationActivity[]
-  nativeEvents: ConversationEvent[]
+  onNativeActivityOpenChange: (itemIds: string[], open: boolean) => void
+  visibleActivities: ConversationActivity[]
+  nativeActivities: NativeLifecycleEntry[]
   contextEvents: ConversationEvent[]
   subAgentSummaries?: readonly NativeSubAgentSummary[]
   intermediateMessages: ConversationMessage[]
@@ -3777,12 +3809,12 @@ function TurnSummary({
   usedCapabilities?: CapabilitySummary[]
   plan?: ConversationTurnPlan | null
   hasProcessedContent: boolean
-  hasActiveProcessing: boolean
+  liveProgress: "tool" | "waiting" | null
   reasoningActivities: readonly ReasoningActivityContent[]
   reasoningSummary?: string
   showReasoning: boolean
   hasBlockingRequest: boolean
-  hasStreamingResponse: boolean
+  hasStreamingAnswer: boolean
   completedWithoutOutput: boolean
   processedStartedAt?: string
   conversationGoal?: ThreadGoal | null
@@ -3804,15 +3836,9 @@ function TurnSummary({
     const startedAt = rememberedProcessingStarts.get(turn.id)
     return startedAt === undefined ? null : { turnId: turn.id, startedAt }
   })
-  const visibleActivities = collapseActivityLifecycle(activities).filter(
-    (activity) => shouldDisplayConversationActivity(activity.type)
-  )
   const recoveredArtifacts = recoveredArtifactCalls(visibleActivities)
   const terminalErrorActivity = visibleActivities.find(
     (activity) => activity.type === "error"
-  )
-  const nativeActivities = collapseNativeLifecycle(nativeEvents).filter(
-    isVisibleNativeLifecycleEntry
   )
   // Compaction is what this turn is, so its single summary line reports the
   // compaction instead of the generic processing states.
@@ -3934,14 +3960,20 @@ function TurnSummary({
   const timeline = groupAdjacentNativeSubAgentActivities(
     groupAdjacentToolActivities(
       [
-        ...reasoningActivities.map((activity): TurnTimelineEntry => ({
-          id: `reasoning-${turn.id}-${activity.itemId}`,
-          kind: "reasoning",
-          activity,
-          sequence: activity.sequence,
-          createdAt: activity.createdAt,
-          fallbackOrder: fallbackOrder++,
-        })),
+        ...reasoningActivities
+          .filter(
+            (activity) =>
+              showReasoning &&
+              (activity.content.trim() || (running && activity.running))
+          )
+          .map((activity): TurnTimelineEntry => ({
+            id: `reasoning-${turn.id}-${activity.itemId}`,
+            kind: "reasoning",
+            activity,
+            sequence: activity.sequence,
+            createdAt: activity.createdAt,
+            fallbackOrder: fallbackOrder++,
+          })),
         ...visibleIntermediateMessages.map((message): TurnTimelineEntry => ({
           id: getConversationMessageRenderKey(message),
           kind: "message",
@@ -3972,11 +4004,32 @@ function TurnSummary({
             createdAt: activity.created_at,
             fallbackOrder: fallbackOrder++,
           }
+          if (
+            activity.capability_name &&
+            (activity.type === "plugin_use" ||
+              activity.type === "skill_use" ||
+              activity.type === "capability_use")
+          ) {
+            return {
+              ...entry,
+              kind: "native_activity",
+              activity: {
+                method: "item/completed",
+                item: {
+                  type: "capabilityUse",
+                  id: entry.id,
+                  name: formatFirstPartyCapabilityName(
+                    activity.capability_name,
+                    productName
+                  ),
+                },
+              },
+            }
+          }
           return isHarnessTool(activity)
             ? {
                 ...entry,
                 kind: "native_activity",
-                step: activity.tool_step,
                 activity: harnessToolActivity(activity, running, recoveredArtifacts.has(activity.id)),
               }
             : { ...entry, kind: "legacy_activity", activity }
@@ -4021,41 +4074,44 @@ function TurnSummary({
     Boolean(usedCapabilities?.length) ||
     Boolean(plan?.total) ||
     Boolean(retryLabel) ||
-    // Reasoning only fills the panel when the reader asked to see it; otherwise
-    // a reasoning-only turn would offer an expansion that reveals nothing.
     timeline.some(
-      (entry) =>
-        entry.kind !== "reasoning" ||
-        (showReasoning && entry.activity.content.trim().length > 0)
+      (entry) => entry.kind !== "reasoning" || entry.activity.content.trim()
     )
   const canCollapseActivity =
     hasActivityDetails &&
     activityCollapseAvailable &&
     !compactionOwnsSummary
   const progressAllowed =
-    running &&
+    liveProgress !== null &&
     hasProcessedContent &&
     !finalAnswerVisible &&
-    !retryLabel &&
-    !hasBlockingRequest &&
-    !hasStreamingResponse &&
-    !terminalErrorActivity
-  // The waiting label and reasoning shimmer must follow the same visual tail.
+    !hasStreamingAnswer
+  // Only the visible tail owns progress. An older commentary item can still
+  // be marked streaming when the next tool or reasoning item arrives.
   const lastTimelineEntry = timeline.at(-1)
+  const streamingCommentary =
+    lastTimelineEntry?.kind === "message" &&
+    lastTimelineEntry.message.streaming &&
+    !finalAnswerConfirmed
+      ? lastTimelineEntry.message
+      : null
   const hasVisibleTrailingReasoning =
-    showReasoning &&
     lastTimelineEntry?.kind === "reasoning" &&
     lastTimelineEntry.activity.content.trim().length > 0
   const showThinkingActivity =
     progressAllowed &&
-    !hasActiveProcessing &&
+    liveProgress === "waiting" &&
     !contextCompactionRunning &&
     (Boolean(reasoningSummary?.trim()) || !hasVisibleTrailingReasoning)
   const thinkingAfterCompaction =
     showThinkingActivity &&
-    nativeActivities.at(-1)?.item.type === "contextCompaction"
+    lastTimelineEntry?.kind === "native_activity" &&
+    lastTimelineEntry.activity.item.type === "contextCompaction"
+  // Keep a growing group's feedback on the same line between tool calls.
+  const waitingAfterGroup =
+    showThinkingActivity && lastTimelineEntry?.kind === "native_tool_group"
   const showThinkingInTimeline =
-    showThinkingActivity && !thinkingAfterCompaction
+    showThinkingActivity && !thinkingAfterCompaction && !waitingAfterGroup
   const displayTimeline: TurnTimelineEntry[] = showThinkingInTimeline
     ? [
         ...timeline,
@@ -4417,9 +4473,16 @@ function TurnSummary({
                 />
               )}
               {displayTimeline.map((entry, index) => {
+                if (entry.kind === "thinking" && streamingCommentary) {
+                  return (
+                    <StreamingThinkingActivity
+                      key={`waiting-${getConversationMessageRenderKey(streamingCommentary)}`}
+                      content={streamingCommentary.content}
+                    />
+                  )
+                }
                 if (entry.kind === "reasoning") {
-                  if (!showReasoning || !entry.activity.content.trim())
-                    return null
+                  if (!entry.activity.content.trim()) return null
                   return (
                     <ReasoningActivity
                       key={entry.id}
@@ -4494,6 +4557,9 @@ function TurnSummary({
                       source={source}
                       reasoningSummary={reasoningSummary}
                       showActive={showActive}
+                      waitingAfterGroup={
+                        waitingAfterGroup && entry === lastTimelineEntry
+                      }
                       stopped={
                         !running ||
                         coordinationSettled ||
@@ -4506,17 +4572,17 @@ function TurnSummary({
                       onPreviewImage={onPreviewImage}
                       onDownload={onDownload}
                       downloadingFileId={downloadingFileId}
-                      open={
-                        firstActivity
-                          ? nativeActivityOpen(firstActivity.item.id)
-                          : false
-                      }
+                      open={entries.some(({ item }) =>
+                        nativeActivityOpen(item.id)
+                      )}
                       onOpenChange={
                         firstActivity
                           ? (open) => {
                               onActivityDisclosureToggle?.()
                               onNativeActivityOpenChange(
-                                firstActivity.item.id,
+                                open
+                                  ? [firstActivity.item.id]
+                                  : entries.map(({ item }) => item.id),
                                 open
                               )
                             }
@@ -4535,9 +4601,7 @@ function TurnSummary({
                 }
                 if (entry.kind === "message") {
                   const commentaryRunning =
-                    running &&
-                    !finalAnswerConfirmed &&
-                    entry.message.streaming === true
+                    running && entry.message === streamingCommentary
                   return (
                     <div
                       key={entry.id}
@@ -4929,6 +4993,7 @@ export function ConversationThread({
     message.artifacts?.forEach(indexConversationFile)
   })
   const inlineArtifactIds = new Set<string>()
+  const inlineImagesByMessage = new Map<ConversationMessage, string[]>()
   const activityImageArtifactIds = new Set<string>()
   const generatedImageFileIds = new Set<string>()
   for (const message of messages) {
@@ -4946,9 +5011,14 @@ export function ConversationThread({
         file.turn_id === message.turn_id &&
         isPreviewableConversationImage(file)
       ) {
-        inlineArtifactIds.add(file.id.toLowerCase())
+        const id = file.id.toLowerCase()
+        inlineArtifactIds.add(id)
         if (message.phase === "commentary") {
-          activityImageArtifactIds.add(file.id.toLowerCase())
+          activityImageArtifactIds.add(id)
+        } else if (file.kind === "artifact") {
+          const ids = inlineImagesByMessage.get(message) ?? []
+          ids.push(id)
+          inlineImagesByMessage.set(message, ids)
         }
       }
     }
@@ -5112,6 +5182,16 @@ export function ConversationThread({
     values.push(activity)
     activitiesByTurn.set(turnId, values)
   }
+  // The timeline and the image surface must agree on the latest state of
+  // each call, including when a snapshot overlaps replayed live events.
+  for (const [turnId, activities] of activitiesByTurn) {
+    activitiesByTurn.set(
+      turnId,
+      collapseActivityLifecycle(activities).filter((activity) =>
+        shouldDisplayConversationActivity(activity.type)
+      )
+    )
+  }
   const timelineEventsByTurn = new Map<string, ConversationEvent[]>()
   for (const event of conversation.events ?? []) {
     if (!getHarnessActivity(event) && !getNativeCodexPayload(event)) continue
@@ -5125,8 +5205,11 @@ export function ConversationThread({
     string,
     Extract<NativeCodexItem, { type: "mcpToolCall" }>[]
   >()
+  const nativeLifecycleByTurn = new Map<string, NativeLifecycleEntry[]>()
   for (const [turnId, events] of timelineEventsByTurn) {
-    const items = collapseNativeLifecycle(events).flatMap(({ item }) =>
+    const lifecycle = collapseNativeLifecycle(events)
+    nativeLifecycleByTurn.set(turnId, lifecycle)
+    const items = lifecycle.flatMap(({ item }) =>
       item.type === "mcpToolCall" && isImageGenerationNativeItem(item)
         ? [item]
         : []
@@ -5162,6 +5245,22 @@ export function ConversationThread({
   const imageArtifactIdsByTurn = new Map<string, string[]>()
   for (const [turnId, artifacts] of artifactsByTurn) {
     const imageIds: string[] = []
+    // Final-answer embeds were excluded from automatic artifact cards.
+    // Reserve all their IDs before the gallery deduplicates aliases.
+    const finalMessage = finalMessageByTurn.get(turnId)
+    const embeds = finalMessage && inlineImagesByMessage.get(finalMessage)
+    if (
+      embeds &&
+      hasImageGenerationWithoutFileIds(
+        activitiesByTurn.get(turnId) ?? [],
+        nativeLifecycleByTurn.get(turnId) ?? []
+      )
+    ) {
+      for (const id of embeds) {
+        imageIds.push(id)
+        generatedImageFileIds.add(id)
+      }
+    }
     for (const [id, file] of artifacts) {
       if (!isPreviewableConversationImage(file)) continue
       imageIds.push(id)
@@ -5200,7 +5299,23 @@ export function ConversationThread({
   const renderGeneratedImages = (turn: ConversationTurn) => {
     const items = imageGenerationItemsByTurn.get(turn.id) ?? []
     const registeredFileIds = imageArtifactIdsByTurn.get(turn.id) ?? []
+    const running = isTurnActiveRunning(turn)
+    // Harness tool activities and native imageGeneration calls can start
+    // before there is any MCP result or registered file for this turn.
+    const pendingGeneration =
+      running &&
+      ((activitiesByTurn.get(turn.id) ?? []).some(
+        (activity) =>
+          isHarnessTool(activity) &&
+          isRunningConversationActivity(activity) &&
+          isHarnessImageGeneration(activity)
+      ) ||
+        (nativeLifecycleByTurn.get(turn.id) ?? []).some(
+          ({ item, method }) =>
+            item.type === "imageGeneration" && method === "item/started"
+        ))
     if (
+      !pendingGeneration &&
       items.length === 0 &&
       registeredFileIds.length === 0 &&
       !turnsWithDeliveredImages.has(turn.id)
@@ -5211,13 +5326,14 @@ export function ConversationThread({
       <ConversationGeneratedImages
         key={`turn-images-${getTurnRenderKey(turn)}`}
         items={items}
+        pendingGeneration={pendingGeneration}
         registeredFileIds={registeredFileIds}
         finalMessage={
           finalMessage?.streaming === true ? undefined : finalMessage
         }
         turnId={turn.id}
         turnStatus={turn.status}
-        running={isTurnActiveRunning(turn)}
+        running={running}
         filesById={conversationFilesById}
         loadPreview={loadArtifactPreview}
         onPreviewImage={onPreviewImage}
@@ -5226,6 +5342,40 @@ export function ConversationThread({
       />
     )
   }
+  const hasBlockingRequest = (turnId: string) =>
+    conversation.user_input_requests.some(
+      (request) =>
+        request.kind !== "async_questions" &&
+        request.turn_id === turnId &&
+        (request.status === "pending" || request.status === "answering")
+    )
+  const liveActivities = activeRunningTurnId
+    ? (activitiesByTurn.get(activeRunningTurnId) ?? [])
+    : []
+  const liveNativeActivities = activeRunningTurnId
+    ? (nativeLifecycleByTurn.get(activeRunningTurnId) ?? []).filter(
+        isVisibleNativeLifecycleEntry
+      )
+    : []
+  // The timeline and the separate answer below it share one progress state.
+  // A running tool already has its own animated label.
+  const liveProgress =
+    !activeRunningTurn ||
+    activeRunningTurn.interrupt_requested_at ||
+    activeRunningTurn.task_kind === "compact" ||
+    codexRetryNotice?.turnId === activeRunningTurn.id ||
+    hasBlockingRequest(activeRunningTurn.id) ||
+    liveActivities.some((activity) => activity.type === "error")
+      ? null
+      : liveActivities.some(isRunningConversationActivity) ||
+          liveNativeActivities.some(isVisibleActiveNativeProcessingActivity)
+        ? "tool"
+        : "waiting"
+  const liveAnswerConfirmed = activeRunningTurnId
+    ? hasNativeFinalAnswerCompleted(
+        timelineEventsByTurn.get(activeRunningTurnId) ?? []
+      )
+    : false
   const renderConversationMessage = (
     message: ConversationMessage,
     isFinal = false
@@ -5319,6 +5469,16 @@ export function ConversationThread({
         }
         proposedPlan={isProposedPlanMessage(message)}
         hideActions={hideMessageActions}
+        watchStreamPause={
+          liveProgress === "waiting" &&
+          activityPresentation === "technical" &&
+          !liveAnswerConfirmed &&
+          isFinal &&
+          !!turn &&
+          isTurnActiveRunning(turn) &&
+          message.streaming === true &&
+          !!message.content.trim()
+        }
         generatedImages={
           isFinal && turn ? renderGeneratedImages(turn) : undefined
         }
@@ -5335,7 +5495,7 @@ export function ConversationThread({
       ...selectHarnessCommentary(turnTimelineEvents),
     ]
     const turnGuidedMessages = guidedMessagesByTurn.get(turn.id) ?? []
-    const turnActivities = activitiesByTurn.get(turn.id) ?? []
+    const visibleTurnActivities = activitiesByTurn.get(turn.id) ?? []
     const turnArtifacts = [...(artifactsByTurn.get(turn.id)?.values() ?? [])]
     const turnTerminalFormRequests = conversation.user_input_requests.filter(
       (request) =>
@@ -5379,12 +5539,11 @@ export function ConversationThread({
         Boolean(message.attachments?.length) ||
         Boolean(message.artifacts?.length)
     )
-    const visibleTurnActivities = turnActivities.filter((activity) =>
-      shouldDisplayConversationActivity(activity.type)
-    )
-    const visibleNativeActivities = collapseNativeLifecycle(
-      turnTimelineEvents
-    ).filter(isVisibleNativeLifecycleEntry)
+    const visibleNativeActivities = turnRunning
+      ? liveNativeActivities
+      : (nativeLifecycleByTurn.get(turn.id) ?? []).filter(
+          isVisibleNativeLifecycleEntry
+        )
     const visiblePlanEvents = turnTimelineEvents.filter((event) => {
       const activity = getHarnessActivity(event)
       if (activity?.kind === "plan") return activity.plan.length > 0
@@ -5401,7 +5560,9 @@ export function ConversationThread({
       (finalMessage?.phase === "final_answer" &&
         finalMessage.streaming !== true) ||
       (turn.status === "completed" && finalMessageByTurn.has(turn.id)) ||
-      hasNativeFinalAnswerCompleted(turnTimelineEvents)
+      (turnRunning
+        ? liveAnswerConfirmed
+        : hasNativeFinalAnswerCompleted(turnTimelineEvents))
     const finalContentAvailable = Boolean(
       finalMessage &&
       (finalMessage.content.trim().length > 0 ||
@@ -5436,18 +5597,6 @@ export function ConversationThread({
       ) ||
       turnTerminalFormRequests.length > 0 ||
       turnArtifacts.length > 0
-    // Reasoning labels the fallback; it must not count as a separate active
-    // tool and suppress the status row between tool calls.
-    const hasActiveProcessing =
-      processedAssistantMessages.some(
-        (message) =>
-          message.streaming === true &&
-          (message.phase === "final_answer" || !turnFinalAnswerConfirmed)
-      ) ||
-      collapseActivityLifecycle(visibleTurnActivities).some(
-        isRunningConversationActivity
-      ) ||
-      visibleNativeActivities.some(isVisibleActiveNativeProcessingActivity)
     const processedStartedAt = earliestTimestamp([
       ...processedAssistantMessages.map((message) => message.created_at),
       ...visibleTurnActivities.map((activity) => activity.created_at),
@@ -5496,7 +5645,7 @@ export function ConversationThread({
         nativeActivityOpen={(itemId) =>
           nativeActivityOpenByKey[nativeActivityKey(itemId)] ?? false
         }
-        onNativeActivityOpenChange={(itemId, open) => {
+        onNativeActivityOpenChange={(itemIds, open) => {
           setTurnActivityOpenByKey((current) =>
             turnActivityKey in current
               ? current
@@ -5509,13 +5658,17 @@ export function ConversationThread({
                 : { ...current, [turnActivityKey]: true }
             )
           }
-          setNativeActivityOpenByKey((current) => ({
-            ...current,
-            [nativeActivityKey(itemId)]: open,
-          }))
+          setNativeActivityOpenByKey((current) => {
+            const next = { ...current }
+            for (const id of itemIds) {
+              if (open) next[nativeActivityKey(id)] = true
+              else delete next[nativeActivityKey(id)]
+            }
+            return next
+          })
         }}
-        activities={turnActivities}
-        nativeEvents={turnTimelineEvents}
+        visibleActivities={visibleTurnActivities}
+        nativeActivities={visibleNativeActivities}
         contextEvents={conversation.events ?? []}
         subAgentSummaries={subAgentSummariesByTurnId?.get(turn.id)}
         codexRetryNotice={
@@ -5528,18 +5681,15 @@ export function ConversationThread({
             ? runningTurnAccessory
             : undefined
         }
-        hasActiveProcessing={hasActiveProcessing}
+        liveProgress={turnRunning ? liveProgress : null}
         reasoningActivities={reasoningActivities}
         reasoningSummary={reasoningSummary?.text}
         showReasoning={showReasoning}
-        hasBlockingRequest={conversation.user_input_requests.some(
-          (request) =>
-            request.kind !== "async_questions" &&
-            request.turn_id === turn.id &&
-            (request.status === "pending" || request.status === "answering")
-        )}
-        hasStreamingResponse={processedAssistantMessages.some(
-          (message) => message.streaming === true
+        hasBlockingRequest={hasBlockingRequest(turn.id)}
+        hasStreamingAnswer={processedAssistantMessages.some(
+          (message) =>
+            message.streaming === true &&
+            (message.id === finalMessage?.id || isProposedPlanMessage(message))
         )}
         completedWithoutOutput={completedWithoutOutput}
         processedStartedAt={processedStartedAt}

@@ -10,6 +10,8 @@ import { parseEnvironment } from "./release-installation-smoke.mjs"
 const root = path.resolve(import.meta.dirname, "..")
 const sha256 = value => createHash("sha256").update(value).digest("hex")
 
+export const installerImages = ["api", "migrate", "runner", "worker", "web", "docling"]
+
 export async function prepareInstallerTestAssets(publishedDirectory, outputDirectory, sourceSha, localImages) {
   assert.match(sourceSha, /^[0-9a-f]{40}$/u)
   assert.notEqual(path.resolve(publishedDirectory), path.resolve(outputDirectory))
@@ -17,7 +19,7 @@ export async function prepareInstallerTestAssets(publishedDirectory, outputDirec
   verifyReleaseAssets({ assetDirectory: publishedDirectory, version: published.RELEASE_VERSION, sourceSha: published.RELEASE_GIT_COMMIT, workflowUrl: published.RELEASE_WORKFLOW_ID })
   if (localImages) {
     for (const [name, { digest }] of Object.entries(localImages)) {
-      assert.ok(["api", "web", "docling"].includes(name))
+      assert.ok(installerImages.includes(name))
       assert.match(digest, /^sha256:[a-f0-9]{64}$/u, "Invalid local image digest")
       const key = name === "docling" ? "IMAGE_DOCLING" : "IMAGE_LINKSENSE_" + name.toUpperCase()
       assert.ok(published[key], `Missing ${key} in the frozen manifest`)
@@ -28,7 +30,7 @@ export async function prepareInstallerTestAssets(publishedDirectory, outputDirec
   // Exercise source scripts and the shared deployment model with frozen runtime images.
   await cp(publishedDirectory, outputDirectory, { recursive: true, errorOnExist: true, force: false })
   await copyFile(path.join(root, "deploy/release/compose.common.yml"), path.join(outputDirectory, "compose.common.yml"))
-  execFileSync(process.execPath, [path.join(root, "scripts/bundle-release-installers.mjs"), outputDirectory], {
+  execFileSync(process.execPath, [path.join(root, "scripts/installer/bundle-release-installers.mjs"), outputDirectory], {
     env: { ...process.env, RELEASE_VERSION: published.RELEASE_VERSION },
   })
   const resources = {

@@ -730,9 +730,7 @@ describe("conversation activity typography", () => {
     ).not.toMatch(
       /(?:padding|padding-left|padding-right|padding-inline(?:-start|-end)?):/u
     )
-    expect(conversationStyles).toMatch(
-      /\.native-command-activity-details \.native-activity-details-inner\s*\{[^}]*padding-left:\s*0;/u
-    )
+    expect(conversationStyles).not.toContain(".native-command-activity-details")
     expect(conversationStyles).toMatch(
       /\.native-activity-details code\s*\{[^}]*font-size:\s*1em;[^}]*font-weight:\s*500;/u
     )
@@ -775,13 +773,16 @@ describe("conversation activity typography", () => {
     expect(nativePreviewErrorRule).toMatch(/border-style:\s*solid;/u)
   })
 
-  it("fills image preview boxes without stretching the image", () => {
+  it("keeps fixed cover boxes for attachments separate from viewed images", () => {
     const previewImageRule = conversationStyles.match(
-      /\.conversation-image-thumbnail-image,\s*\.native-activity-image-preview-image\s*\{([^}]*)\}/u
+      /\.conversation-image-thumbnail-image\s*\{([^}]*)\}/u
     )?.[1]
 
     expect(previewImageRule).toMatch(/object-fit:\s*cover;/u)
     expect(previewImageRule).toMatch(/object-position:\s*center;/u)
+    expect(conversationStyles).not.toMatch(
+      /\.native-activity-image-preview(?:-trigger|-image)?\s*\{[^}]*\bwidth:\s*94px;/u
+    )
   })
 
   it("uses a stable centered image placeholder without visible loading copy", () => {
@@ -843,21 +844,10 @@ describe("conversation activity typography", () => {
     )
   })
 
-  it("uses subtle bordered rows for expanded command groups", () => {
-    const commandRowRule = conversationStyles.match(
-      /\.native-command-detail-item\s*\{([^}]*)\}/u
-    )?.[1]
-
-    expect(commandRowRule).toMatch(/border:\s*1px solid var\(--app-border\);/u)
-    expect(commandRowRule).toMatch(/border-radius:\s*8px;/u)
-  })
-
-  it("aligns expanded command cards with the activity icon", () => {
-    const commandDetailsRule = conversationStyles.match(
-      /\.native-command-activity-details \.native-activity-details-inner\s*\{([^}]*)\}/u
-    )?.[1]
-
-    expect(commandDetailsRule).toMatch(/padding-left:\s*0;/u)
+  it("draws the left rule on the command list without individual bordered cards", () => {
+    expect(nativeActivityItemSource).toContain("border-l border-border pl-4")
+    expect(conversationStyles).not.toContain(".native-command-detail-item")
+    expect(conversationStyles).not.toContain(".native-command-detail-lines")
   })
 
   it("centers activity glyphs inside their marker icon box", () => {

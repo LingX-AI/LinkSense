@@ -1,9 +1,10 @@
 import { browserUseToolName, coreMcpServerKey } from "@linksense/shared"
 
 import type { ConversationActivity } from "@/api/contracts"
-import type {
-  ActivityDisplayItem,
-  NativeToolActivity,
+import {
+  isImageGenerationNativeItem,
+  type ActivityDisplayItem,
+  type NativeToolActivity,
 } from "@/features/conversations/native-activity-view-model"
 
 // Normalize for display only. A tool notification never becomes a Codex
@@ -64,6 +65,10 @@ function displayItem(activity: ConversationActivity): ActivityDisplayItem {
     default:
       return { type: "toolCall", id }
   }
+}
+
+export function isHarnessImageGeneration(activity: ConversationActivity): boolean {
+  return isImageGenerationNativeItem(displayItem(activity))
 }
 
 /** A successful registration of another file must never clear this attempt. */

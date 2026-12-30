@@ -50,7 +50,7 @@ try {
   const {
     harness, contextWindow, maxOutputTokens, resumeFrom, bootstrapDir, startupProbe, toolEnvironment,
     readableAttachmentPaths, collaborationMode, goal, disableBuiltinTools, validateWorkDirSkills,
-    instructions, modelAutoCompactTokenLimit, mcpServers: personalMcpServers, ...configuration
+    instructions, modelAutoCompactTokenLimit, ...configuration
   } = first;
   void (async () => {
     let started = false;
@@ -122,13 +122,9 @@ try {
           env: configuration.coreMcpServer.env,
         },
       };
-  const mcpServers = {
-    ...(coreMcpServers ?? {}),
-    ...(personalMcpServers ?? {}),
-  };
   const options = {
     ...sessionInput,
-    ...(Object.keys(mcpServers).length === 0 ? {} : { mcpServers }),
+    ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
   };
   const open = async () => {
     switch (harness) {

@@ -415,7 +415,8 @@ preview, a submitted cloud form, and a plan review decision against an
 initialized LinkSense instance.
 
 For a local end-to-end test, use a disposable initialized loopback instance
-with a working server model. Set `LINKSENSE_ACCEPTANCE_ORIGIN` and point
+with a working server model and an organization that enables personal rules
+(rules or hybrid mode). Set `LINKSENSE_ACCEPTANCE_ORIGIN` and point
 `LINKSENSE_ACCEPTANCE_CREDENTIAL_FILE` to a private test fixture containing
 the email and password fields. Run `node scripts/web-handoff-smoke.mjs` from
 this directory after building. It uses an isolated Electron profile, exercises

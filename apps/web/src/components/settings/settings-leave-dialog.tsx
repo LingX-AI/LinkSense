@@ -42,12 +42,15 @@ export function SettingsLeaveDialog({
     if ((!dirty && !pending) || !isDesktopEditor(window.location.pathname))
       return
     const leave = (event: Event) => {
+      if (event.defaultPrevented) return
       event.preventDefault()
       if (pending) answerDesktop(false)
       else setRequested(true)
     }
-    window.addEventListener("linksense:settings:leave", leave)
-    return () => window.removeEventListener("linksense:settings:leave", leave)
+    // A pending save gets first refusal when this page has multiple forms.
+    window.addEventListener("linksense:settings:leave", leave, pending)
+    return () =>
+      window.removeEventListener("linksense:settings:leave", leave, pending)
   }, [dirty, pending])
 
   if (!requested && blocker?.state !== "blocked") return null

@@ -8,7 +8,7 @@
     "dev": "vite --host 0.0.0.0 --port 18173 --strictPort",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "format": "node ../../scripts/format-web.mjs",
+    "format": "node ../../scripts/dev/format-web.mjs",
     "test": "pnpm run '/^test:(unit|e2e)$/'",
     "test:e2e": "node ../api/scripts/build-browser-extension.mjs && playwright test",
     "test:browser-extension": "node ../api/scripts/build-browser-extension.mjs && playwright test --config playwright.extension.config.ts",

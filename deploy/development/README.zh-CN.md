@@ -115,7 +115,7 @@ Host 模式可以连接远程 PostgreSQL、Redis 和 S3 兼容的 MinIO。如需
 在一个终端保持 `pnpm dev:dependencies` 运行，再在另一个终端执行 `pnpm dev:host`。
 使用 `Ctrl+C` 停止隧道。切换被 Git 忽略的环境文件时，分别执行
 `LINKSENSE_ENV_FILE=.env.other pnpm dev:dependencies` 和
-`LINKSENSE_ENV_FILE=.env.other node scripts/dev-host.mjs`。依赖地址、SSH 服务器与端口
+`LINKSENSE_ENV_FILE=.env.other node scripts/dev/dev-host.mjs`。依赖地址、SSH 服务器与端口
 均从该文件读取，启动器不内置服务器地址。
 
 可选的 [Appwrite Compose 覆盖文件](appwrite.override.yml) 用于官方 Appwrite 2.7.2

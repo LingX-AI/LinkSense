@@ -21,6 +21,7 @@ import {
   conversationUserInputQuestionSchema,
   emitInteractiveApplicationCustomEventInputSchema,
   interactiveApplicationManifestSchema,
+  capabilityAttachedEventSchema,
   conversationEventSchema,
   runnerCodexGoalSchema,
   runnerCodexEventSchema,
@@ -435,7 +436,21 @@ export class ConversationEventService {
       let continueGoal = false;
       let payload: Prisma.InputJsonObject;
       let automationOutcome: CompletedAutomationOutcome = "not_automation";
-      if (input.eventType === "conversation.harness.activity") {
+      if (input.eventType === "conversation.capability.used") {
+        const record = await tx.conversationEvent.findFirst({
+          where: {
+            conversationId, turnId: turn.id, eventType: "conversation.capability.attached",
+            payloadJson: { path: ["capability_id"], equals: input.payload.capability_id },
+          },
+          select: { payloadJson: true },
+        });
+        const attached = capabilityAttachedEventSchema.shape.payload.safeParse(record?.payloadJson);
+        if (!attached.success || attached.data.status !== "active" || attached.data.capability_id !== input.payload.capability_id) {
+          return { status: "stale" } as const;
+        }
+        const { capability_id, capability_type, usage_type, name } = attached.data;
+        payload = { schema_version: 1, capability_id, capability_type, usage_type, name, safe_summary: "capability_invoked" };
+      } else if (input.eventType === "conversation.harness.activity") {
         const activity = input.payload;
         // Commentary is visible process text, never a final assistant message
         // or a candidate for plan approval, automation or goal continuation.

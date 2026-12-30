@@ -1,17 +1,90 @@
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import {
+  defaultPrivacyMaskingSettings,
+  defaultSensitiveDataPreference,
+} from "@linksense/shared"
 import { describe, expect, it } from "vitest"
 
-import { setAppLanguage } from "@/i18n"
+import i18n, { setAppLanguage } from "@/i18n"
 import {
   chooseSelectOption,
   installApiMock,
+  json,
   renderApp,
   setupApplicationTests,
 } from "./fixture"
 
 describe("LinkSense desktop editor", () => {
   setupApplicationTests()
+
+  it.each([
+    ["/settings/sensitive-data", true],
+    ["/settings/sensitive-data", false],
+    ["/settings/mask", true],
+    ["/settings/mask", false],
+  ] as const)(
+    "opens %s under the organization policy (enabled: %s)",
+    async (path, enabled) => {
+      const route = path + "?desktop_settings=1"
+      window.history.replaceState(null, "", route)
+      window.sessionStorage.setItem("linksense.desktopEditor", "1")
+      const { fetchMock } = installApiMock()
+      const fallback = fetchMock.getMockImplementation()
+      if (!fallback) throw new Error("Missing API fixture")
+      fetchMock.mockImplementation(async (input, init) => {
+        const { pathname } = new URL(String(input), window.location.origin)
+        if (pathname === "/api/v1/me/sensitive-data") {
+          return json({
+            success: true,
+            data: {
+              enabled,
+              local_models: [],
+              system_default_model_id: null,
+              preference: defaultSensitiveDataPreference,
+            },
+          })
+        }
+        if (pathname === "/api/v1/me/privacy-masking-settings") {
+          return json({
+            success: true,
+            data: { revision: 1, settings: defaultPrivacyMaskingSettings },
+          })
+        }
+        return fallback(input, init)
+      })
+      renderApp(route)
+      expect(
+        await screen.findByRole("heading", {
+          level: 1,
+          name: i18n.t("sensitiveData.title"),
+        })
+      ).toBeVisible()
+      if (enabled) {
+        if (path === "/settings/sensitive-data") {
+          await userEvent.setup().click(
+            await screen.findByRole("tab", {
+              name: i18n.t("settings.privacyMaskingSectionSettings"),
+            })
+          )
+        }
+        expect(
+          await screen.findByRole("switch", {
+            name: i18n.t("settings.privacyMaskingEnabled"),
+          })
+        ).toBeVisible()
+      } else {
+        expect(
+          await screen.findByText(i18n.t("sensitiveData.disabled"))
+        ).toBeVisible()
+        expect(
+          fetchMock.mock.calls.some(([input]) =>
+            String(input).includes("/me/privacy-masking-settings")
+          )
+        ).toBe(false)
+      }
+    }
+  )
 
   it("asks before leaving a modified security form and keeps the input on cancel", async () => {
     const route = "/settings/security?desktop_settings=1"

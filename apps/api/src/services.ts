@@ -14,6 +14,7 @@ import { assertExecutionPrincipalActive } from "./lib/execution-principal.js";
 import { ApplicationDevelopmentService } from "./modules/applications/development-service.js";
 import { ApplicationDevelopmentRepository } from "./modules/applications/development-repository.js";
 import { ApplicationInstallationService } from "./modules/applications/installation-service.js";
+import type { PublishedCapability } from "./modules/applications/published-definition.js";
 import { ApplicationRuntimeGate } from "./modules/applications/runtime-gate.js";
 import { ApplicationRuntimeInstallationService } from "./modules/applications/runtime-installation-service.js";
 import { ApplicationCenterService } from "./modules/applications/center-service.js";
@@ -58,6 +59,8 @@ import { HarnessSessionBindingService } from "./modules/conversations/harness-se
 import { FileService } from "./modules/files/service.js";
 import { ConversationEventService } from "./modules/events/service.js";
 import { SystemService } from "./modules/system/service.js";
+import { TelemetryService } from "./modules/telemetry/service.js";
+import { TelemetryScheduler } from "./modules/telemetry/scheduler.js";
 import { SystemUpdateChecker } from "./modules/system/update-checker.js";
 import { AgentRuntimeCatalogReader } from "./modules/system/agent-runtime-catalog.js";
 import { AppError } from "./lib/errors.js";
@@ -87,6 +90,7 @@ import {
 import { PrismaUserRepository, UserService } from "./modules/users/index.js";
 import { AuthenticationSettingsService } from "./modules/system/authentication-settings.js";
 import { ModelProviderSettingsService } from "./modules/system/model-provider-settings.js";
+import { createProtectedDisclosure } from "./modules/sensitive-data/outbound.js";
 import { SensitiveDataService } from "./modules/sensitive-data/service.js";
 import { SensitiveDataSettingsService } from "./modules/sensitive-data/settings.js";
 import { ImageGenerationSettingsService } from "./modules/system/image-generation-settings.js";
@@ -243,6 +247,8 @@ export type AppServices = {
   files: FileService;
   events: ConversationEventService;
   system: SystemService;
+  telemetry: TelemetryService;
+  telemetryScheduler: Pick<TelemetryScheduler, "start" | "close">;
   systemUpdate: SystemUpdateChecker;
   agentRuntimeCatalog: AgentRuntimeCatalogReader;
   jobs: BackgroundJobs;
@@ -316,14 +322,16 @@ export function createServices(input: {
   const usageAnalytics = new UsageAnalyticsService(input.prisma, {
     modelCatalog: modelProviderSettings,
   });
-  const webSearchSettings = new WebSearchSettingsService(input.prisma, input.config);
   const privacyMaskingSettings = new PrivacyMaskingSettingsService(
     input.prisma,
     input.config,
+    sensitiveData.settings,
   );
   const privacyMaskingActivity = new PrivacyMaskingActivityService(
     input.prisma,
   );
+  const disclose = createProtectedDisclosure(sensitiveData, privacyMaskingSettings, privacyMaskingActivity);
+  const webSearchSettings = new WebSearchSettingsService(input.prisma, input.config, disclose);
   const imageGenerationSettings = new ImageGenerationSettingsService(
     input.prisma,
     input.config,
@@ -774,7 +782,7 @@ export function createServices(input: {
       }
       return `This conversation develops a LinkSense interactive application. Use the linksense-interactive-app-builder Skill and inspect_application_development tool. Edit the existing project files described by this untrusted metadata: ${JSON.stringify(project)}. The adjacent preview follows the deployable directory. Keep development work in this conversation and business tests in the separate preview task. If the user instead asks for a standalone public website with a shareable external link and no LinkSense AI, follow the built-in public-site workflow. If the delivery shape is ambiguous, call request_user_form once before opening an application project.`;
     },
-    privacyMaskingSettings,
+    (ownerId, conversationId) => sensitiveData.runtimeForTask(ownerId, conversationId, privacyMaskingSettings),
     input.runner.coldStartTimeoutMs,
     () => system.resolveDefaultAiHarness(),
   );
@@ -786,6 +794,7 @@ export function createServices(input: {
   const conversationShares = new ConversationShareService(
     input.prisma,
     conversations,
+    disclose,
   );
   const applicationExternalAccess = new ApplicationExternalAccessService(
     input.prisma,
@@ -933,6 +942,7 @@ export function createServices(input: {
     input.config.releaseVersion,
     input.redis,
   );
+  const telemetry = new TelemetryService(input.prisma, input.config);
   const webSiteBackends = new WebSiteBackendService(new WebSiteBackendRepository(input.prisma), input.storage, input.config);
   const webSiteAnalytics = input.config.analytics ? new WebSiteAnalytics(input.config.analytics) : undefined;
   return {
@@ -965,6 +975,8 @@ export function createServices(input: {
     events,
     system,
     systemUpdate,
+    telemetry,
+    telemetryScheduler: new TelemetryScheduler(input.config.redisUrl, telemetry, input.config.telemetry.disabled),
     agentRuntimeCatalog: new AgentRuntimeCatalogReader(input.redis),
     jobs,
     passwordResetMail,
@@ -1015,6 +1027,24 @@ export function createServices(input: {
     feishuRuntime,
     weixin,
     weixinRuntime,
+  };
+}
+
+// Installation pins the package, but the publisher must still own an active capability.
+function resolveCapabilityPackage<T extends { id: string }>(
+  capability: T,
+  published: PublishedCapability[] | undefined,
+) {
+  if (!published) return capability;
+  const frozen = published.find(snapshot => snapshot.id === capability.id);
+  if (!frozen || (frozen.sourceType === "marketplace" && (!frozen.marketplaceListingId || !frozen.marketplaceReleaseId))) {
+    throw new AppError("APPLICATION_DEPENDENCY_UNAVAILABLE");
+  }
+  return {
+    ...capability, name: frozen.name, description: frozen.description, type: frozen.type, sourceType: frozen.sourceType,
+    marketplaceListingId: frozen.marketplaceListingId ?? null, marketplaceReleaseId: frozen.marketplaceReleaseId ?? null,
+    storagePath: frozen.storagePath, updatedAt: new Date(frozen.revision),
+    manifestJson: frozen.manifestJson, riskSummaryJson: frozen.riskSummaryJson,
   };
 }
 
@@ -1150,18 +1180,8 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
           : {}),
       },
     });
-    const capabilities = activeCapabilities.map(capability => {
-      const frozen = input.capabilityScope?.source === "published"
-        ? input.capabilityScope.publishedCapabilities.find(snapshot => snapshot.id === capability.id)
-        : undefined;
-      if (input.capabilityScope?.source === "published" && !frozen) throw new AppError("APPLICATION_DEPENDENCY_UNAVAILABLE");
-      if (frozen?.sourceType === "marketplace" && (!frozen.marketplaceListingId || !frozen.marketplaceReleaseId)) throw new AppError("APPLICATION_DEPENDENCY_UNAVAILABLE");
-      return frozen ? { ...capability, name: frozen.name, description: frozen.description, type: frozen.type, sourceType: frozen.sourceType,
-        marketplaceListingId: frozen.marketplaceListingId ?? null, marketplaceReleaseId: frozen.marketplaceReleaseId ?? null,
-        storagePath: frozen.storagePath, updatedAt: new Date(frozen.revision),
-        manifestJson: frozen.manifestJson, riskSummaryJson: frozen.riskSummaryJson,
-      } : capability;
-    });
+    const published = input.capabilityScope?.source === "published" ? input.capabilityScope.publishedCapabilities : undefined;
+    const capabilities = activeCapabilities.map(capability => resolveCapabilityPackage(capability, published));
     const preferences = input.capabilityScope
       ? []
       : await this.prisma.capabilityUserPreference.findMany({
@@ -1456,6 +1476,7 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
     capabilities: PersistedTurnCapability[];
     mcpServers?: RuntimeMcpServer[];
     applicationId?: string;
+    publishedCapabilities?: PublishedCapability[];
   }): Promise<{ environment: Record<string, string> }> {
     const capabilityIds = input.capabilities.map((capability) => capability.id);
     if (new Set(capabilityIds).size !== capabilityIds.length) {
@@ -1464,12 +1485,8 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
     const installed = input.capabilities.filter((capability) => !officialConnectionPluginFor(capability));
     const installedIds = installed.map((capability) => capability.id);
     if (installedIds.length > 0) {
-      const personallyOwnedIds = installed
-        .filter(
-          (capability) =>
-            (capability.sourceOwnerId ?? input.userId) === input.userId,
-        )
-        .map((capability) => capability.id);
+      const published = input.applicationId ? input.publishedCapabilities : undefined;
+      if (input.applicationId && !published) throw new AppError("APPLICATION_DEPENDENCY_UNAVAILABLE");
       const [activeCapabilities, disabledPreferences] = await Promise.all([
         this.prisma.capability.findMany({
           where: {
@@ -1479,24 +1496,28 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
           select: {
             id: true,
             ownerId: true,
+            name: true,
+            type: true,
+            updatedAt: true,
             sourceType: true,
             marketplaceListingId: true,
             marketplaceReleaseId: true,
             storagePath: true,
           },
         }),
-        this.prisma.capabilityUserPreference.findMany({
+        published ? [] : this.prisma.capabilityUserPreference.findMany({
           where: {
             userId: input.userId,
-            capabilityId: { in: personallyOwnedIds },
+            capabilityId: { in: installedIds },
             status: "disabled",
           },
           select: { capabilityId: true },
         }),
       ]);
+      const packages = activeCapabilities.map(capability => resolveCapabilityPackage(capability, published));
       const activeById = new Map(
         (
-          await this.#filterRunnableMarketplaceCapabilities(activeCapabilities)
+          await this.#filterRunnableMarketplaceCapabilities(packages)
         ).map((capability) => [capability.id, capability]),
       );
       const disabledIds = new Set(
@@ -1508,6 +1529,9 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
           return (
             !active ||
             active.ownerId !== (capability.sourceOwnerId ?? input.userId) ||
+            (!published && active.ownerId !== input.userId) ||
+            active.name !== capability.name || active.type !== capability.type ||
+            active.updatedAt.toISOString() !== capability.revision ||
             disabledIds.has(capability.id)
           );
         })
@@ -1677,15 +1701,12 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
       )) throw new AppError("CAPABILITY_NOT_FOUND");
     }
     const environment: Record<string, string> = {};
-    const applicationIdentity = input.applicationId
+    // All isolated application types use the publisher's bindings at admission.
+    // Recovery must use that same principal, including for interactive apps.
+    const applicationOwnerId = input.applicationId
       ? await this.#resolveApplicationOwnerId(input.applicationId)
       : null;
-    const applicationOwnerId = applicationIdentity?.ownerId ?? null;
-    const applicationUsesOwnerResources =
-      applicationIdentity !== null && applicationIdentity.kind !== "interactive";
-    const credentialOwnerId = applicationUsesOwnerResources
-      ? applicationOwnerId!
-      : input.userId;
+    const credentialOwnerId = applicationOwnerId ?? input.userId;
     const credentialRequests = input.capabilities.filter(capability => capability.type !== "skill" && Object.keys(capability.credentialEnvironment ?? {}).length > 0).map(capability => ({
       capabilityId: capability.id,
       requiredEnvironmentKeys: Object.keys(capability.credentialEnvironment ?? {}).sort(),
@@ -1742,8 +1763,7 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
       }
     }
     let mcp: { environment: Record<string, string> };
-    if (input.applicationId && applicationUsesOwnerResources) {
-      if (applicationOwnerId === null) throw new AppError("INTERNAL_ERROR");
+    if (input.applicationId && applicationOwnerId) {
       mcp = await this.#resolveApplicationMcpRecovery({
         applicationId: input.applicationId,
         applicationOwnerId,
@@ -1784,10 +1804,10 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
   async #resolveApplicationOwnerId(applicationId: string) {
     const application = await this.prisma.application.findUnique({
       where: { id: applicationId },
-      select: { ownerId: true, kind: true },
+      select: { ownerId: true },
     });
     if (!application) throw new AppError("APPLICATION_NOT_FOUND");
-    return application;
+    return application.ownerId;
   }
 
   async commitCredentialUsage(

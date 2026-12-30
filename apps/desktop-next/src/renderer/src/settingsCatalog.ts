@@ -1,14 +1,14 @@
 import {
   ArchiveIcon, BotIcon, CloudIcon, FileKey2Icon, GaugeIcon, LockKeyholeIcon, MessageSquareTextIcon,
   MessagesSquareIcon, MonitorCogIcon, RefreshCwIcon, ServerCogIcon, ShieldCheckIcon,
-  SlidersHorizontalIcon, SparklesIcon, SunMoonIcon, UserRoundIcon, VenetianMaskIcon,
+  SlidersHorizontalIcon, SparklesIcon, SunMoonIcon, UserRoundIcon,
   type LucideIcon,
 } from 'lucide-react'
 import type { LinkSenseAccountSettings } from '../../shared/linksense'
 
 export const personalSettings = [
   'general', 'profile', 'quota', 'personalization', 'appearance', 'security',
-  'privacyMasking', 'sensitiveData', 'credentials', 'mcp', 'channels', 'archived', 'feedback',
+  'sensitiveData', 'credentials', 'mcp', 'channels', 'archived', 'feedback',
 ] as const satisfies readonly (LinkSenseAccountSettings | 'general' | 'appearance')[]
 
 export const desktopSettings = ['connection', 'models', 'device', 'updates'] as const
@@ -26,7 +26,6 @@ export const settingsIcons = {
   personalization: SparklesIcon,
   appearance: SunMoonIcon,
   security: ShieldCheckIcon,
-  privacyMasking: VenetianMaskIcon,
   sensitiveData: LockKeyholeIcon,
   credentials: FileKey2Icon,
   mcp: ServerCogIcon,

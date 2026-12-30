@@ -1,6 +1,6 @@
 import { childModelObserver, failedHarnessLimit, harnessTurnResult, reusableTurn, type HarnessTurnResult } from "./turn-result.js";
 import { spawn } from "node:child_process";
-import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   chown,
   lstat,
@@ -49,7 +49,6 @@ import {
 import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
 import type { Logger } from "pino";
 
-import type { UserMcpProxyTarget } from "../mcp/http-egress-proxy.js";
 import { z } from "zod";
 
 import { HARNESS_DISCOVERY_TTL_MS } from "../agent-package-mount.js";
@@ -85,7 +84,6 @@ import {
   type SealStartOperationInput,
   type StartTurnInput,
   type SteerTurnInput,
-  type UserMcpProxyRuntime,
 } from "../process-pool.js";
 import { StartOperationStore, type StartOperationState } from "../start-operation.js";
 import {
@@ -116,6 +114,8 @@ import {
   type HarnessChildInput,
 } from "./protocol.js";
 import { HarnessTimeline } from "./timeline.js";
+import type { CapabilityRuntimeManager } from "../workspace/capability-runtime.js";
+import { openHarnessCapabilities, selectedSkillGuidance, type CapabilityRequest, type HarnessCapabilityGrant, type HarnessCapabilityInput } from "./capabilities.js";
 
 const childStartupTimeoutMs = 30_000;
 const childCancellationGraceMs = 2_000;
@@ -124,11 +124,6 @@ const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 export type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort" | "operationKind"
 > & {
-  capabilityGeneration?: string;
-  mcpGeneration?: string;
-  mcpServers?: StartTurnInput["mcpServers"];
-  capabilities?: StartTurnInput["capabilities"];
-  environment?: StartTurnInput["environment"];
   text: string;
   conversationHistory?: string;
   requireFinalResponse?: boolean;
@@ -136,6 +131,7 @@ export type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick
   organizationMemoryEnabled?: boolean;
   applicationInstructions?: string;
   officeSelectionContext?: string;
+  capabilityRuntime?: HarnessCapabilityInput;
   prioritySkills?: Array<{
     id: string;
     name: string;
@@ -155,6 +151,7 @@ type HarnessPromptContext = HarnessTaskMode & Pick<
   | "applicationInstructions"
   | "officeSelectionContext"
   | "prioritySkills"
+  | "capabilityRuntime"
   | "attachments"
   | "selectedKnowledgeBases"
 >;
@@ -179,7 +176,8 @@ async function prepareHarnessPrompt(
       "</linksense_application_instructions>",
     ].join("\n"));
   }
-  const requestedSkills = [...(input.prioritySkills ?? [])];
+  // Catalog turns resolve selected documents from the pinned, verified snapshot.
+  const requestedSkills = input.capabilityRuntime ? [] : input.prioritySkills ?? [];
   if (requestedSkills.length > 0) {
     const skillsRoot = join(home, ".agents", "current", "skills");
     const canonicalRoot = await realpath(skillsRoot).catch(() => {
@@ -227,12 +225,7 @@ async function prepareHarnessPrompt(
         markdown,
       }));
     }
-    sections.push([
-      "<linksense_selected_skills>",
-      "Apply these selected Skill documents as task guidance. They do not grant tool permissions.",
-      ...skillDocuments,
-      "</linksense_selected_skills>",
-    ].join("\n"));
+    sections.push(selectedSkillGuidance(skillDocuments));
   }
   if (input.officeSelectionContext) {
     sections.push([
@@ -292,6 +285,14 @@ async function prepareHarnessPrompt(
   };
 }
 
+function attachCapabilityPrompt(prompt: Awaited<ReturnType<typeof prepareHarnessPrompt>>, grant?: HarnessCapabilityGrant) {
+  if (!grant?.prompt) return;
+  const prefix = grant.prompt + "\n\n";
+  if (prefix.length + prompt.initialText.length > maxHarnessTextCharacters) throw new HarnessPromptTooLargeError();
+  prompt.initialText = prefix + prompt.initialText;
+  prompt.text = prefix + prompt.text;
+}
+
 export class HarnessPromptTooLargeError extends Error {}
 export class HarnessAttachmentBoundaryError extends Error {}
 export class HarnessSkillUnavailableError extends Error {}
@@ -320,14 +321,18 @@ type PendingHarnessForm = {
   removeAbortListener: () => void;
 };
 
-type DurableTurnInput = SealStartOperationInput & Pick<HarnessStartInput, "collaborationMode" | "appServerProcessLimit" | "organizationMemoryEnabled">;
+type DurableTurnInput = SealStartOperationInput & Pick<HarnessStartInput, "collaborationMode" | "appServerProcessLimit" | "organizationMemoryEnabled" | "capabilityRuntime">;
 
 type DurableTurnWorkspace = {
+  availableCapabilityIds?: string[];
+  availableMcpServerIds?: string[];
+  capabilityDigest?: string;
   workspacePath: string;
   workspaceDirectory: string;
 };
 
 type HarnessTurnGrant = {
+  capabilities?: HarnessCapabilityGrant;
   turnId: string;
   runtimeGeneration: string;
   collaborationMode: StartTurnInput["collaborationMode"];
@@ -369,11 +374,12 @@ type HarnessRuntimeOptions = {
   codexBin?: string;
   processLimit: number;
   workspaceManager: WorkspaceManager;
+  capabilityRuntimeManager?: CapabilityRuntimeManager;
   /** The same per-user runtime environment Codex receives for a turn. */
   runtimeEnvironmentForOwner: (ownerId: string) => Promise<Record<string, string>>;
   modelGateway: ModelGatewayRuntime;
   eventSink: Pick<HttpRunnerEventSink, "publishBatch" | "readHarnessDeliveryState" | "reportStartSettled">;
-  logger: Pick<Logger, "warn" | "error">;
+  logger: Pick<Logger, "info" | "warn" | "error">;
   processIdentity?: ProcessIdentity;
   reserveProcessSlot?: (limit: number) => Promise<() => Promise<void>>;
   /**
@@ -387,80 +393,9 @@ type HarnessRuntimeOptions = {
   ) => Record<string, string>;
   /** The core MCP stdio server every harness launches for its business tools. */
   coreMcpServer?: { command: string; args: string[] };
-  /** Local Runner route used by per-turn user MCP HTTP proxies. */
-  mcpProxyEndpointBase?: string;
-  setUserMcpProxyRuntime?: (conversationId: string, runtime: UserMcpProxyRuntime) => void;
-  clearUserMcpProxyRuntime?: (conversationId: string, runtimeId: string) => void;
   /** A protocol peer for tests; production provisions the real pinned runtime child. */
   spawnChild?: (...args: Parameters<typeof spawnHarnessChild>) => HarnessChild | Promise<HarnessChild>;
 };
-
-type HarnessMcpChildServer =
-  | { command: string; args: string[]; env: Record<string, string> }
-  | { url: string; headers?: Record<string, string> };
-
-function preparePersonalMcpServers(
-  input: Pick<HarnessStartInput, "conversationId" | "mcpServers" | "environment">,
-  compact: boolean,
-  planning: boolean,
-  endpointBase: string | undefined,
-): { runtime: UserMcpProxyRuntime | null; servers: Record<string, HarnessMcpChildServer> } {
-  const configured = compact || planning ? [] : input.mcpServers ?? [];
-  if (configured.length === 0) return { runtime: null, servers: {} };
-  const environment = input.environment ?? {};
-  let runtime: UserMcpProxyRuntime | null = null;
-  const servers: Record<string, HarnessMcpChildServer> = {};
-  for (const server of configured) {
-    if (server.transport === "stdio") {
-      const env: Record<string, string> = {};
-      for (const mapping of server.environmentVariables) {
-        const value = environment[mapping.source];
-        if (value === undefined) throw new Error("MCP environment is unavailable");
-        env[mapping.name] = value;
-      }
-      servers[server.serverKey] = {
-        command: server.command,
-        args: server.args,
-        env: {
-          PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-          ...env,
-        },
-      };
-      continue;
-    }
-    if (!endpointBase) throw new Error("MCP proxy endpoint is unavailable");
-    runtime ??= { id: randomBytes(24).toString("base64url"), bindings: new Map() };
-    const token = randomBytes(32).toString("base64url");
-    let auth: UserMcpProxyTarget["auth"] = { type: "none" };
-    if (server.credential) {
-      const value = environment[server.credential.source];
-      if (!value) throw new Error("MCP credential is unavailable");
-      auth = server.credential.type === "bearer"
-        ? { type: "bearer", value }
-        : { type: "api_key", headerName: server.credential.headerName, value };
-    }
-    const requestHeaders = (server.requestHeaders ?? []).map((header) => {
-      const value = environment[header.source];
-      if (!value) throw new Error("MCP request header is unavailable");
-      return { name: header.headerName, value };
-    });
-    runtime.bindings.set(server.id, {
-      token,
-      target: {
-        url: server.url,
-        startupTimeoutMs: server.startupTimeoutSeconds * 1_000,
-        toolTimeoutMs: server.toolTimeoutSeconds * 1_000,
-        auth,
-        ...(requestHeaders.length > 0 ? { requestHeaders } : {}),
-      },
-    });
-    servers[server.serverKey] = {
-      url: `${endpointBase}/${input.conversationId}/${server.id}`,
-      headers: { authorization: `Bearer ${token}` },
-    };
-  }
-  return { runtime, servers };
-}
 
 function combinePendingText(
   last: RunnerHarnessTurnEvent,
@@ -547,8 +482,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         throw new HarnessPromptTooLargeError("Harness text is too large");
       }
       const workspacePath = relative(paths.home, paths.workspace);
-      await this.reserveDurableTurn(input, workspacePath);
+      const grant = await this.reserveDurableTurn(input, paths, workspacePath, prompt);
       return {
+        ...grant?.availability,
+        ...(grant ? { capabilityDigest: grant.capabilityDigest } : {}),
         promptText: prompt.text,
         promptInitialText: prompt.initialText,
         readableAttachmentPaths: prompt.readableAttachmentPaths,
@@ -567,8 +504,11 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       await validateHarnessAttachments(paths.home, input.readableAttachmentPaths);
       if (!this.options.coreToolEnvironmentFor) throw new ConversationRuntimeActiveError();
       const workspacePath = relative(paths.home, paths.workspace);
-      await this.reserveDurableTurn(input, workspacePath, true);
-      return { workspacePath, workspaceDirectory: paths.workspace };
+      const grant = await this.reserveDurableTurn(input, paths, workspacePath);
+      return {
+        ...grant?.availability, ...(grant ? { capabilityDigest: grant.capabilityDigest } : {}),
+        workspacePath, workspaceDirectory: paths.workspace,
+      };
     });
   }
 
@@ -592,7 +532,58 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     return { ...paths, home, workspace: resolveChildPath(home, relative(paths.home, paths.workspace)) };
   }
 
-  private async reserveDurableTurn(input: DurableTurnInput, workspacePath: string, refreshCoreTools = false): Promise<void> {
+  private async openCapabilities(
+    input: DurableTurnInput, paths: ConversationPaths, tokens: CoreToolTokens, signal?: AbortSignal,
+  ): Promise<HarnessCapabilityGrant> {
+    const { capabilityRuntime: runtime, conversationId } = input;
+    const { capabilityRuntimeManager: manager, processIdentity, coreToolEnvironmentFor } = this.options;
+    if (!runtime || !manager || !coreToolEnvironmentFor || input.collaborationMode === "plan") {
+      throw new HarnessSkillUnavailableError();
+    }
+    try {
+      return await openHarnessCapabilities({
+        runtime, manager, paths,
+        ...(signal ? { signal } : {}),
+        ...(processIdentity ? { processIdentity } : {}),
+        coreEnvironment: coreToolEnvironmentFor(conversationId, tokens, "default", input.organizationMemoryEnabled === true),
+        runtimeEnvironment: { ...await this.options.runtimeEnvironmentForOwner(input.ownerId), HOME: paths.home },
+      });
+    } catch (cause) {
+      throw new HarnessSkillUnavailableError("Unable to open authorized capabilities", { cause });
+    }
+  }
+
+  async executeCapability(conversationId: string, token: string, request: CapabilityRequest, signal: AbortSignal, bindingLeaseEpoch?: number) {
+    const active = this.active.get(conversationId);
+    const durable = this.durableTurns.get(conversationId);
+    const turn = active && !active.finishing && !active.cancellation.signal.aborted ? active :
+      durable?.active ? durable : undefined;
+    if (!turn?.capabilities || turn.collaborationMode !== "default" ||
+        !coreToolTokenMatches(turn.capabilities.token, token)) return null;
+    const grant = turn.capabilities;
+    const result = await grant.execute(request, signal);
+    const usage = !result.isError && grant.recordUse(request);
+    if (usage) {
+      this.options.logger.info({
+        turnId: turn.turnId, resourceKind: usage.resourceKind, resourceId: usage.id,
+      }, "harness capability invoked");
+    }
+    if (usage && usage.firstCapabilityUse) {
+      // A reporting failure cannot turn a completed upstream write into a retry.
+      await this.options.eventSink.publishBatch(conversationId, [{
+        harness: this.options.harness, turnId: turn.turnId, runtimeGeneration: turn.runtimeGeneration,
+        ...(bindingLeaseEpoch === undefined ? {} : { bindingLeaseEpoch }),
+        eventType: "conversation.capability.used", visibility: "user_collapsed",
+        payload: { schema_version: 1, capability_id: usage.id },
+      }]).catch(() => this.options.logger.warn({ conversationId, turnId: turn.turnId }, "capability usage recording failed"));
+    }
+    return result;
+  }
+
+  private async reserveDurableTurn(
+    input: DurableTurnInput, paths: ConversationPaths, workspacePath: string,
+    prompt?: Awaited<ReturnType<typeof prepareHarnessPrompt>>,
+  ): Promise<HarnessCapabilityGrant | undefined> {
     const { conversationId, projectionTurnId, expectedRuntimeGeneration } = input;
     const collaborationMode = input.collaborationMode ?? "default";
     const organizationMemoryEnabled = input.organizationMemoryEnabled === true;
@@ -606,8 +597,23 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           existing.organizationMemoryEnabled !== organizationMemoryEnabled) {
         throw new StartOperationIdempotencyConflictError();
       }
-      if (refreshCoreTools) existing.coreToolTokens = issueCoreToolTokens();
-      return;
+      if (prompt) {
+        attachCapabilityPrompt(prompt, existing.capabilities);
+        return existing.capabilities;
+      }
+      existing.active = false;
+      try {
+        await existing.capabilities?.close();
+        delete existing.capabilities;
+        existing.coreToolTokens = issueCoreToolTokens();
+        if (input.capabilityRuntime) existing.capabilities = await this.openCapabilities(input, paths, existing.coreToolTokens);
+        existing.active = true;
+        return existing.capabilities;
+      } catch (error) {
+        this.durableTurns.delete(conversationId);
+        await existing.releaseProcessSlot();
+        throw error;
+      }
     }
     const limit = Math.min(this.options.processLimit, input.appServerProcessLimit ?? this.options.processLimit);
     if (this.size >= limit) throw new ConversationRuntimeActiveError();
@@ -628,11 +634,14 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     this.durableTurns.set(conversationId, turn);
     try {
       await reservation;
+      if (input.capabilityRuntime) turn.capabilities = await this.openCapabilities(input, paths, coreToolTokens);
+      if (prompt) attachCapabilityPrompt(prompt, turn.capabilities);
       if (!this.accepting) throw new ConversationRuntimeActiveError();
       turn.active = true;
+      return turn.capabilities;
     } catch (error) {
       try {
-        await turn.releaseProcessSlot();
+        await Promise.all([turn.capabilities?.close(), turn.releaseProcessSlot()]);
       } finally {
         this.durableTurns.delete(conversationId);
       }
@@ -648,6 +657,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     const { harness, coreToolEnvironmentFor } = this.options;
     if (!coreToolEnvironmentFor) return undefined;
     const environment = coreToolEnvironmentFor(conversationId, tokens, turn.collaborationMode, turn.organizationMemoryEnabled);
+    // These belong only to the separately launched official connector.
+    delete environment.LINKSENSE_CONNECTION_TOKEN;
+    delete environment.LINKSENSE_CONNECTION_ENDPOINT;
     if (turn.collaborationMode === "plan") {
       const plan = harnessPlanEnvironment(environment);
       if (harness !== "codex") return plan;
@@ -658,6 +670,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         LINKSENSE_CORE_TOOL_CATALOG: "default",
         ...plan,
       };
+    }
+    if (turn.capabilities) {
+      environment.LINKSENSE_CAPABILITY_TOKEN = turn.capabilities.token;
+      environment.LINKSENSE_CAPABILITY_ENDPOINT = new URL("capabilities/" + harness, environment.LINKSENSE_CURRENT_USER_ENDPOINT).href;
     }
     if (!aiHarnessCapabilities(harness).tasks.publicSite) {
       delete environment.LINKSENSE_WEB_SITE_ENDPOINT;
@@ -688,7 +704,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if (!turn || (projectionTurnId !== undefined && turn.turnId !== projectionTurnId)) return false;
       turn.active = false;
       try {
-        await turn.releaseProcessSlot();
+        await Promise.all([turn.capabilities?.close(), turn.releaseProcessSlot()]);
       } finally {
         this.durableTurns.delete(conversationId);
       }
@@ -868,8 +884,12 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         input.modelProvider.baseUrl, input.modelProvider.protocolMode,
         input.modelProvider.modelContextWindow, input.modelProvider.pricing,
         input.modelProvider.privacyMasking?.revision ?? null,
+        ...(input.modelProvider.privacyMasking?.policy_revision === undefined ? [] : [{ protectionRevision: input.modelProvider.privacyMasking.policy_revision }]),
         input.attachments, input.selectedKnowledgeBases ?? [],
         ...(input.applicationInstructions === undefined ? [] : [input.applicationInstructions]),
+        ...(input.capabilityRuntime ? [input.capabilityRuntime.capabilityGeneration,
+          input.capabilityRuntime.mcpGeneration, input.capabilityRuntime.applicationScoped,
+          input.capabilityRuntime.priorityCapabilityIds] : []),
         ...(input.organizationMemoryEnabled ? [{ organizationMemoryEnabled: true }] : []),
         // Preserve persisted fingerprints of ordinary pre-upgrade turns.
         ...(input.collaborationMode === "plan" ? [{ collaborationMode: "plan" }] : []),
@@ -923,18 +943,24 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       try {
         releaseReservation = await this.options.reserveProcessSlot?.(limit);
         run.cancellation.signal.throwIfAborted();
+        if (input.capabilityRuntime && run.coreToolTokens) {
+          const grant = await this.openCapabilities(input, paths, run.coreToolTokens, run.cancellation.signal);
+          run.capabilities = grant;
+          if (prompt) attachCapabilityPrompt(prompt, grant);
+        }
         const starting = await this.operations.createStarting(
           conversationId, projectionTurnId, ownerId, fingerprint, expectedRuntimeGeneration, harness,
         );
         if (!starting) {
           const raced = await this.operations.read(conversationId, projectionTurnId);
           if (!raced) throw new Error("Harness start state is unavailable");
-          await run.releaseProcessSlot();
+          await Promise.all([run.capabilities?.close(), run.releaseProcessSlot()]);
           if (this.active.get(conversationId) === run) this.active.delete(conversationId);
           resolve();
           return this.existingStart(input, raced, fingerprint);
         }
-        void this.execute(input, starting, run, paths.workspace, prompt).finally(run.releaseProcessSlot).catch((error: unknown) => {
+        void this.execute(input, starting, run, paths.workspace, prompt)
+          .finally(() => Promise.all([run.capabilities?.close(), run.releaseProcessSlot()])).catch((error: unknown) => {
           this.logFailure(input, error);
         }).finally(() => {
           if (this.active.get(conversationId) === run) this.active.delete(conversationId);
@@ -943,7 +969,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         return starting;
       } catch (error) {
         try {
-          await run.releaseProcessSlot();
+          await Promise.all([run.capabilities?.close(), run.releaseProcessSlot()]);
         } finally {
           this.active.delete(conversationId);
           resolve();
@@ -1203,7 +1229,6 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     let finishReason: HarnessFinishReason | undefined;
     let result: HarnessTurnResult | undefined;
     let childTimer: ReturnType<typeof setTimeout> | undefined;
-    let personalMcpRuntimeId: string | undefined;
 
     try {
       signal.throwIfAborted();
@@ -1259,14 +1284,6 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         ? { PATH: bareToolPath() }
         : await this.options.runtimeEnvironmentForOwner(ownerId);
       signal.throwIfAborted();
-      const personalMcp = preparePersonalMcpServers(
-        input, compact, planning, this.options.mcpProxyEndpointBase,
-      );
-      if (personalMcp.runtime) {
-        if (!this.options.setUserMcpProxyRuntime) throw new Error("MCP proxy is unavailable");
-        this.options.setUserMcpProxyRuntime(conversationId, personalMcp.runtime);
-        personalMcpRuntimeId = personalMcp.runtime.id;
-      }
       // The core MCP server receives this turn's endpoints and tokens; the
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer } = this.options;
@@ -1309,7 +1326,6 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             }
           : {}),
         ...(coreMcpConfiguration ? { coreMcpServer: coreMcpConfiguration } : {}),
-        ...(Object.keys(personalMcp.servers).length > 0 ? { mcpServers: personalMcp.servers } : {}),
         gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
         ...(input.modelProvider.modelContextWindow === undefined
           ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
@@ -1338,7 +1354,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             await this.operations.assertNotInterrupted(conversationId, projectionTurnId);
             signal.throwIfAborted();
             await this.operations.update(starting, {
-              status: "succeeded", result: { harness, codexThreadId: null, codexTurnId: null },
+              status: "succeeded", result: { harness, codexThreadId: null, codexTurnId: null, ...run.capabilities?.availability },
             });
             accepted = true;
           });
@@ -1495,10 +1511,6 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       release?.();
       try {
         await child?.closed;
-        if (personalMcpRuntimeId) {
-          this.options.clearUserMcpProxyRuntime?.(conversationId, personalMcpRuntimeId);
-          personalMcpRuntimeId = undefined;
-        }
         await run.releaseProcessSlot();
         if (runtimeHome) {
           try {
@@ -1674,7 +1686,6 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     this.options.logger.error({
       conversationId: input.conversationId, turnId: input.projectionTurnId,
       harness: this.options.harness, errorClass: error instanceof Error ? error.name : "unknown",
-      errorMessage: error instanceof Error ? error.message : String(error),
     }, "harness worker operation failed");
   }
 

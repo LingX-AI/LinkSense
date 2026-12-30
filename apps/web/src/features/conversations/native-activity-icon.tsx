@@ -1,5 +1,6 @@
 import {
   AudioLinesIcon,
+  BlocksIcon,
   BookOpenCheckIcon,
   BrainIcon,
   CalendarDaysIcon,
@@ -64,6 +65,7 @@ const nativeActivityIcons = {
   git: GitBranchIcon,
   image: ImageIcon,
   "image-generation": WandSparklesIcon,
+  integration: BlocksIcon,
   knowledge: LibraryBigIcon,
   mail: MailIcon,
   map: MapPinIcon,

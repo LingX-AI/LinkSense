@@ -9,6 +9,7 @@ import type { Logger } from "pino"
 import { createLogger } from "./lib/logger.js"
 
 import { aiHarnessKindSchema, linksenseRuntimeIdentity } from "@linksense/shared"
+import { isExampleCredential } from "@linksense/shared/example-credentials"
 
 import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
 import { dockerWorkerCodexBin } from "./agent-package-mount.js"
@@ -86,6 +87,10 @@ export function resolveNativeImageTemporaryRoots(
 
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const config = parseRunnerConfig(env)
+  // Only the API can check the installation state in the business database.
+  if (config.NODE_ENV === "production" && isExampleCredential(config.LINKSENSE_RUNNER_SHARED_SECRET)) {
+    createLogger("startup").warn("EXAMPLE_CREDENTIAL_LINKSENSE_RUNNER_SHARED_SECRET")
+  }
   if (config.LINKSENSE_RUNNER_MODE === "controller") {
     await startController(config)
     flushCompileCache()
@@ -419,6 +424,11 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
   // Pi and DSH runtimes authorize their own turns' core tool requests; the
   // array is filled below once the runtimes exist and read on every request.
   const additionalCoreToolAuthorizers: CoreToolTurnAuthorizer[] = []
+  const capabilityRuntimeManager = new CapabilityRuntimeManager({
+    ...(isHostWorker ? { apiIdentity: currentProcessIdentity, taskIdentity: currentProcessIdentity } : {}),
+    managedBrowserEnabled,
+    knowledgeEnabled: config.LINKSENSE_EDITION !== "core",
+  })
   const pool = new AppServerProcessPool({
     command: config.CODEX_BIN,
     processLimit: config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
@@ -427,15 +437,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     globalFeatureOverrides,
     workspaceManager,
     modelGateway,
-    capabilityRuntimeManager: new CapabilityRuntimeManager(
-      isHostWorker
-        ? {
-            apiIdentity: currentProcessIdentity,
-            taskIdentity: currentProcessIdentity,
-            managedBrowserEnabled,
-          }
-        : { managedBrowserEnabled },
-    ),
+    capabilityRuntimeManager,
     eventSink,
     logger,
     mcpCommand: process.execPath,
@@ -502,6 +504,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
         config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS,
       ),
       reserveProcessSlot: (limit) => pool.reserveHarnessProcessSlot(limit),
+      capabilityRuntimeManager,
       workspaceManager,
       runtimeEnvironmentForOwner: async (ownerId) =>
         (await ensureUserRuntime(ownerId)).environment,
@@ -511,11 +514,6 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       coreToolEnvironmentFor: (conversationId, tokens, mode, organizationMemoryEnabled) =>
         pool.coreToolEnvironmentFor(conversationId, mode, tokens, organizationMemoryEnabled),
       coreMcpServer: { command: process.execPath, args: [...process.execArgv, mcpScript] },
-      mcpProxyEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-user`,
-      setUserMcpProxyRuntime: (conversationId, runtime) =>
-        pool.setUserMcpProxyRuntime(conversationId, runtime),
-      clearUserMcpProxyRuntime: (conversationId, runtimeId) =>
-        pool.clearUserMcpProxyRuntime(conversationId, runtimeId),
       ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
     })
     additionalCoreToolAuthorizers.push(runtime)

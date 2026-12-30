@@ -331,6 +331,7 @@ export const bootstrapSchema = z
     initialized: z.boolean().optional(),
     initial_setup_required: z.boolean().optional(),
     initialization_credential_required: z.boolean().optional(),
+    telemetry_available: z.boolean().optional(),
     is_initialized: z.boolean().optional(),
     system_initialized: z.boolean().optional(),
     system_name: z.string().optional(),

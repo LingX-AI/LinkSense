@@ -596,8 +596,11 @@ describe("AuthService", () => {
     expect(fixture.persistence.initializeAdmin).not.toHaveBeenCalled();
   });
 
-  it("initializes only an ordinary active admin and maps a concurrent rejection", async () => {
-    const fixture = authFixture();
+  it("allows production setup without a configured token and maps a concurrent rejection", async () => {
+    const fixture = authFixture({ nodeEnv: "production" });
+    await expect(fixture.service.bootstrap()).resolves.toMatchObject({
+      initialization_credential_required: false,
+    });
     vi.mocked(fixture.persistence.initializeAdmin).mockImplementationOnce(
       async (input) => ({
         status: "initialized",
@@ -615,7 +618,9 @@ describe("AuthService", () => {
       email: "admin@example.com",
       name: "Admin",
       password: "example7",
+      telemetry_opt_in: true,
     });
+    expect(fixture.persistence.initializeAdmin).toHaveBeenCalledWith(expect.objectContaining({ telemetryOptIn: true }));
     expect(fixture.hasher.hash).toHaveBeenCalledWith("example7");
     expect(initialized.user.role).toBe("admin");
     expect(initialized.user).not.toHaveProperty("passwordHash");
@@ -634,7 +639,7 @@ describe("AuthService", () => {
 
   it("requires the deployment initialization credential before hashing or creating the first administrator", async () => {
     const credential = "i".repeat(64)
-    const fixture = authFixture({ initializationToken: credential })
+    const fixture = authFixture({ nodeEnv: "production", initializationToken: credential })
 
     await expect(
       fixture.service.initialize({
@@ -651,6 +656,7 @@ describe("AuthService", () => {
         name: "Admin",
         password: "Password1!",
         initialization_credential: "x".repeat(64),
+        telemetry_opt_in: true,
       }),
     ).rejects.toMatchObject({
       code: "SYSTEM_INITIALIZATION_CREDENTIAL_INVALID",

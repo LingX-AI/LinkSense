@@ -143,7 +143,7 @@ Worker 自身完成日志中，8 次预热耗时约 1.28–3.33 秒，另外 3 �
 
 只记录必要的状态与耗时，不记录用户输入、模型正文、密钥、认证头和完整外部响应。页面绘制估计必须与“DOM 已提交”区分，不能把测试环境 rAF 当成真实屏幕已显示的绝对证明。
 
-同步修正 [latency-smoke.mjs](/Users/one/Projects/Projects/RuipuProjects/lingx/linksense-oss/linksense/scripts/latency-smoke.mjs:113)：总计时包含创建，first_text_ms 缺失 / 超限失败，保留上游原因；把串行短回答冒烟和真实场景性能验收分开。复用现有脚本，不另造一套只测 HTTP receipt 的工具。
+同步修正 [latency-smoke.mjs](../../scripts/benchmarks/latency-smoke.mjs#L185)：总计时包含创建，first_text_ms 缺失 / 超限失败，保留上游原因；把串行短回答冒烟和真实场景性能验收分开。复用现有脚本，不另造一套只测 HTTP receipt 的工具。
 
 验收：用固定时延的模拟上游验证计时边界、缺样本失败、乱序 / 重连 / 后台标签页分类；能对每个超标样本给出可追踪的关键等待，才进入性能对比。
 

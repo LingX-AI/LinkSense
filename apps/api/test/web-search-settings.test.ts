@@ -25,18 +25,29 @@ function fixture(initial: Record<string, unknown> = {}) {
   const prisma = { ...database, $transaction: async <T>(fn: (tx: typeof database) => Promise<T>) => fn(database) }
   const runner = vi.fn().mockResolvedValue(result)
   const client = prisma as unknown as PrismaClient
-  return { database, prisma: client, runner, service: new WebSearchSettingsService(client, testConfig(), runner), stored: () => settingsJson }
+  return { database, prisma: client, runner, service: new WebSearchSettingsService(client, testConfig(), (_input, send) => send(), runner), stored: () => settingsJson }
 }
 
 describe("web search settings", () => {
   it.each([false, true])("passes the configured DNS proxy policy to the real search transport (%s)", async (allowed) => {
     const f = fixture()
     const transport = vi.spyOn(safeHttp, "requestPublicHttpResource").mockResolvedValue(Response.json({ results: [] }))
-    const service = new WebSearchSettingsService(f.prisma, { ...testConfig(), safeHttp: { allowBenchmarkProxyAddresses: allowed } })
+    const service = new WebSearchSettingsService(f.prisma, { ...testConfig(), safeHttp: { allowBenchmarkProxyAddresses: allowed } }, (_input, send) => send())
     await service.update(actor, input, {})
     await expect(service.search(request)).resolves.toMatchObject({ success: true, results: [] })
     expect(transport).toHaveBeenCalledWith(new URL("https://api.deepseek.com/v1/tools/search"), expect.objectContaining({ allowBenchmarkProxyAddresses: allowed }))
   })
+  it("applies outbound protection to the final search text before the provider runs", async () => {
+    const f = fixture()
+    await f.service.update(actor, input, {})
+    const guarded = new WebSearchSettingsService(f.prisma, testConfig(), async (data) => {
+      expect(data.content()).toEqual([request.request.query])
+      throw new Error("blocked")
+    }, f.runner)
+    await expect(guarded.search(request)).rejects.toThrow("blocked")
+    expect(f.runner).not.toHaveBeenCalled()
+  })
+
   it("keeps pre-feature settings usable and leaves web search disabled until configured", async () => {
     const f = fixture({ product: { name: "Existing organization" }, unrelated_secret_encrypted: "untouched" })
     await expect(f.service.getAdminSettings()).resolves.toMatchObject({ revision: 0, enabled: false, provider: null, api_key_configured: false })

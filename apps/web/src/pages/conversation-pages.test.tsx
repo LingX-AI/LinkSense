@@ -674,7 +674,7 @@ describe("archived conversation pagination", () => {
   )
 
   it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
-    "reuses the reserved workspace for a new %s task in Plan mode without personal capabilities",
+    "reuses the reserved workspace for a new %s task in Plan mode without stale priorities",
     async (harness) => {
       seedLocalDraft("new", {
         input: "整理实施步骤",
@@ -689,8 +689,8 @@ describe("archived conversation pagination", () => {
         await screen.findByRole("button", { name: "添加内容" })
       )
       expect(
-        screen.queryByRole("option", { name: i18n.t("conversation.skillGroup") })
-      ).toBeNull()
+        screen.getByRole("option", { name: i18n.t("conversation.skillGroup") })
+      ).toBeVisible()
       expect(
         screen.queryByRole("option", { name: i18n.t("taskReferences.title") })
       ).toBeNull()
@@ -747,8 +747,7 @@ describe("archived conversation pagination", () => {
           {
             input_text: "/compact",
             priority_capability_ids: [],
-            // The draft's knowledge base is not in the available list, so it
-            // is filtered out; capability ids never reach a non-Codex turn.
+            // Neither the saved priority nor the knowledge base is available.
             knowledge_base_ids: [],
             idempotency_key: expect.any(String),
             collaboration_mode: "default",
@@ -1227,13 +1226,14 @@ describe("existing task actions", () => {
     catalogWindow?: number | null
     otherCatalogWindow?: number
     catalogResponse?: Promise<Response>
-    fixedApplication?: boolean
+    fixedApplication?: boolean | "interactive"
   } = {}) {
     let currentProjectId: string | null = projectId
     const application = fixedApplication
       ? {
           id: "50000000-0000-4000-8000-000000000001",
           name: "Fixed model application",
+          ...(fixedApplication === "interactive" ? { kind: "interactive" } : {}),
         }
       : undefined
     const turn = {
@@ -1377,6 +1377,10 @@ describe("existing task actions", () => {
       <MemoryRouter initialEntries={[initialPath]}>
         <QueryClientProvider client={queryClient}>
           <Routes>
+            <Route
+              path="/applications/:applicationId/run/:conversationId"
+              element={<ConversationPage />}
+            />
             <Route
               path="/conversations/:conversationId"
               element={<ConversationPage />}
@@ -1634,6 +1638,35 @@ describe("existing task actions", () => {
           )
         ).not.toBeInTheDocument()
       }
+    }
+  )
+
+  it.each(["codex", "pi"] as const)(
+    "keeps personal capabilities out of %s interactive application runs",
+    async (harness) => {
+      renderExistingTask({
+        harness,
+        fixedApplication: "interactive",
+        initialPath: `/applications/50000000-0000-4000-8000-000000000001/run/${id}`,
+      })
+      const user = userEvent.setup()
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      await user.click(screen.getByRole("button", { name: "添加内容" }))
+      expect(screen.getByRole("option", { name: "本地文件" })).toBeVisible()
+      expect(screen.queryByRole("option", { name: /插件|Skill/ })).toBeNull()
+      await user.keyboard("{Escape}")
+      await user.type(input, "$")
+      expect(screen.queryByLabelText("Skill 选择菜单")).toBeNull()
+      await user.clear(input)
+      await user.type(input, "/")
+      expect(
+        screen.queryByRole("option", { name: /插件列表|Skill 列表/ })
+      ).toBeNull()
+      expect(
+        vi.mocked(window.fetch).mock.calls.some(([url]) =>
+          String(url).includes("/api/v1/capabilities")
+        )
+      ).toBe(false)
     }
   )
 

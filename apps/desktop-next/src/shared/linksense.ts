@@ -9,7 +9,6 @@ export const LINK_SENSE_ACCOUNT_SETTINGS = {
   quota: '/settings/quota',
   personalization: '/settings/personalization',
   security: '/settings/security',
-  privacyMasking: '/settings/mask',
   sensitiveData: '/settings/sensitive-data',
   credentials: '/settings/credentials',
   mcp: '/settings/mcp',

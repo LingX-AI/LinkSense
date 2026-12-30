@@ -23,6 +23,7 @@ import {
   updateImageUnderstandingSelectionSchema,
   updateMaintenanceSettingsSchema,
   updateRegistrationSettingsSchema,
+  updateTelemetrySchema,
   updateModelAvailabilitySchema,
   updateModelProviderSettingsSchema,
   modelProviderProbeInputSchema,
@@ -118,6 +119,16 @@ export const adminSystemRoutes: FastifyPluginAsync<{
   services: AppServices
 }> = async (app, { services }) => {
   app.addHook("preHandler", app.requireAdmin)
+
+  app.get("/telemetry", async (request, reply) =>
+    reply.header("cache-control", "private, no-store").send(ok(await services.telemetry.status(), request.id))
+  )
+
+  app.patch("/telemetry", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const result = await services.telemetry.update(actor.id, updateTelemetrySchema.parse(request.body))
+    return reply.header("cache-control", "private, no-store").send(ok(result, request.id))
+  })
 
   app.get("/system-update", async (request, reply) =>
     reply

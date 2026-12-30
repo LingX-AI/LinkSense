@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query"
 import {
   act,
   cleanup,
@@ -26,8 +30,10 @@ import { ThemeProvider } from "@/app/theme-context"
 import { notify } from "@/components/feedback/notification"
 import { NotificationCenter } from "@/components/feedback/notification-toast"
 import i18n, { supportedLanguages } from "@/i18n"
+import { formatDateTime } from "@/i18n/date"
 import { DefaultAgentSettingsPage } from "@/features/admin/default-agent-settings"
 import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
+import { telemetryFixture } from "@/features/admin/telemetry-fixture"
 import { knowledgeBaseQueryKeys } from "@/features/knowledge-bases/knowledge-base-api"
 import { samlSettingsFixture } from "@/features/saml/test-fixture"
 import { AdminPages } from "@/pages/admin-pages"
@@ -303,7 +309,8 @@ function settingsPayload(path: string) {
 function renderSettings(
   page: "settings" | "models" | "default-agent" = "settings",
   initialPath = "/",
-  knowledgeEnabled?: boolean
+  knowledgeEnabled?: boolean,
+  telemetryAvailable?: boolean
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -314,11 +321,13 @@ function renderSettings(
         <QueryClientProvider client={queryClient}>
           <BootstrapContext.Provider
             value={{
-              bootstrap: bootstrapSchema.parse(
-                knowledgeEnabled === undefined
-                  ? {}
-                  : { knowledge: { enabled: knowledgeEnabled } }
-              ),
+              bootstrap: bootstrapSchema.parse({
+                knowledge:
+                  knowledgeEnabled === undefined
+                    ? undefined
+                    : { enabled: knowledgeEnabled },
+                telemetry_available: telemetryAvailable,
+              }),
               isLoading: false,
               error: null,
               refetch: () => undefined,
@@ -818,6 +827,179 @@ describe("administrator authentication settings", () => {
     cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it.each([undefined, false])(
+    "makes no telemetry call on unsupported or disabled installations (%s)",
+    async (available) => {
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (path) =>
+          envelope(settingsPayload(String(path)))
+        )
+      renderSettings("settings", "/?section=telemetry", undefined, available)
+      const tab = screen.queryByRole("tab", { name: "隐私与统计" })
+      if (available === undefined) {
+        expect(tab).toBeNull()
+      } else {
+        expect(tab).toHaveAttribute("aria-selected", "true")
+        expect(screen.getByText(/部署策略已禁用社区统计/)).toBeVisible()
+        expect(screen.queryByRole("switch")).not.toBeInTheDocument()
+      }
+      expect(
+        fetch.mock.calls.every(([path]) => path !== "/api/v1/admin/telemetry")
+      ).toBe(true)
+    }
+  )
+
+  it("previews telemetry and keeps reports off until remote deletion is confirmed and sharing is explicitly enabled", async () => {
+    const writes: unknown[] = []
+    const pending = pendingResponse()
+    const id = "d7af45c0-27a4-4aef-8953-fdcf6a27046d"
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (path, init) => {
+        if (path !== "/api/v1/admin/telemetry")
+          return envelope(settingsPayload(String(path)))
+        if (init?.method !== "PATCH")
+          return envelope({
+            ...telemetryFixture,
+            enabled: true,
+            status: "active",
+            preview: { ...telemetryFixture.preview, id },
+            last_success_at: "2026-12-28T06:07:08Z",
+          })
+        writes.push(JSON.parse(String(init.body)))
+        if (writes.length === 1) return pending.promise
+        if (writes.length === 2)
+          return envelope({ ...telemetryFixture, revision: 3 })
+        return envelope({
+          ...telemetryFixture,
+          enabled: true,
+          status: "pending",
+          revision: 4,
+        })
+      })
+    const user = userEvent.setup()
+    renderSettings("settings", "/", undefined, true)
+    await user.click(screen.getByRole("tab", { name: "隐私与统计" }))
+    const toggle = await screen.findByRole("switch", { name: "参与社区统计" })
+    expect(toggle).toBeChecked()
+    expect(toggle).toHaveAccessibleDescription(/已登记/)
+    expect(
+      screen.getByText(formatDateTime("2026-12-28T06:07:08Z", "zh-CN"))
+    ).toBeVisible()
+    const requests = fetch.mock.calls.length
+    await user.click(screen.getByRole("button", { name: "查看发送内容" }))
+    for (const value of [id, "full", "arm64", "v0.3.16", "未知"]) {
+      expect(screen.getByText(value)).toBeVisible()
+    }
+    expect(fetch).toHaveBeenCalledTimes(requests)
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-disabled", "true")
+    await user.click(toggle)
+    expect(writes).toEqual([{ action: "disable", expected_revision: 1 }])
+    pending.resolve(
+      envelope({ ...telemetryFixture, revision: 2, status: "unconfirmed" })
+    )
+    expect(
+      await screen.findByText("已停止发送，远端清除未确认。")
+    ).toBeVisible()
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "重试清除" }))
+    const off = await screen.findByRole("switch", { name: "参与社区统计" })
+    expect(off).not.toBeChecked()
+    await user.click(off)
+    expect(await screen.findByText("已同意，正在等待登记。")).toBeVisible()
+    expect(writes).toEqual([
+      { action: "disable", expected_revision: 1 },
+      { action: "retry_delete", expected_revision: 2 },
+      { action: "enable", expected_revision: 3 },
+    ])
+  })
+
+  it.each([
+    ["撤回授权", "disable"],
+    ["重新确认参与", "enable"],
+  ])(
+    "requires an explicit choice for unbound telemetry (%s)",
+    async (name, action) => {
+      const writes: unknown[] = []
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init) => {
+        if (path !== "/api/v1/admin/telemetry")
+          return envelope(settingsPayload(String(path)))
+        if (init?.method !== "PATCH")
+          return envelope({ ...telemetryFixture, status: "unbound" })
+        writes.push(JSON.parse(String(init.body)))
+        return envelope({
+          ...telemetryFixture,
+          revision: 2,
+          enabled: action === "enable",
+          status: action === "enable" ? "pending" : "off",
+        })
+      })
+      renderSettings("settings", "/?section=telemetry", undefined, true)
+      expect(await screen.findByText(/无法验证此部署的授权/)).toBeVisible()
+      expect(screen.queryByRole("switch")).toBeNull()
+      expect(writes).toHaveLength(0)
+      await userEvent.click(screen.getByRole("button", { name }))
+      expect(
+        await screen.findByRole("switch", { name: "参与社区统计" })
+      ).toHaveAttribute("aria-checked", String(action === "enable"))
+      expect(writes).toEqual([{ action, expected_revision: 1 }])
+    }
+  )
+
+  it("withdraws telemetry via the local API when the browser reports no internet connection", async () => {
+    const writes: unknown[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init) => {
+      if (path !== "/api/v1/admin/telemetry")
+        return envelope(settingsPayload(String(path)))
+      if (init?.method !== "PATCH")
+        return envelope({
+          ...telemetryFixture,
+          enabled: true,
+          status: "active",
+        })
+      writes.push(JSON.parse(String(init.body)))
+      return envelope({
+        ...telemetryFixture,
+        revision: 2,
+        status: "unconfirmed",
+      })
+    })
+    const online = onlineManager.isOnline()
+    onlineManager.setOnline(false)
+    try {
+      renderSettings("settings", "/?section=telemetry", undefined, true)
+      await userEvent.click(
+        await screen.findByRole("switch", { name: "参与社区统计" })
+      )
+      expect(
+        await screen.findByText("已停止发送，远端清除未确认。")
+      ).toBeVisible()
+      expect(writes).toEqual([{ action: "disable", expected_revision: 1 }])
+    } finally {
+      cleanup()
+      onlineManager.setOnline(online)
+    }
+  })
+
+  it("allows a failed telemetry status check to retry without attempting to enable reports", async () => {
+    let reads = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init) => {
+      if (path !== "/api/v1/admin/telemetry")
+        return envelope(settingsPayload(String(path)))
+      if (init?.method === "PATCH") throw new Error("Unexpected write")
+      reads++
+      if (reads === 1) throw new Error("Offline")
+      return envelope({ ...telemetryFixture, enabled: true, status: "failed" })
+    })
+    renderSettings("settings", "/?section=telemetry", undefined, true)
+    await userEvent.click(await screen.findByRole("button", { name: "重试" }))
+    expect(await screen.findByText(/暂时无法发送/)).toBeVisible()
+    expect(screen.getByRole("switch", { name: "参与社区统计" })).toBeChecked()
+    expect(reads).toBe(2)
   })
 
   it.each([

@@ -20,7 +20,11 @@ import {
   type ConversationFile,
   type NativeCodexItem,
 } from "@/api/contracts"
-import { mapLegacyConversationActivity } from "@/features/conversations/legacy-conversation-activity"
+import {
+  appendLiveActivity,
+  mapLegacyConversationActivity,
+} from "@/features/conversations/legacy-conversation-activity"
+import { appendStreamingMessageDelta } from "@/features/conversations/streaming-messages"
 import { downloadApiFile } from "@/api/client"
 import {
   AssistantMarkdown,
@@ -4861,7 +4865,7 @@ describe("conversation turn responses", () => {
     render(<ConversationThread conversation={{...completedConversation, activities}} onDownload={vi.fn()} />)
     await userEvent.click(screen.getByRole("button", {name: "展开中间过程"}))
     const summary = screen.getByTestId("turn-summary-turn-1")
-    const title = "编辑了一个文件 读取文件 运行了多个命令 已搜索网页"
+    const title = "编辑了一个文件 读取文件 已运行 2 条命令 已搜索网页"
     expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(1)
     expect(summary.querySelector('[data-native-activity-icon="file-edit"]')).not.toBeNull()
     const toggle = within(summary).getByRole("button", {name: "展开“" + title + "”的详情"})
@@ -5021,7 +5025,8 @@ describe("conversation turn responses", () => {
         <ConversationThread conversation={running} onDownload={vi.fn()} />
       )
       expect(screen.queryByText("再运行测试")).toBeNull()
-      expect(screen.getAllByText("运行了一个命令")).toHaveLength(2)
+      expect(screen.getByText("已运行 2 条命令")).toBeVisible()
+      expect(screen.getByText("pnpm list")).toBeVisible()
       expect(screen.getByText("pnpm test")).toBeVisible()
       rerender(
         <ConversationThread
@@ -5046,7 +5051,7 @@ describe("conversation turn responses", () => {
     }
   )
 
-  it("groups only calls from the same model step even without visible reasoning", () => {
+  it("groups adjacent calls across steps and keeps a failure next to its command", () => {
     const turn = {
       ...completedConversation.turns![0]!,
       status: "running" as const,
@@ -5066,7 +5071,7 @@ describe("conversation turn responses", () => {
               action: "working_in_workspace",
               tool_activity: "command",
               ...(offset
-                ? { tool_outcome: "completed" }
+                ? { tool_outcome: index === 1 ? "failed" : "completed" }
                 : {
                     tool_step: step,
                     tool_preview: {
@@ -5093,13 +5098,257 @@ describe("conversation turn responses", () => {
         onDownload={vi.fn()}
       />
     )
-    expect(screen.getByText("运行了多个命令")).toBeVisible()
+    expect(screen.queryByText("运行了一个命令")).toBeNull()
     fireEvent.click(
-      screen.getByRole("button", { name: "展开“运行了一个命令”的详情" })
+      screen.getByRole("button", { name: "展开“已运行 3 条命令”的详情" })
     )
-    expect(screen.getByText("echo 2")).toBeVisible()
-    expect(screen.queryByText("echo 0")).toBeNull()
+    const rows = within(
+      screen.getByTestId("turn-summary-turn-1")
+    ).getAllByRole("listitem")
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveTextContent("echo 0")
+    expect(rows[1]).toHaveTextContent(/失败.*echo 1/)
+    expect(rows[2]).toHaveTextContent("echo 2")
     expect(screen.getByText("正在思考")).toBeVisible()
+  })
+
+  it.each(["live", "history"])(
+    "includes a named integration in the adjacent %s tool summary",
+    async (source) => {
+      const event = {
+        id: "used-integration",
+        type: "conversation.capability.used",
+        turn_id: "turn-1",
+        sequence_no: 1,
+        created_at: "2026-07-11T08:00:01.000Z",
+        payload: { capability_type: "plugin", name: "Video Understanding" },
+      }
+      const activities =
+        source === "live"
+          ? [mapLegacyConversationActivity(event, event.id)]
+          : conversationDetailSchema.parse({
+              conversation: completedConversation,
+              activities: [{ ...event, capability_name: event.payload.name }],
+            }).activities
+      render(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            activities,
+            events: [2, 3].map((sequence) =>
+              nativeLifecycleEvent({
+                id: "command-event-" + sequence,
+                itemId: "command-" + sequence,
+                sequence,
+                method: "item/completed",
+                status: "completed",
+                command: "echo " + sequence,
+              })
+            ),
+          }}
+          defaultActivityOpen
+          onDownload={vi.fn()}
+        />
+      )
+      const summary = screen.getByTestId("turn-summary-turn-1")
+      expect(summary.querySelectorAll(".activity-item")).toHaveLength(1)
+      await userEvent.click(
+        within(summary).getByText("已使用 Video Understanding 已运行 2 条命令")
+      )
+      expect(summary).toHaveTextContent(/Video Understanding.*echo 2.*echo 3/)
+    }
+  )
+
+  it("counts adjacent image views in a separate disclosure between command groups after reload", async () => {
+    const command = (sequence: number) =>
+      nativeLifecycleEvent({
+        id: "command-event-" + sequence,
+        itemId: "command-" + sequence,
+        sequence,
+        method: "item/completed",
+        status: "completed",
+        command: "echo " + sequence,
+      })
+    render(
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          events: [
+            command(1),
+            command(2),
+            ...[3, 4].map((sequence) =>
+              nativeItemLifecycleEvent({
+                id: "image-event-" + sequence,
+                sequence,
+                method: "item/completed",
+                item: {
+                  id: "image-" + sequence,
+                  type: "imageView",
+                  path: "$WORKSPACE/page-" + sequence + ".png",
+                },
+              })
+            ),
+            command(5),
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    await userEvent.click(screen.getByRole("button", { name: "展开中间过程" }))
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    expect(summary).toHaveTextContent(
+      /已运行 2 条命令.*已查看 2 张图像.*运行了一个命令/
+    )
+    await userEvent.click(
+      within(summary).getByRole("button", {
+        name: "展开“已查看 2 张图像”的详情",
+      })
+    )
+    expect(summary).not.toHaveTextContent(/路径|page-[34]\.png/)
+    expect(summary).toHaveTextContent("图片暂不可用")
+    expect(summary).not.toHaveTextContent("echo")
+  })
+
+  it("keeps the count and waiting row in place as quick harness commands finish", () => {
+    vi.useFakeTimers()
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    let activities: NonNullable<Conversation["activities"]> = []
+    function command(index: number, phase: "started" | "completed") {
+      activities = appendLiveActivity(activities, {
+        id: `${index}-${phase}`,
+        type: `conversation.tool.${phase}`,
+        turn_id: turn.id,
+        sequence_no: index * 2 + Number(phase === "completed"),
+        created_at: "2026-07-11T08:00:01.000Z",
+        payload: {
+          item_id: `harness-tool:${index}`,
+          tool_activity: "command",
+          ...(phase === "started"
+            ? {
+                tool_preview: {
+                  type: "commandExecution",
+                  command: `echo ${index}`,
+                  commandActions: [],
+                },
+              }
+            : { tool_outcome: "completed" }),
+        },
+      })
+    }
+    const thread = () => (
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          messages: completedConversation.messages!.slice(0, 1),
+          turns: [turn],
+          running_turn: turn,
+          activities,
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    for (let i = 1; i <= 23; i++) command(i, "completed")
+    const { rerender } = render(thread())
+    const counter = screen.getByText("已运行 23 条命令")
+    expect(counter.closest(".native-activity-summary")).toHaveClass(
+      "tabular-nums"
+    )
+    const waiting = screen.getByText("正在思考")
+    const panel = screen.getByTestId("turn-summary-turn-1")
+    for (const [i, duration] of [[24, 13], [25, 80], [26, 439]] as const) {
+      act(() => vi.advanceTimersByTime(1_500))
+      command(i, "started")
+      rerender(thread())
+      act(() => vi.advanceTimersByTime(duration))
+      expect(counter).toHaveTextContent(`已运行 ${i - 1} 条命令`)
+      expect(counter.closest(".shimmer")).toBeNull()
+      expect(screen.getByText("正在思考")).toBe(waiting)
+      expect(panel.querySelectorAll(".shimmer")).toHaveLength(1)
+
+      command(i, "completed")
+      rerender(thread())
+      expect(screen.getByText(`已运行 ${i} 条命令`)).toBe(counter)
+      expect(screen.getByText("正在思考")).toBe(waiting)
+    }
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.getByText("正在思考")).toBe(waiting)
+    expect(screen.queryByText("正在运行一个命令")).toBeNull()
+  })
+
+  it("keeps the open group and uses the waiting line for a longer native command", () => {
+    vi.useFakeTimers()
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const events = [1, 2].map((sequence) =>
+      nativeLifecycleEvent({
+        id: `event-${sequence}`,
+        itemId: `command-${sequence}`,
+        sequence,
+        method: "item/completed",
+        status: "completed",
+        command: `echo ${sequence}`,
+      })
+    )
+    const thread = () => (
+      <ConversationThread
+        conversation={{
+          ...completedConversation,
+          messages: completedConversation.messages!.slice(0, 1),
+          turns: [turn],
+          running_turn: turn,
+          events: [...events],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    const { rerender } = render(thread())
+    const toggle = screen.getByRole("button", {
+      name: "展开“已运行 2 条命令”的详情",
+    })
+    fireEvent.click(toggle)
+    const list = screen.getByRole("list", { name: "命令详情" })
+    const status = screen.getByText("正在思考").closest(".shimmer")
+    events.push(
+      nativeLifecycleEvent({
+        id: "start-3",
+        itemId: "command-3",
+        sequence: 3,
+        method: "item/started",
+        status: "inProgress",
+        command: "pnpm test",
+      })
+    )
+    rerender(thread())
+    expect(list).toHaveTextContent("正在运行 pnpm test")
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(toggle).toHaveTextContent("已运行 2 条命令")
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("正在运行一个命令").closest(".shimmer")).toBe(status)
+    expect(status).toHaveTextContent("pnpm test")
+    expect(screen.queryByText("正在思考")).toBeNull()
+    events.push(
+      nativeLifecycleEvent({
+        id: "finish-3",
+        itemId: "command-3",
+        sequence: 4,
+        method: "item/completed",
+        status: "completed",
+        command: "pnpm test",
+      })
+    )
+    rerender(thread())
+    expect(toggle).toHaveTextContent("已运行 3 条命令")
+    expect(screen.getByRole("list", { name: "命令详情" })).toBe(list)
+    expect(list).toHaveTextContent("已运行 pnpm test")
+    expect(screen.getByText("正在思考").closest(".shimmer")).toBe(status)
+    expect(status).not.toHaveTextContent("pnpm test")
   })
 
   it("shows only the active command while the 21-call group retains prior results and stays expandable", async () => {
@@ -6122,6 +6371,407 @@ describe("conversation turn responses", () => {
     expect(within(summary).queryByRole("alert")).toBeNull()
   })
 
+  describe("image generation surfaces", () => {
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const runningConversation = {
+      ...completedConversation,
+      messages: completedConversation.messages!.slice(0, 1),
+      turns: [turn],
+      running_turn: turn,
+      events: [],
+    }
+    const start = {
+      id: "start-image",
+      turn_id: turn.id,
+      type: "conversation.tool.started",
+      sequence_no: 2,
+      created_at: "2026-07-11T08:00:02.000Z",
+      payload: {
+        item_id: "harness-tool:image-1",
+        action: "using_platform_tool",
+        tool_activity: "image",
+        tool_preview: {
+          type: "mcpToolCall",
+          server: "linksense_core",
+          tool: "generate_image",
+        },
+      },
+    }
+    const end = {
+      ...start,
+      id: "end-image",
+      type: "conversation.tool.completed",
+      sequence_no: 3,
+      payload: { item_id: start.payload.item_id, tool_outcome: "completed" },
+    }
+    const loading = () =>
+      screen.queryByRole("status", { name: "正在生成图片…" })
+    const thread = (conversation: Conversation) => (
+      <ConversationThread conversation={conversation} onDownload={vi.fn()} />
+    )
+
+    const result = (index: number): ConversationFile => ({
+      id: `30000000-0000-4000-8000-00000000001${index}`,
+      name: `result-${index}.png`,
+      size: 1024,
+      kind: "artifact",
+      turn_id: turn.id,
+      mime_type: "image/png",
+      checksum_sha256: String(index).repeat(64),
+      download_available: true,
+    })
+    const loadPreview = async (file: ConversationFile) => ({
+      url: `https://files.example.test/${file.id}.png`,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+    })
+    const reply = (content: string) => [
+      completedConversation.messages![0]!,
+      {
+        ...completedConversation.messages![1]!,
+        phase: "final_answer" as const,
+        content,
+      },
+    ]
+
+    it("keeps a leading Harness image embed below all streaming and settled text as a single large image", async () => {
+      const file = result(1)
+      const activities = appendLiveActivity(appendLiveActivity([], start), end)
+      const messages = reply(
+        `![成图](linksense-artifact:${file.id})\n\n**我的理解**\n\n最后一段。`
+      )
+      const renderResult = (conversation: Conversation) => (
+        <ConversationThread
+          conversation={{ ...conversation, activities, files: [file] }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      const { rerender } = render(
+        renderResult({
+          ...runningConversation,
+          messages: messages.map((message) =>
+            message.role === "assistant"
+              ? { ...message, streaming: true }
+              : message
+          ),
+        })
+      )
+      const expectLargeImageBelowReply = async () => {
+        const article = screen.getByRole("article", { name: "助手回复" })
+        const image = await within(article).findByRole("img", {
+          name: file.name,
+        })
+        expect(
+          article.querySelector(".conversation-image-thumbnail-trigger")
+        ).toBeNull()
+        const gallery = image.closest('[data-slot="generated-image-call"]')
+        if (!gallery) throw new Error("Missing generated image gallery")
+        expect(image.closest('[data-slot="generated-image"]')).toHaveClass(
+          "w-[32rem]"
+        )
+        expect(
+          screen.getByText("最后一段。").compareDocumentPosition(gallery) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy()
+        expect(within(article).queryByRole("tablist")).toBeNull()
+        expect(within(article).getAllByRole("img")).toHaveLength(1)
+      }
+      await expectLargeImageBelowReply()
+      rerender(renderResult({ ...completedConversation, messages }))
+      await expectLargeImageBelowReply()
+    })
+
+    it("restores one ordered gallery below a reopened Harness reply with mixed image embeds and links", async () => {
+      const first = result(1)
+      const second = result(2)
+      const third = result(3)
+      const draft = result(4)
+      const alias = { ...first, id: result(5).id, name: "alias.png" }
+      const conversation = conversationDetailSchema.parse({
+        conversation: completedConversation,
+        turns: completedConversation.turns,
+        messages: reply(
+          [
+            `![首张](linksense-artifact:${first.id})`,
+            `[第二张](linksense-artifact:${second.id})`,
+            "![第三张][last]",
+            `![重复](linksense-artifact:${alias.id})`,
+            "以上为全部成图。",
+            `[last]: linksense-artifact:${third.id}`,
+          ].join("\n\n")
+        ),
+        files: [draft, third, second, alias, first],
+        activities: [1, 2].map((index) => ({
+          id: `completed-${index}`,
+          item_id: `harness-tool:image-${index}`,
+          turn_id: turn.id,
+          type: "conversation.tool.completed",
+          action: "using_platform_tool",
+          tool_activity: "image",
+          tool_outcome: "completed",
+        })),
+      })
+      const onDownload = vi.fn()
+      const { container } = render(
+        <ConversationThread
+          conversation={conversation}
+          loadArtifactPreview={loadPreview}
+          onDownload={onDownload}
+        />
+      )
+      const gallery = container.querySelector<HTMLElement>(
+        '[data-slot="generated-image-call"]'
+      )
+      if (!gallery) throw new Error("Missing generated image gallery")
+      expect(
+        screen.getByText("以上为全部成图。").compareDocumentPosition(gallery) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(within(gallery).getByRole("tablist")).toHaveAttribute(
+        "aria-orientation",
+        "vertical"
+      )
+      expect(
+        container.querySelector(".conversation-image-thumbnail-trigger")
+      ).toBeNull()
+      const tabs = within(gallery).getAllByRole("tab")
+      expect(tabs).toHaveLength(3)
+      for (const [index, file] of [first, second, third].entries()) {
+        const tab = within(gallery).getByRole("tab", {
+          name: `选择图片 ${file.name}`,
+        })
+        expect(tab).toBe(tabs[index])
+        fireEvent.click(tab)
+        expect(
+          await within(gallery).findByRole("img", { name: file.name })
+        ).toBeVisible()
+        fireEvent.click(
+          within(gallery).getByRole("button", { name: `下载 ${file.name}` })
+        )
+        expect(onDownload).toHaveBeenLastCalledWith(
+          expect.objectContaining({ id: file.id })
+        )
+      }
+    })
+
+    it.each(["failed", "denied"])(
+      "keeps ordinary inline images in place after a %s generation",
+      async (outcome) => {
+        const file = result(1)
+        const activities = appendLiveActivity(appendLiveActivity([], start), {
+          ...end,
+          payload: { ...end.payload, tool_outcome: outcome },
+        })
+        const { container } = render(
+          <ConversationThread
+            conversation={{
+              ...completedConversation,
+              messages: reply(`![参考](linksense-artifact:${file.id})`),
+              files: [file],
+              activities,
+            }}
+            loadArtifactPreview={loadPreview}
+            onDownload={vi.fn()}
+          />
+        )
+        expect(await screen.findByRole("img", { name: "参考" })).toBeVisible()
+        expect(
+          container.querySelector('[data-slot="generated-image-call"]')
+        ).toBeNull()
+      }
+    )
+
+    it("does not promote a reference from a different turn into the current gallery", async () => {
+      const reference = { ...result(1), turn_id: "previous" }
+      const generated = result(2)
+      const activities = appendLiveActivity(appendLiveActivity([], start), end)
+      const messages = reply(
+        `![参考](linksense-artifact:${reference.id})\n\n![成图](linksense-artifact:${generated.id})`
+      )
+      render(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            messages,
+            activities,
+            files: [reference, generated],
+          }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      const image = await screen.findByRole("img", { name: generated.name })
+      expect(image.closest('[data-slot="generated-image"]')).not.toBeNull()
+      expect(await screen.findByRole("img", { name: "参考" })).toHaveClass(
+        "conversation-image-thumbnail-image"
+      )
+      expect(screen.queryByRole("tablist")).toBeNull()
+    })
+
+    it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+      "shows the square below the live %s image tool until it finishes",
+      (ai_harness) => {
+        const conversation = { ...runningConversation, ai_harness }
+        const activities = appendLiveActivity([], start)
+        const { rerender } = render(thread({ ...conversation, activities }))
+        expect(screen.getByText("正在生成图像")).toBeVisible()
+        const surface = loading()
+        expect(surface).toHaveClass(
+          "turn-image-generation-loading",
+          "aspect-square"
+        )
+        expect(
+          surface?.querySelector(".assistant-html-preview-loading-glow")
+        ).toBeVisible()
+        const summary = screen.getByTestId("turn-summary-turn-1")
+        expect(
+          summary.closest("[data-conversation-row]")?.lastElementChild
+        ).toBe(surface?.closest('[data-slot="generated-image-call"]'))
+        rerender(
+          thread({
+            ...conversation,
+            activities: appendLiveActivity(activities, end),
+          })
+        )
+        expect(loading()).toBeNull()
+      }
+    )
+
+    it("replaces a Harness loading surface with the registered image without native events", async () => {
+      const activities = appendLiveActivity([], start)
+      const { rerender } = render(
+        thread({ ...runningConversation, activities })
+      )
+      expect(loading()).toBeVisible()
+      const file = result(2)
+      rerender(
+        <ConversationThread
+          conversation={{
+            ...runningConversation,
+            activities: appendLiveActivity(activities, end),
+            artifacts: [file],
+          }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      expect(await screen.findByRole("img", { name: file.name })).toBeVisible()
+      expect(loading()).toBeNull()
+    })
+
+    it("restores one square for concurrent calls and ignores a replayed start after failure", () => {
+      const { payload, ...event } = start
+      const activities = conversationDetailSchema.parse({
+        conversation: runningConversation,
+        activities: ["image-1", "image-2"].map((id) => ({
+          ...event,
+          id,
+          item_id: "harness-tool:" + id,
+          action: payload.action,
+          tool_activity: payload.tool_activity,
+        })),
+      }).activities
+      if (!activities) throw new Error("Expected image tool activities")
+      const { rerender } = render(
+        thread({ ...runningConversation, activities })
+      )
+      const surface = loading()
+      expect(surface).toBeVisible()
+      const remaining = appendLiveActivity(activities, end)
+      rerender(thread({ ...runningConversation, activities: remaining }))
+      expect(loading()).toBe(surface)
+      const failed = appendLiveActivity(remaining, {
+        ...end,
+        id: "failed-image",
+        sequence_no: 4,
+        payload: { item_id: "harness-tool:image-2", tool_outcome: "failed" },
+      })
+      rerender(
+        thread({
+          ...runningConversation,
+          activities: [...failed, ...activities],
+        })
+      )
+      expect(loading()).toBeNull()
+    })
+
+    it("removes the square on interruption even without a tool completion", () => {
+      const activities = appendLiveActivity([], start)
+      const { rerender } = render(
+        thread({ ...runningConversation, activities })
+      )
+      expect(loading()).toBeVisible()
+      rerender(
+        thread({
+          ...runningConversation,
+          turns: [{ ...turn, status: "interrupted" }],
+          running_turn: null,
+          activities,
+        })
+      )
+      expect(loading()).toBeNull()
+    })
+
+    it("does not start a generation surface for viewing a reference image", () => {
+      const activities = appendLiveActivity([], {
+        ...start,
+        payload: {
+          ...start.payload,
+          tool_activity: "read",
+          tool_preview: { type: "imageView", path: "photo.png" },
+        },
+      })
+      render(thread({ ...runningConversation, activities }))
+      expect(loading()).toBeNull()
+    })
+
+    it("tracks native imageGeneration start and completion without an MCP call", async () => {
+      const item = {
+        id: "image",
+        type: "imageGeneration" as const,
+        status: "in_progress",
+      }
+      const started = nativeItemLifecycleEvent({
+        id: "start",
+        sequence: 2,
+        method: "item/started",
+        item,
+      })
+      const { rerender } = render(
+        thread({ ...runningConversation, events: [started] })
+      )
+      expect(loading()).toBeVisible()
+      const completed = nativeItemLifecycleEvent({
+        id: "end",
+        sequence: 3,
+        item: { ...item, status: "completed" },
+      })
+      rerender(thread({ ...runningConversation, events: [started, completed] }))
+      expect(loading()).toBeNull()
+      const file = result(1)
+      rerender(
+        <ConversationThread
+          conversation={{
+            ...completedConversation,
+            messages: reply(
+              `![成图](linksense-artifact:${file.id})\n\n生成完毕。`
+            ),
+            files: [file],
+            events: [started, completed],
+          }}
+          loadArtifactPreview={loadPreview}
+          onDownload={vi.fn()}
+        />
+      )
+      const image = await screen.findByRole("img", { name: file.name })
+      expect(image.closest('[data-slot="generated-image"]')).not.toBeNull()
+    })
+  })
+
   it.each(["completed", "failed", "interrupted"] as const)(
     "keeps the image generation surface last and removes its game when generation is %s",
     (outcome) => {
@@ -6320,7 +6970,7 @@ describe("conversation turn responses", () => {
     )
   })
 
-  it("keeps both adjoining tools independently expandable when reasoning is hidden", () => {
+  it("groups both adjoining tools outside the thinking row when reasoning is hidden", () => {
     const turn = {
       ...completedConversation.turns![0]!,
       status: "running" as const,
@@ -6362,13 +7012,12 @@ describe("conversation turn responses", () => {
         onDownload={vi.fn()}
       />
     )
-    const commands = screen.getAllByRole("button", {
-      name: "展开“运行了一个命令”的详情",
+    const commands = screen.getByRole("button", {
+      name: "展开“已运行 2 条命令”的详情",
     })
-    expect(commands).toHaveLength(2)
-    fireEvent.click(commands[1]!)
+    fireEvent.click(commands)
     expect(screen.getByText("pnpm current-stage")).toBeVisible()
-    expect(screen.queryByText("pnpm old-stage")).toBeNull()
+    expect(screen.getByText("pnpm old-stage")).toBeVisible()
     expect(
       container.querySelector(
         ".turn-thinking-activity .native-activity-details"
@@ -6435,6 +7084,270 @@ describe("conversation turn responses", () => {
     expect(within(summary).getByText("已开始工作")).toBeVisible()
     expect(within(summary).queryByText("未找到")).toBeNull()
     expect(within(summary).getByText("正在思考", { exact: true })).toBeVisible()
+  })
+
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "shows one thinking row below a quiet %s draft and removes it as soon as text resumes",
+    (ai_harness) => {
+      vi.useFakeTimers()
+      const turn = {
+        ...completedConversation.turns![0]!,
+        status: "running" as const,
+        completed_at: null,
+      }
+      const itemId = turn.id + ":2"
+      const delta = (sequence: number, text: string) => ({
+        itemId,
+        turnId: turn.id,
+        phase: "final_answer" as const,
+        sequence,
+        createdAt: "2026-07-11T08:00:10.000Z",
+        delta: text,
+      })
+      const draft = appendStreamingMessageDelta({}, delta(4, "图表已修好。"))
+      const conversation: Conversation = {
+        ...completedConversation,
+        ai_harness,
+        messages: [completedConversation.messages![0]!, ...Object.values(draft)],
+        turns: [turn],
+        running_turn: turn,
+        events: [
+          {
+            id: "previous-reasoning",
+            type: "conversation.harness.activity",
+            turn_id: turn.id,
+            sequence_no: 3,
+            created_at: "2026-07-11T08:00:09.000Z",
+            payload: {
+              schema_version: 1,
+              index: 3,
+              kind: "reasoning",
+              item_id: "reasoning-1",
+              streaming: false,
+              text: "Check the charts.",
+            },
+          },
+        ],
+      }
+      const thread = (data: Conversation) => (
+        <ConversationThread
+          conversation={data}
+          showReasoning
+          onDownload={vi.fn()}
+        />
+      )
+      const { rerender, container } = render(thread(conversation))
+      const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+      expect(screen.queryByText("正在思考")).toBeNull()
+      advance(800)
+      const next = appendStreamingMessageDelta(draft, delta(5, "现在汇总报告。"))
+      const updated = {
+        ...conversation,
+        messages: [completedConversation.messages![0]!, ...Object.values(next)],
+      }
+      rerender(thread(updated))
+      advance(800)
+      expect(screen.queryByText("正在思考")).toBeNull()
+      // Snapshot refreshes without new text must not postpone feedback.
+      rerender(
+        thread({
+          ...updated,
+          messages: updated.messages.map((message) => ({ ...message })),
+        })
+      )
+      advance(200)
+      const indicator = screen.getByText("正在思考")
+      const text = screen.getByText("图表已修好。现在汇总报告。")
+      expect(indicator).toBeVisible()
+      expect(
+        text.compareDocumentPosition(indicator) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(indicator.closest(".shimmer")).toBeVisible()
+      expect(screen.getByText("Check the charts.")).not.toHaveClass("shimmer")
+      expect(
+        container.querySelectorAll(".turn-thinking-activity")
+      ).toHaveLength(1)
+
+      const resumed = appendStreamingMessageDelta(next, delta(6, "继续。"))
+      rerender(
+        thread({
+          ...conversation,
+          messages: [completedConversation.messages![0]!, ...Object.values(resumed)],
+        })
+      )
+      expect(screen.queryByText("正在思考")).toBeNull()
+      expect(screen.getByText("图表已修好。现在汇总报告。继续。")).toBeVisible()
+      advance(1_000)
+      expect(screen.getByText("正在思考")).toBeVisible()
+      rerender(
+        thread({
+          ...conversation,
+          messages: [
+            completedConversation.messages![0]!,
+            { ...resumed[itemId]!, streaming: false },
+          ],
+        })
+      )
+      advance(2_000)
+      expect(screen.queryByText("正在思考")).toBeNull()
+    }
+  )
+
+  it("hands off a quiet commentary stream to the next tool without a stale thinking row", () => {
+    vi.useFakeTimers()
+    const turn = {
+      ...completedConversation.turns![0]!,
+      status: "running" as const,
+      completed_at: null,
+    }
+    const conversation: Conversation = {
+      ...completedConversation,
+      messages: [
+        completedConversation.messages![0]!,
+        {
+          id: "progress",
+          turn_id: turn.id,
+          role: "assistant",
+          phase: "commentary",
+          streaming: true,
+          content: "现在汇总报告。",
+          event_sequence_no: 1,
+        },
+      ],
+      turns: [turn],
+      running_turn: turn,
+    }
+    const { rerender } = render(
+      <ConversationThread conversation={conversation} onDownload={vi.fn()} />
+    )
+    act(() => vi.advanceTimersByTime(1_000))
+    const summary = screen.getByTestId("turn-summary-turn-1")
+    expect(summary).toHaveTextContent(/现在汇总报告。.*正在思考/)
+    rerender(
+      <ConversationThread
+        conversation={{
+          ...conversation,
+          events: [
+            nativeLifecycleEvent({
+              id: "next-command",
+              sequence: 2,
+              method: "item/started",
+              status: "inProgress",
+            }),
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    expect(screen.getByText("正在运行一个命令")).toBeVisible()
+    rerender(
+      <ConversationThread
+        conversation={{
+          ...conversation,
+          events: [
+            nativeLifecycleEvent({
+              id: "command-finished",
+              sequence: 3,
+              method: "item/completed",
+              status: "completed",
+            }),
+          ],
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+    expect(summary).toHaveTextContent(/运行了一个命令.*正在思考/)
+    expect(summary.querySelectorAll(".shimmer")).toHaveLength(1)
+  })
+
+  it("cancels quiet draft feedback for a blocking request, retry, interruption, or terminal turn", () => {
+    vi.useFakeTimers()
+    const now = "2026-07-11T08:00:03.000Z"
+    const turn = {
+      id: "turn-1",
+      status: "running" as const,
+      started_at: now,
+    }
+    const conversation: Conversation = {
+      ...completedConversation,
+      turns: [turn],
+      running_turn: turn,
+      messages: [
+        completedConversation.messages![0]!,
+        {
+          ...completedConversation.messages![1]!,
+          phase: "final_answer",
+          streaming: true,
+        },
+      ],
+    }
+    const thread = (data: Conversation, retrying = false) => (
+      <ConversationThread
+        conversation={data}
+        codexRetryNotice={retrying ? { turnId: turn.id, count: null } : undefined}
+        onDownload={vi.fn()}
+      />
+    )
+    const { rerender } = render(thread(conversation))
+    act(() => vi.advanceTimersByTime(500))
+    rerender(
+      thread({
+        ...conversation,
+        user_input_requests: [
+          {
+            id: "request-1",
+            conversation_id: conversation.id,
+            turn_id: turn.id,
+            item_id: "form-1",
+            kind: "form",
+            server_name: "linksense_core",
+            message: "请确认标题",
+            requested_schema: {
+              type: "object",
+              properties: { title: { type: "string", title: "标题" } },
+              required: ["title"],
+            },
+            ui_hints: {},
+            response_semantics: { kind: "input" },
+            waiting_policy: null,
+            response_source: null,
+            response_content: null,
+            status: "pending",
+            auto_resolve_at: null,
+            resolved_at: null,
+            resolved_action: null,
+            created_at: now,
+            updated_at: now,
+          },
+        ],
+      })
+    )
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    rerender(thread(conversation))
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(screen.getByText("正在思考")).toBeVisible()
+    rerender(thread(conversation, true))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    const stopping = { ...turn, interrupt_requested_at: now }
+    rerender(
+      thread({ ...conversation, turns: [stopping], running_turn: stopping })
+    )
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(screen.queryByText("正在思考")).toBeNull()
+    for (const status of ["completed", "interrupted", "failed"] as const) {
+      rerender(
+        thread({
+          ...conversation,
+          turns: [{ ...turn, status, completed_at: now }],
+          running_turn: null,
+        })
+      )
+      act(() => vi.advanceTimersByTime(2_000))
+      expect(screen.queryByText("正在思考")).toBeNull()
+    }
   })
 
   it("does not flash thinking after the final answer is already visible", () => {
@@ -8029,12 +8942,13 @@ describe("conversation turn responses", () => {
     expect(onActivityDisclosureToggle).toHaveBeenCalledTimes(1)
 
     expect(within(summary).getByText("开始下一阶段")).toBeVisible()
-    expect(within(summary).getAllByText("运行了多个命令")).toHaveLength(2)
+    expect(within(summary).getByText("已运行 3 条命令")).toBeVisible()
+    expect(within(summary).getByText("已运行 2 条命令")).toBeVisible()
     expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(2)
     expect(within(summary).queryByText("pnpm test")).toBeNull()
 
     const commandGroupTriggers = within(summary).getAllByRole("button", {
-      name: "展开“运行了多个命令”的详情",
+      name: /展开“已运行 [23] 条命令”的详情/,
     })
     expect(commandGroupTriggers).toHaveLength(2)
     await interaction.click(commandGroupTriggers[0]!)
@@ -8321,7 +9235,7 @@ describe("conversation turn responses", () => {
     )
 
     const semanticSummary =
-      "已加载工具 编辑了多个文件 读取文件 运行了多个命令 已搜索网页"
+      "已加载 2 个工具 已编辑 2 个文件 读取文件 已搜索文件 1 次 已列出文件 1 次 已运行 2 条命令 已搜索网页"
     expect(within(summary).getByText(semanticSummary)).toBeVisible()
     expect(summary.querySelectorAll(".native-activity-item")).toHaveLength(1)
 

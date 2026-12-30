@@ -315,6 +315,23 @@ describe("conversation archived clear route", () => {
 });
 
 describe("conversation share route", () => {
+  it("validates share controls and checks the task owner before listing and revoking", async () => {
+    const { app, listShares, revokeShare, assertOwner } = await conversationRouteFixture();
+    const url = `/conversations/${CONVERSATION_ID}/shares`;
+    expect((await app.inject(`${url}?offset=-1`)).statusCode).toBe(400);
+    expect(listShares).not.toHaveBeenCalled();
+    const page = await app.inject(`${url}?offset=20`);
+    expect(page.statusCode, page.body).toBe(200);
+    expect(page.headers["cache-control"]).toBe("no-store");
+    expect(listShares).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, 20);
+    const revoke = () => app.inject({ method: "POST", url: `${url}/revoke`, payload: { share_id: MESSAGE_ID } });
+    assertOwner.mockRejectedValueOnce(new AppError("CONVERSATION_NOT_FOUND"));
+    expect((await revoke()).statusCode).toBe(404);
+    expect(revokeShare).not.toHaveBeenCalled();
+    expect((await revoke()).statusCode).toBe(200);
+    expect(revokeShare).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID, MESSAGE_ID);
+  });
+
   it("creates a snapshot share for the authenticated owner's task", async () => {
     const { app, createShare } = await conversationRouteFixture();
     const snapshot = {
@@ -1695,6 +1712,8 @@ async function conversationRouteFixture(
       throw new AppError("FORBIDDEN");
     }
   });
+  const listShares = vi.fn(async () => ({ links: [], has_more: false }));
+  const revokeShare = vi.fn(async () => undefined);
   const createShare = vi.fn(async () => ({
     id: MESSAGE_ID,
     conversation_id: CONVERSATION_ID,
@@ -1771,7 +1790,7 @@ async function conversationRouteFixture(
         getSubAgentDetail,
         getSubAgentSummaries,
       },
-      conversationShares: { create: createShare },
+      conversationShares: { create: createShare, list: listShares, revoke: revokeShare },
       system: { defaultLocale: "zh-CN" },
       modelProviderSettings: {
         getPreference: getModelPreference,
@@ -1814,6 +1833,9 @@ async function conversationRouteFixture(
     getSubAgentDetail,
     getSubAgentSummaries,
     createShare,
+    listShares,
+    revokeShare,
+    assertOwner,
   };
 }
 

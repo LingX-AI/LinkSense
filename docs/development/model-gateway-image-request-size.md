@@ -54,5 +54,5 @@ pnpm --filter @linksense/runner typecheck
 pnpm --filter @linksense/runner lint
 pnpm --filter @linksense/runner build
 pnpm --filter @linksense/web exec vitest run src/i18n.test.ts src/lib/public-copy.test.ts
-node --test scripts/runner-runtime-smoke.test.mjs scripts/deployment.test.mjs
+node --test scripts/runtime/runner-runtime-smoke.test.mjs scripts/deployment/deployment.test.mjs
 ```

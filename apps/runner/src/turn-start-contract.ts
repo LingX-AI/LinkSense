@@ -6,6 +6,8 @@ import type { ZodError } from "zod";
  * Dynamic workers must report this exact value before receiving requests.
  */
 export const TURN_START_CONTRACT_VERSION = RUNNER_TURN_START_CONTRACT_VERSION;
+// A turn combines credentials that were each admitted separately.
+export const TURN_START_BODY_LIMIT = 16 * 1024 * 1024;
 
 export type SanitizedZodIssue = {
   path: string[];
@@ -20,6 +22,8 @@ const safePathSegments = new Set([
   "operationKind",
   "eventProjectionTurnId",
   "capabilityGeneration",
+  "capabilityCatalog",
+  "applicationScoped",
   "mcpGeneration",
   "mcpServers",
   "serverKey",

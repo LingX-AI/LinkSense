@@ -29,7 +29,7 @@ import {
   type ModelProviderProtocolMode,
   type ModelTokenPricing,
   type MemoryExtractionRuntime,
-  type PrivacyMaskingRuntime,
+  type TaskProtectionRuntime,
   updatePersonalizationSettingsSchema,
   type ReasoningEffort,
   type PersonalizationSettings,
@@ -214,13 +214,15 @@ export type RunnerModelProviderRuntime = {
   modelAutoCompactTokenLimit?: number;
   supportsImageInput?: boolean;
   memoryExtraction?: MemoryExtractionRuntime;
-  privacyMasking?: PrivacyMaskingRuntime;
+  privacyMasking?: TaskProtectionRuntime;
 };
 
 export type RunnerStartInput = {
   conversationId: string;
   projectionTurnId: string;
   harness?: AiHarnessKind;
+  capabilityCatalog?: true;
+  applicationScoped?: true;
   appServerProcessLimit: number;
   operationKind?: "turn" | "compact";
   eventProjectionTurnId?: string;

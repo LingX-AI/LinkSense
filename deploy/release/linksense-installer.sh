@@ -8,6 +8,8 @@ ACTION=${LINKSENSE_INSTALL_ACTION:-}
 unset STATE_COMMON_VOLUME_LABELS STATE_FULL_VOLUME_LABELS STATE_DATA_VOLUMES
 REQUESTED_HTTP_PORT=${LINKSENSE_HTTP_PORT:-}
 REQUESTED_CPU_QUOTA_MODE=${LINKSENSE_CPU_QUOTA_MODE:-}
+REQUESTED_TELEMETRY_DISABLED=${LINKSENSE_TELEMETRY_DISABLED-false}
+unset LINKSENSE_TELEMETRY_HOST_OS LINKSENSE_TELEMETRY_OWNER STATE_TELEMETRY_DISABLED UPGRADE_TELEMETRY_DISABLED
 HTTP_PORT=${REQUESTED_HTTP_PORT:-18081}
 ELASTICSEARCH_ROOT_USERNAME=elastic
 REQUIRED_DOCKER_API=1.45
@@ -1008,7 +1010,16 @@ load_strict_env() {
         loaded_keys="$loaded_keys$key|"
         continue
         ;;
-      runtime:LINKSENSE_MANAGED_BROWSER_ENABLED)
+      runtime:LINKSENSE_TELEMETRY_HOST_OS)
+        case "$value" in linux|macos|unknown) ;; *) fail "Invalid value for $key." invalid_config "$config_reason" ;; esac
+        ;;
+      runtime:LINKSENSE_TELEMETRY_OWNER)
+        [ "$value" = legacy ] || printf '%s' "$value" | grep -Eq '^[a-f0-9]{64}$' || fail "Invalid value for $key." invalid_config "$config_reason"
+        ;;
+      state:STATE_TELEMETRY_DISABLED|upgrade:UPGRADE_TELEMETRY_DISABLED)
+        [ "$value" = true ] || host_fail invalid_config "$key"
+        ;;
+      runtime:LINKSENSE_MANAGED_BROWSER_ENABLED|runtime:LINKSENSE_TELEMETRY_DISABLED)
         case "$value" in
           true|false) ;;
           *) fail "Invalid value for $key in $(basename "$file")." invalid_config "$config_reason" ;;
@@ -1370,6 +1381,12 @@ write_runtime_env() {
       "LINKSENSE_INTERNAL_NETWORK=linksense-internal" \
       "LINKSENSE_WORKER_CONTROL_NETWORK=linksense-worker-control" \
       "LINKSENSE_WORKER_EGRESS_NETWORK=linksense-worker-egress"
+    if [ "${TARGET_SUPPORTS_TELEMETRY:-false}" = true ]; then
+      printf '%s\n' \
+        "LINKSENSE_TELEMETRY_DISABLED=$telemetry_disabled" \
+        "LINKSENSE_TELEMETRY_HOST_OS=$(host_telemetry_os)" \
+        "LINKSENSE_TELEMETRY_OWNER=$telemetry_owner"
+    fi
     if [ "${TARGET_SUPPORTS_WORLD:-false}" = true ]; then
       # Always persist the explicit mode so MANAGED=false (with empty URL and key
       # ring) survives later upgrades and repairs launched from a clean shell.
@@ -1418,6 +1435,7 @@ write_runtime_env() {
     # Preserve validated settings while removing obsolete install-time Agent selectors.
     awk -F= '
       $1 ~ /^LINKSENSE_(INSTALLED_)?AI_HARNESS$/ { next }
+      NR == FNR && $1 ~ /^LINKSENSE_TELEMETRY_/ { next }
       NR == FNR { if ($0 !~ /^#/ && index($0, "=")) old[$1]=substr($0,index($0,"=")+1); next }
       {
         key=$1; seen[key]=1
@@ -1444,6 +1462,28 @@ write_runtime_env() {
 
 write_and_activate_runtime_env() {
   # Resources staged by fetch_release_resources have already passed the release digest checks.
+  TARGET_SUPPORTS_TELEMETRY=false
+  case "${REQUESTED_TELEMETRY_DISABLED-false}" in true|false) ;; *) host_fail invalid_config LINKSENSE_TELEMETRY_DISABLED ;; esac
+  if { [ "${ACTION:-}" != install ] || [ -n "${STATE_STARTED_AT:-}" ]; } &&
+     [ -f "$TMP_ROOT/resources/compose.common.yml" ] && grep -Fxq '  telemetry-data:' "$TMP_ROOT/resources/compose.common.yml"; then
+    TARGET_SUPPORTS_TELEMETRY=true
+    telemetry_disabled=${LINKSENSE_TELEMETRY_DISABLED-false}
+    if [ "${REQUESTED_TELEMETRY_DISABLED:-}" = true ] || [ "${STATE_TELEMETRY_DISABLED:-}" = true ] || [ "${UPGRADE_TELEMETRY_DISABLED:-}" = true ]; then
+      telemetry_disabled=true
+    fi
+    if [ "$ACTION" = install ]; then telemetry_started=$STATE_STARTED_AT; else telemetry_started=$STATE_INSTALLED_AT; fi
+    telemetry_owner=$(host_installation_id "$telemetry_started") || host_fail invalid_config LINKSENSE_TELEMETRY_OWNER
+    telemetry_volumes=$(docker volume ls --format '{{.Name}}') || host_fail invalid_config docker_volume_list
+    if printf '%s\n' "$telemetry_volumes" | grep -Fxq linksense-telemetry; then
+      telemetry_legacy=false
+      if [ "$ACTION" != install ] && [ "${LINKSENSE_TELEMETRY_OWNER-legacy}" = legacy ] &&
+         grep -Fxq '  telemetry-data:' "$INSTALL_DIR/compose.common.yml"; then
+        telemetry_legacy=true
+        telemetry_owner=legacy
+      fi
+      host_check_data_volume linksense-telemetry "$telemetry_started" "$telemetry_legacy" || host_fail invalid_config linksense-telemetry
+    fi
+  fi
   TARGET_SUPPORTS_WORLD=false
   if grep -Fxq '  world-init:' "$TMP_ROOT/resources/compose.common.yml" &&
      grep -Fxq '  world-db-init:' "$TMP_ROOT/resources/compose.common.yml"; then
@@ -1677,9 +1717,9 @@ activate_management_cli() {
         '    https://?*) ;;' \
         '    *) echo "[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL" >&2; exit 64 ;;' \
         '  esac' \
-        "  exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" \"LINKSENSE_RELEASE_BASE_URL=\$LINKSENSE_RELEASE_BASE_URL\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\"" \
+        "  exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_TELEMETRY_DISABLED=\${LINKSENSE_TELEMETRY_DISABLED-false}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" \"LINKSENSE_RELEASE_BASE_URL=\$LINKSENSE_RELEASE_BASE_URL\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\"" \
         'fi' \
-        "exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\""
+        "exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env LINKSENSE_INSTALL_DIR=$INSTALL_DIR \"LINKSENSE_CLI_LANGUAGE=\$cli_language\" \"LINKSENSE_IMAGE_MIRROR=\${LINKSENSE_IMAGE_MIRROR:-}\" \"LINKSENSE_TELEMETRY_DISABLED=\${LINKSENSE_TELEMETRY_DISABLED-false}\" \"LINKSENSE_HUGGINGFACE_MIRRORS=\${LINKSENSE_HUGGINGFACE_MIRRORS:-}\" $INSTALL_DIR/bin/linksense-cli.sh \"\$@\""
       launcher_path=/usr/local/bin/linksense
       install -d -m 0755 /usr/local/bin
     else
@@ -2167,7 +2207,7 @@ verify_existing_volumes() {
 
 verify_fresh_targets() {
   existing_volumes=$(docker volume ls --format '{{.Name}}') || host_fail invalid_config docker_volume_list
-  for volume in $(required_volumes); do
+  for volume in $(required_volumes) linksense-telemetry; do
     if printf '%s\n' "$existing_volumes" | grep -Fxq "$volume"; then
       fail "Docker volume $volume already exists without a trusted LinkSense install state. Move or recover the existing instance before installing." invalid_config volume
     fi
@@ -2470,6 +2510,10 @@ write_upgrade_pending() {
     if [ "${UPGRADE_WORLD_BACKUP_SHA256+x}" = x ]; then
       printf 'UPGRADE_WORLD_BACKUP_SHA256=%s\n' "$UPGRADE_WORLD_BACKUP_SHA256"
     fi
+    if { [ "${REQUESTED_TELEMETRY_DISABLED:-}" = true ] || [ "${UPGRADE_TELEMETRY_DISABLED:-}" = true ]; } &&
+       grep -Fxq '  telemetry-data:' "$TMP_ROOT/resources/compose.common.yml"; then
+      printf '%s\n' 'UPGRADE_TELEMETRY_DISABLED=true'
+    fi
   } > "$pending_tmp"
   chmod 0600 "$pending_tmp"
   mv "$pending_tmp" "$INSTALL_DIR/upgrade.pending"
@@ -2560,6 +2604,7 @@ write_pending_state() {
   pending_tmp=$INSTALL_DIR/install.pending.tmp.$$
   {
     printf '%s\n' 'STATE_COMMON_VOLUME_LABELS=1'
+    if [ "${REQUESTED_TELEMETRY_DISABLED:-}" = true ]; then printf '%s\n' 'STATE_TELEMETRY_DISABLED=true'; fi
     if [ "$EDITION" = full ]; then
       STATE_FULL_VOLUME_LABELS=1
       printf '%s\n' 'STATE_FULL_VOLUME_LABELS=1'
@@ -2591,6 +2636,7 @@ write_success_state() {
   if [ "$EDITION" = core ] && [ "$ACTION" != install ]; then
     for volume in $(recorded_full_volumes); do volumes_csv="$volumes_csv,$volume"; done
   fi
+  if [ "${TARGET_SUPPORTS_TELEMETRY:-false}" = true ]; then volumes_csv="$volumes_csv,linksense-telemetry"; fi
   networks_csv=
   for network in $(required_networks); do
     if [ -n "$networks_csv" ]; then networks_csv="$networks_csv,$network"; else networks_csv=$network; fi

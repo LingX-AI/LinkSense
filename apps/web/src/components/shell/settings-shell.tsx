@@ -35,6 +35,12 @@ import { SystemUpdateNotice } from "@/features/admin/system-update-notice"
 import { desktopViewportQuery } from "@/lib/responsive"
 import { cn } from "@/lib/utils"
 
+// Installed desktop versions can still open personal rules directly.
+const desktopSettingsPaths = new Set([
+  ...personalSettingsItems.map((item) => item.to),
+  "/settings/mask",
+])
+
 export function SettingsShell() {
   const { t } = useTranslation()
   const productName = useProductName()
@@ -44,17 +50,14 @@ export function SettingsShell() {
   const desktopEditor =
     isDesktopEditor(location.pathname) ||
     (new URLSearchParams(location.search).get("desktop_settings") === "1" &&
-      personalSettingsItems.some((item) => item.to === location.pathname))
+      desktopSettingsPaths.has(location.pathname))
   const navigate = useNavigate()
   useEffect(() => {
     if (!desktopEditor || !isDesktopEditor(location.pathname)) return
     const select = (event: Event) => {
       if (!(event instanceof CustomEvent)) return
       const path: unknown = event.detail
-      if (
-        typeof path !== "string" ||
-        !personalSettingsItems.some((item) => item.to === path)
-      ) {
+      if (typeof path !== "string" || !desktopSettingsPaths.has(path)) {
         return
       }
       event.preventDefault()
@@ -91,11 +94,12 @@ export function SettingsShell() {
     settingsReturnTo ? { settingsReturnTo } : undefined
 
   const filterItems = (items: SettingsNavigationItem[]) =>
-    items.filter((item) =>
-      `${t(item.labelKey)} ${t(item.descriptionKey)}`
+    items.filter((item) => {
+      const keywords = item.keywordsKey ? t(item.keywordsKey) : ""
+      return `${t(item.labelKey)} ${t(item.descriptionKey)} ${keywords}`
         .toLocaleLowerCase()
         .includes(normalizedSearch)
-    )
+    })
   const personalItems = useMemo(
     () => filterItems(personalSettingsItems),
     // Translation changes re-render the component through useTranslation.

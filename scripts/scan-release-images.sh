@@ -11,7 +11,7 @@ report_directory=$3
 platform=$4
 scope=$5
 case "$scope" in application|baseline|agent-runtime) ;; *) printf 'Unsupported scan scope: %s\n' "$scope" >&2; exit 64 ;; esac
-policy_script="$(dirname "$0")/release-image-policy.mjs"
+policy_script="$(dirname "$0")/security/release-image-policy.mjs"
 policy_name=$(node "$policy_script" name)
 case "$platform" in
   linux/amd64|linux/arm64) architecture=${platform#linux/} ;;

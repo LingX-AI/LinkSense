@@ -10,11 +10,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
 import type {
-  PrivacyMaskingRuntime,
+  TaskProtectionRuntime,
   RunnerMemoryUsageCapture,
   RunnerPrivacyMaskingCapture,
 } from "@linksense/shared";
 import {
+  defaultProtectionPolicy,
   MAX_ADVANCED_PRIVACY_MASKING_HITS,
   MAX_ADVANCED_PRIVACY_MASKING_TEXT_LENGTH,
 } from "@linksense/shared";
@@ -30,7 +31,9 @@ const secret = `sk-proj-${"q".repeat(32)}`;
 const placeholderKey = "d".repeat(64);
 const businessRuleId = "10000000-0000-4000-8000-000000000002";
 
-const masking: PrivacyMaskingRuntime = {
+const masking = {
+  organization: defaultProtectionPolicy,
+  policy_revision: 1,
   revision: 1,
   secrets: true,
   personal: false,
@@ -41,7 +44,7 @@ const masking: PrivacyMaskingRuntime = {
   actions: {},
   allow: [],
   placeholder_key: placeholderKey,
-};
+} satisfies TaskProtectionRuntime;
 
 const leaseMetering = {
   ownerId: "10000000-0000-4000-8000-000000000001",
@@ -68,6 +71,7 @@ async function startGateway(
 ): Promise<ModelGateway> {
   const gateway = new ModelGateway({
     logger: pino({ enabled: false }),
+    sensitiveDataRelay: async () => ({ action: "forward" }),
     ...options,
   });
   await gateway.start();
@@ -176,6 +180,140 @@ function placeholderIn(value: unknown): string | null {
 }
 
 describe("ModelGateway privacy masking", () => {
+  it("does not consult the relay, mask, or report a normal unprotected HTTP request", async () => {
+    const relay = vi.fn<SensitiveDataRelay>().mockRejectedValue(new Error("disabled"));
+    const report = vi.fn();
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ status: "completed", output: [] }));
+    const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay, onPrivacyMasking: report });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "ordinary", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "fixture", protocolMode: "native_responses", model: "model-a",
+    });
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: secret });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(relay).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    expect(String(upstream.mock.calls[0]?.[1]?.body)).toContain(secret);
+  });
+
+  it.each(["unknown", "rejected"] as const)("records %s delivery without exposing input or triggering retries", async outcome => {
+    const upstream = vi.fn<typeof fetch>(async () => {
+      if (outcome === "unknown") throw new Error("lost response");
+      return Response.json({ error: "denied" }, { status: 403 });
+    });
+    const report = vi.fn();
+    const gateway = await startGateway({ fetch: upstream, onPrivacyMasking: report });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "protected", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "fixture", protocolMode: "native_responses", model: "model-a", privacyMasking: masking,
+    });
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: secret });
+    expect(response.ok).toBe(false);
+    await response.text();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(1));
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[0].decision).toMatchObject({ action: "mask", outcome, revision: 1 });
+    expect(JSON.stringify(report.mock.calls)).not.toContain(secret);
+  });
+
+  it("sends original text for classifier-only inspection, honors a denial and reports no personal rules", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ status: "completed", output: [] }));
+    const relay = vi.fn<SensitiveDataRelay>(async () => ({ action: "forward" }));
+    const report = vi.fn();
+    const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay, onPrivacyMasking: report });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "protected", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "fixture", protocolMode: "native_responses", model: "model-a",
+      privacyMasking: { organization: { mode: "classifier" }, revision: 0, policy_revision: 9 },
+    });
+    const input = { model: "model-a", input: "Synthetic test document" };
+    relay.mockResolvedValueOnce({ action: "blocked" });
+    const denied = await requestGateway(gateway, lease.token, input);
+    expect(denied.status).toBe(422);
+    await denied.text();
+    expect(upstream).not.toHaveBeenCalled();
+    expect(relay.mock.calls[0]?.[1]).toMatchObject({
+      kind: "inspect", local_only: false, policy_revision: 9, context: expect.stringContaining(input.input),
+    });
+    const allowed = await requestGateway(gateway, lease.token, input);
+    expect(allowed.ok).toBe(true);
+    await allowed.text();
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({ input: input.input });
+    await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(2));
+    expect(report.mock.calls[0]?.[0].decision).toEqual({ action: "blocked", source: "model", outcome: "not_sent", revision: 9 });
+    expect(report.mock.calls[1]?.[0].decision).toEqual({ action: "forward", source: "model", outcome: "accepted", revision: 9 });
+    expect(JSON.stringify(report.mock.calls)).not.toContain(input.input);
+  });
+
+  it("sends unmasked local-only input exclusively to the approved task model, without a detection context", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ status: "completed", output: [] }));
+    const relay = vi.fn<SensitiveDataRelay>(async () => ({
+      action: "local", runtime: {
+        model: "internal", baseUrl: "https://local.example.test/v1", apiKey: "fixture",
+        reasoningEffort: "medium", protocolMode: "native_responses", revision: 4, pricing: leaseMetering.pricing,
+      },
+    }));
+    const report = vi.fn();
+    const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay, onPrivacyMasking: report });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "protected", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "fixture", protocolMode: "native_responses", model: "model-a",
+      privacyMasking: { organization: { mode: "local" }, revision: 0, policy_revision: 9 },
+    });
+    const input = { model: "model-a", input: secret };
+    relay.mockResolvedValueOnce({ action: "forward" });
+    const denied = await requestGateway(gateway, lease.token, input);
+    expect(denied.status).toBe(422);
+    await denied.text();
+    expect(upstream).not.toHaveBeenCalled();
+    const allowed = await requestGateway(gateway, lease.token, input);
+    expect(allowed.ok).toBe(true);
+    await allowed.text();
+    expect(relay.mock.calls[1]?.[1]).toMatchObject({ local_only: true, context: null, policy_revision: 9 });
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(String(upstream.mock.calls[0]?.[0])).toContain("local.example.test");
+    expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({ model: "internal", input: secret });
+    await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(2));
+    expect(report.mock.calls[1]?.[0].decision).toEqual({ action: "local", source: "model", revision: 9, outcome: "accepted" });
+    expect(JSON.stringify(report.mock.calls)).not.toContain(secret);
+  });
+
+  it("enforces organization terms before the classifier, never sends local context to it, and reports the final outcome", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ status: "completed", output: [] }));
+    const relay = vi.fn<SensitiveDataRelay>(async () => ({
+      action: "local", runtime: {
+        model: "internal", baseUrl: "https://local.example.test/v1", apiKey: "fixture",
+        reasoningEffort: "medium", protocolMode: "native_responses", revision: 4, pricing: leaseMetering.pricing,
+      },
+    }));
+    const report = vi.fn();
+    const gateway = await startGateway({ fetch: upstream, sensitiveDataRelay: relay, onPrivacyMasking: report });
+    for (const action of ["block", "local"] as const) {
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: "protected", revision: 1, upstreamBaseUrl: "https://provider.example.test/v1",
+        apiKey: "fixture", protocolMode: "native_responses", model: "model-a",
+        privacyMasking: { ...masking, policy_revision: 9, allow: ["internal quote"], organization: {
+          mode: "hybrid", words: ["internal quote"], word_action: action, credentials: "mask", outbound: "inspect",
+        } },
+      });
+      const response = await requestGateway(gateway, lease.token, {
+        model: "model-a", input: [{ type: "function_call_output", output: "internal quote" }],
+      });
+      expect(response.status).toBe(action === "block" ? 422 : 200);
+      await response.text();
+    }
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(relay.mock.calls[0]?.[1]).toMatchObject({ local_only: true, context: null, policy_revision: 9 });
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(String(upstream.mock.calls[0]?.[0])).toContain("local.example.test");
+    await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(2));
+    expect(report.mock.calls[0]?.[0].decision).toMatchObject({ action: "blocked", outcome: "not_sent" });
+    expect(report.mock.calls[1]?.[0].decision).toMatchObject({ action: "local", revision: 9, outcome: "accepted" });
+    expect(JSON.stringify(report.mock.calls)).not.toContain("internal quote");
+  });
+
   it("masks a request before sensitive-data inspection and reuses the placeholder upstream", async () => {
     let inspected: JsonObject | null = null;
     const relay = vi.fn<SensitiveDataRelay>(async (_ownerId, input) => {
@@ -611,7 +749,7 @@ describe("ModelGateway privacy masking", () => {
     });
   });
 
-  it("does not report a request where nothing was masked", async () => {
+  it("reports an approved clean request without any raw content", async () => {
     const upstream = await startUpstream(async (_request, response) => {
       writeJson(response, 200, {
         id: "resp-clean",
@@ -643,8 +781,12 @@ describe("ModelGateway privacy masking", () => {
     });
     expect(response.status).toBe(200);
     await response.text();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(reports).toHaveLength(0);
+    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    expect(reports[0]).toMatchObject({
+      masked_count: 0, hints: [], kinds: {},
+      decision: { action: "forward", outcome: "accepted", source: "model", revision: 1 },
+    });
+    expect(JSON.stringify(reports)).not.toContain("nothing sensitive");
   });
 
   it("restores a previously emitted API key tag in tool arguments after rediscovering an overlap", async () => {
@@ -661,7 +803,14 @@ describe("ModelGateway privacy masking", () => {
       });
     });
 
-    const gateway = await startGateway();
+    const gateway = await startGateway({
+      sensitiveDataRelay: async () => ({
+        action: "local", runtime: {
+          model: "model-a", baseUrl: upstream.baseUrl + "/v1", apiKey: "provider-key",
+          reasoningEffort: "medium", protocolMode: "native_responses", revision: 1, pricing: leaseMetering.pricing,
+        },
+      }),
+    });
     const lease = gateway.issueLease({
       ...leaseMetering,
       conversationId: "resume-after-overlap-upgrade",
@@ -946,7 +1095,7 @@ describe("ModelGateway privacy masking", () => {
   });
 
   it.each([true, false])(
-    "sends only exact allowlist matches unmasked with words_any_case=%s",
+    "keeps exact personal exceptions without exempting credentials with words_any_case=%s",
     async (wordsAnyCase) => {
       const fetchUpstream = vi.fn<typeof fetch>(async () =>
         Response.json({
@@ -967,11 +1116,14 @@ describe("ModelGateway privacy masking", () => {
         model: "model-a",
         privacyMasking: {
           ...masking,
-          allow: ["DemoValue-123!"],
+          allow: ["DemoValue-123!", "ProjectDemo"],
+          words: ["ProjectDemo", "PROJECTDEMO"],
           words_any_case: wordsAnyCase,
         },
       });
       const input = [
+        "project=ProjectDemo",
+        "project=PROJECTDEMO",
         "password=DemoValue-123!",
         "password=demovalue-123!",
         "password=DEMOVALUE-123!",
@@ -982,11 +1134,13 @@ describe("ModelGateway privacy masking", () => {
       expect(response.status).toBe(200);
       expect(fetchUpstream).toHaveBeenCalledOnce();
       const outbound = String(fetchUpstream.mock.calls[0]?.[1]?.body);
-      expect(outbound).toContain("password=DemoValue-123!");
+      expect(outbound).toContain("project=ProjectDemo");
+      expect(outbound).not.toContain("project=PROJECTDEMO");
+      expect(outbound).not.toContain("password=DemoValue-123!");
       expect(outbound).not.toContain("demovalue-123!");
       expect(outbound).not.toContain("DEMOVALUE-123!");
       expect(outbound).not.toContain("DemoValue-123!Extra");
-      expect(outbound.match(/password=\{\{SECRET_[a-f0-9]{16}\}\}/gu)).toHaveLength(3);
+      expect(outbound.match(/password=\{\{SECRET_[a-f0-9]{16}\}\}/gu)).toHaveLength(4);
     },
   );
 

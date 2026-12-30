@@ -7,6 +7,7 @@ import {
   type User,
 } from "../../generated/prisma/client.js"
 import { sanitizeAuditMetadata } from "../audit/service.js"
+import type { TelemetryService } from "../telemetry/service.js"
 import { readSelfRegistrationPolicy } from "./registration-policy.js"
 
 import type {
@@ -33,17 +34,25 @@ const INITIALIZATION_ADVISORY_LOCK = 7_223_456_001n
 type DatabaseClient = PrismaClient | Prisma.TransactionClient
 
 export class PrismaAuthRepository implements AuthPersistence {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly telemetry?: Pick<TelemetryService, "initialDecision">,
+  ) {}
+
+  async isSystemInitialized(): Promise<boolean> {
+    const settings = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+      select: { settingsJson: true },
+    })
+    return readBooleanSetting(settings?.settingsJson, "system_initialized") === true
+  }
 
   async getBootstrapState(): Promise<{ initialized: boolean }> {
-    const [settings, activeAdministrators] = await Promise.all([
-      this.prisma.systemSetting.findUnique({ where: { id: SYSTEM_SETTINGS_ID } }),
+    const [initialized, activeAdministrators] = await Promise.all([
+      this.isSystemInitialized(),
       this.prisma.user.count({ where: { role: "admin", status: "active" } }),
     ])
-    const initialized =
-      readBooleanSetting(settings?.settingsJson, "system_initialized") === true &&
-      activeAdministrators > 0
-    return { initialized }
+    return { initialized: initialized && activeAdministrators > 0 }
   }
 
   async getRegistrationState(): Promise<{ enabled: boolean }> {
@@ -57,6 +66,7 @@ export class PrismaAuthRepository implements AuthPersistence {
   initializeAdmin(input: InitializeAdminInput): Promise<InitializeAdminResult> {
     return this.prisma.$transaction(async (transaction) => {
       await transaction.$executeRaw`SELECT pg_advisory_xact_lock(${INITIALIZATION_ADVISORY_LOCK})`
+      await lockSystemSettings(transaction)
       const [settings, userCount] = await Promise.all([
         transaction.systemSetting.findUnique({
           where: { id: SYSTEM_SETTINGS_ID },
@@ -99,6 +109,8 @@ export class PrismaAuthRepository implements AuthPersistence {
         },
       })
       const settingsJson = mergeSettings(settings?.settingsJson, {
+        community_statistics: input.telemetryOptIn && this.telemetry
+          ? await this.telemetry.initialDecision() : false,
         system_initialized: true,
         initialized_at: input.now.toISOString(),
         // Fresh installations default to the durable Codex harness and still
@@ -129,7 +141,10 @@ export class PrismaAuthRepository implements AuthPersistence {
         actorId: user.id,
         targetType: "user",
         targetId: user.id,
-        metadata: { role: "admin", initialized_at: input.now.toISOString() },
+        metadata: {
+          role: "admin", initialized_at: input.now.toISOString(),
+          community_statistics_opt_in: typeof settingsJson.community_statistics === "string",
+        },
         ipAddress: input.audit.ipAddress ?? null,
         userAgent: input.audit.userAgent ?? null,
       })

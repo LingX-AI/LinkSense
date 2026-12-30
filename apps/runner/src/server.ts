@@ -1,4 +1,6 @@
 import { modelFinishReceipt } from "./harness/model-finish.js";
+import { capabilityRequest } from "./mcp/core-services/capability-service.js";
+import { capabilityPriorityIds } from "./harness/durable-request-fingerprint.js";
 import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions";
 import { OrganizationMemoryToolError, organizationMemoryToolRequestSchema } from "./organization-memory-tool.js";
 import { browserPanelRequestSchema } from "@linksense/shared";
@@ -48,8 +50,11 @@ import {
   reasoningEffortSchema,
   runnerKnowledgeBaseSelectionSchema,
   runnerHarnessStatusInputSchema,
+  runnerCapabilitySchema,
+  runnerEnvironmentSchema,
   runnerCodexAgentKeySchema,
   runnerCodexAgentKeysSchema,
+  runtimeMcpCredentialSources,
   runtimeMcpServerSchema,
   RUNNER_HARNESS_MISMATCH,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
@@ -118,6 +123,7 @@ import type {
 } from "./steer-operation.js";
 import {
   sanitizeZodIssues,
+  TURN_START_BODY_LIMIT,
   TURN_START_CONTRACT_VERSION,
 } from "./turn-start-contract.js";
 import {
@@ -136,9 +142,6 @@ const environmentKey = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
   .max(120);
-const credentialSource = z
-  .string()
-  .regex(/^LINKSENSE_CREDENTIAL_[A-F0-9]{32}$/u);
 const capabilityGeneration = z.string().regex(/^[0-9a-f]{64}$/u);
 const emptyMcpGeneration =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -181,26 +184,19 @@ const turnStartPriorityCapabilitySchema = z.strictObject({
   description: z.string().nullable().optional(),
 });
 
-const runnerCapabilitySchema = z.strictObject({
-  id: uuid,
-  name: z.string().min(1).max(256),
-  type: z.enum(["plugin", "skill"]),
-  revision: z.iso.datetime(),
-  credentialEnvironment: z.record(environmentKey, credentialSource).optional(),
-});
-
-const runnerEnvironmentSchema = z
-  .record(
-    z.union([
-      credentialSource,
-      z.string().regex(/^LINKSENSE_MCP_CREDENTIAL_[A-F0-9]{32}$/u),
-      z.string().regex(/^LINKSENSE_MCP_STDIO_[A-F0-9]{32}$/u),
-    ]),
-    z.string().max(64 * 1024),
-  )
-  .default({});
+const capabilityScopeFields = {
+  capabilityCatalog: z.literal(true).optional(),
+  applicationScoped: z.literal(true).optional(),
+};
 
 const recoverDurableTurnBodySchema = z.strictObject({
+  ...capabilityScopeFields,
+  priorityCapabilityIds: z.array(capabilitySelectionIdSchema).optional(),
+  capabilityGeneration: capabilityGeneration.optional(),
+  mcpGeneration: capabilityGeneration.optional(),
+  capabilities: z.array(runnerCapabilitySchema).default([]),
+  mcpServers: z.array(runtimeMcpServerSchema).max(30).default([]),
+  environment: runnerEnvironmentSchema,
   ownerId: uuid,
   harness: aiHarnessKindSchema,
   projectionTurnId: uuid,
@@ -215,6 +211,12 @@ const recoverDurableTurnBodySchema = z.strictObject({
   model: modelIdentifierSchema,
   reasoningEffort: reasoningEffortSchema,
   modelProvider: runnerModelProviderRuntimeSchema,
+}).superRefine((body, context) => {
+  if (body.capabilityCatalog && (body.collaborationMode !== "default" || !body.capabilityGeneration ||
+      !body.mcpGeneration || !body.priorityCapabilityIds)) {
+    context.addIssue({ code: "custom", message: "invalid_capability_scope" });
+  }
+  validateAuthorizedRuntime(body, context);
 });
 
 const modelTransitionSourceSchema = z.strictObject({
@@ -284,18 +286,7 @@ function validateAuthorizedRuntime(
       mappedSources.push(source);
     }
   }
-  for (const server of body.mcpServers) {
-    if (server.transport === "streamable_http") {
-      if (server.credential) mappedSources.push(server.credential.source);
-      mappedSources.push(
-        ...(server.requestHeaders ?? []).map(({ source }) => source),
-      );
-    } else {
-      mappedSources.push(
-        ...server.environmentVariables.map(({ source }) => source),
-      );
-    }
-  }
+  mappedSources.push(...body.mcpServers.flatMap(runtimeMcpCredentialSources));
   if (new Set(mappedSources).size !== mappedSources.length) {
     context.addIssue({
       code: "custom",
@@ -316,6 +307,7 @@ function validateAuthorizedRuntime(
 
 export const startTurnBodySchema = z
   .strictObject({
+    ...capabilityScopeFields,
     harness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
     ownerId: uuid,
     projectionTurnId: uuid,
@@ -370,6 +362,7 @@ export const startTurnBodySchema = z
       ((body.collaborationMode === "plan" || body.context.approvedPlanImplementation) && aiHarnessCapabilities(body.harness).plan === "unsupported") ||
       body.reasoningEffort === "ultra" || (body.harness === "claude" && body.reasoningEffort === "minimal") ||
       body.modelProvider.memoryExtraction ||
+      (body.capabilityCatalog && (body.collaborationMode !== "default" || body.operationKind !== "turn")) ||
       (body.operationKind === "turn" && body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
       body.context.userInput.length > maxHarnessTextCharacters ||
       (body.context.approvedPlanImplementation && !body.context.approvedPlanText)
@@ -1527,6 +1520,36 @@ export function buildRunnerServer(
     },
   );
 
+  app.post<{ Params: { conversationId: string; harness: string } }>(
+    "/mcp-current-user/:conversationId/capabilities/:harness",
+    async (request, reply) => {
+      const token = request.headers.authorization?.match(/^Bearer ([\w-]{43})$/u)?.[1];
+      const conversation = uuid.safeParse(request.params.conversationId);
+      const harness = aiHarnessKindSchema.safeParse(request.params.harness);
+      const parsed = capabilityRequest.safeParse(request.body);
+      if (!token || !conversation.success || !harness.success || !parsed.success) {
+        return reply.code(403).send({ code: "CAPABILITY_FORBIDDEN" });
+      }
+      const runtime = harnessRuntimes[harness.data];
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      reply.raw.once("close", abort);
+      try {
+        const scope = durableTurnScopes.get(conversation.data);
+        if (scope && (!scope.lease || scope.harness !== harness.data)) {
+          return reply.code(403).send({ code: "CAPABILITY_FORBIDDEN" });
+        }
+        const result = await runtime?.executeCapability(
+          conversation.data, token, parsed.data, controller.signal, scope?.fence?.ownerLeaseEpoch,
+        );
+        if (!result) return reply.code(403).send({ code: "CAPABILITY_FORBIDDEN" });
+        return reply.header("cache-control", "no-store").send(result);
+      } finally {
+        reply.raw.off("close", abort);
+      }
+    },
+  );
+
   app.post<{ Params: { conversationId: string } }>("/conversations/:conversationId/browser", async (request, reply) => {
     const conversationId = uuid.safeParse(request.params.conversationId);
     const ownerId = uuid.safeParse(request.headers["x-linksense-owner-id"]);
@@ -1945,6 +1968,7 @@ export function buildRunnerServer(
 
   app.post<{ Params: { conversationId: string } }>(
     "/conversations/:conversationId/turns/start",
+    { bodyLimit: TURN_START_BODY_LIMIT },
     async (request, reply) => {
       const conversationId = uuid.parse(request.params.conversationId);
       const parsedBody = startTurnBodySchema.safeParse(request.body);
@@ -1965,6 +1989,9 @@ export function buildRunnerServer(
       const body = parsedBody.data;
       if (body.harness !== harnessForRequest(request)) {
         return reply.code(409).send({ error_code: "RUNNER_HARNESS_MISMATCH" });
+      }
+      if (body.capabilityCatalog && !!body.applicationScoped !== !!config.LINKSENSE_SERVICE_SESSION_ID) {
+        return reply.code(403).send({ error_code: "RUNNER_UNAUTHORIZED" });
       }
       const harnessRuntime = harnessRuntimes[body.harness];
       try {
@@ -2268,6 +2295,9 @@ export function buildRunnerServer(
     const conversationId = conversation.data;
     const body = parsed.data;
     const recovering = "operationFingerprint" in body;
+    if (body.capabilityCatalog && !!body.applicationScoped !== !!config.LINKSENSE_SERVICE_SESSION_ID) {
+      return reply.code(403).send({ error_code: "RUNNER_UNAUTHORIZED" });
+    }
     if (body.harness !== harnessForRequest(request)) {
       return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
     }
@@ -2319,7 +2349,9 @@ export function buildRunnerServer(
       let readableAttachmentPaths: readonly string[];
       try {
         if (recovering) {
-          prepared = await harnessRuntime.recoverDurableTurn({ ...body, conversationId, organizationMemoryEnabled }, expectedWorkspacePath);
+          prepared = await harnessRuntime.recoverDurableTurn({
+            ...body, conversationId, organizationMemoryEnabled, ...harnessCapabilityRuntime(body),
+          }, expectedWorkspacePath);
           readableAttachmentPaths = body.readableAttachmentPaths;
         } else {
           const turn = await harnessRuntime.prepareDurableTurn(buildHarnessStartInput(conversationId, body), expectedWorkspacePath);
@@ -2461,7 +2493,10 @@ export function buildRunnerServer(
     });
     // The Controller scans every five seconds. Keep a separate burst allowance per
     // operation and conversation on this Worker so prepares cannot starve recovery.
-    const options = { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
+    const options = {
+      bodyLimit: TURN_START_BODY_LIMIT,
+      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+    };
     routes.post<{ Params: { conversationId: string } }>(
       "/conversations/:conversationId/turns/durable/prepare",
       options,
@@ -2806,29 +2841,32 @@ function parseOwnerIdHeader(
   return parsed.success ? parsed.data : null;
 }
 
+function harnessCapabilityRuntime(
+  body: z.infer<typeof startTurnBodySchema> | z.infer<typeof recoverDurableTurnBodySchema>,
+): Pick<HarnessStartInput, "capabilityRuntime"> {
+  if (!body.capabilityCatalog || !body.capabilityGeneration || !body.mcpGeneration) return {};
+  return {
+    capabilityRuntime: {
+      capabilities: body.capabilities, capabilityGeneration: body.capabilityGeneration,
+      mcpServers: body.mcpServers, mcpGeneration: body.mcpGeneration, environment: body.environment,
+      applicationScoped: body.applicationScoped === true,
+      priorityCapabilityIds: "context" in body ? capabilityPriorityIds(body) : body.priorityCapabilityIds ?? [],
+    },
+  };
+}
+
 function buildHarnessStartInput(
   conversationId: string,
   body: z.infer<typeof startTurnBodySchema>,
 ): HarnessStartInput {
   return {
     conversationId,
+    ...harnessCapabilityRuntime(body),
     operationKind: body.operationKind,
     projectionTurnId: body.projectionTurnId,
     ownerId: body.ownerId,
     expectedRuntimeGeneration: body.expectedRuntimeGeneration,
     appServerProcessLimit: body.appServerProcessLimit,
-    capabilityGeneration: body.capabilityGeneration,
-    mcpGeneration: body.mcpGeneration,
-    mcpServers: body.mcpServers,
-    capabilities: body.capabilities.map((capability) => ({
-      id: capability.id,
-      name: capability.name,
-      type: capability.type,
-      revision: capability.revision,
-      ...(capability.credentialEnvironment === undefined
-        ? {} : { credentialEnvironment: capability.credentialEnvironment }),
-    })),
-    environment: body.environment,
     text: body.context.userInput,
     ...(body.context.conversationHistory === undefined
       ? {}

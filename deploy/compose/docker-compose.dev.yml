@@ -1,5 +1,7 @@
 services:
   migrate:
+    environment:
+      NODE_ENV: development
     build:
       labels:
         com.linksense.development.owner: ${LINKSENSE_DEV_RESOURCE_OWNER:-unmanaged}
@@ -47,7 +49,7 @@ services:
     user: "node"
     read_only: false
     restart: unless-stopped
-    # scripts/dev.mjs prepares dependencies and checks application readiness.
+    # scripts/dev/dev.mjs prepares dependencies and checks application readiness.
     # Source watching uses scoped build/up --no-deps commands in dev-watch.mjs.
     depends_on: !reset {}
     healthcheck:
@@ -56,6 +58,7 @@ services:
       retries: 3
     environment:
       NODE_ENV: development
+      LINKSENSE_TELEMETRY_DISABLED: "true"
       NODE_OPTIONS: --conditions=development --max-old-space-size=768
       NODE_COMPILE_CACHE: /tmp/linksense-node-compile-cache
       # Docker Desktop may resolve public domains through its 198.18.0.0/15
@@ -116,7 +119,7 @@ services:
 
   runner:
     image: linksense-runner-controller-dev:${LINKSENSE_DEV_IMAGE_TAG:-local}
-    # Storage and worker images are prepared by scripts/dev.mjs before startup.
+    # Storage and worker images are prepared by scripts/dev/dev.mjs before startup.
     depends_on: !reset {}
     healthcheck:
       interval: 5s

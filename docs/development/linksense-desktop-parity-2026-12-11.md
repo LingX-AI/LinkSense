@@ -88,7 +88,7 @@
 
 ### 删除时的已知遗留
 
-`scripts/deployment.test.mjs` 的 “workspace image installs receive every manifest” 用例要求 api/runner/web 三个 Dockerfile 在 `pnpm install` 前 COPY workspace 内每个 `package.json`。`apps/desktop-next/package.json` 自 `15a80598` 起进入 workspace 后该用例即为红。实测补上 COPY 会让三个服务端镜像的依赖层多装约 0.9 GB（`node_modules` 2.0 GB → 2.9 GB），并引入 electron、codex 原生二进制下载；不补 COPY 时 `pnpm install --frozen-lockfile` 退出码为 0，镜像构建不受影响。是否为服务端镜像引入桌面端依赖，待产品决定。
+`scripts/deployment/deployment.test.mjs` 的 “workspace image installs receive every manifest” 用例要求 api/runner/web 三个 Dockerfile 在 `pnpm install` 前 COPY workspace 内每个 `package.json`。`apps/desktop-next/package.json` 自 `15a80598` 起进入 workspace 后该用例即为红。实测补上 COPY 会让三个服务端镜像的依赖层多装约 0.9 GB（`node_modules` 2.0 GB → 2.9 GB），并引入 electron、codex 原生二进制下载；不补 COPY 时 `pnpm install --frozen-lockfile` 退出码为 0，镜像构建不受影响。是否为服务端镜像引入桌面端依赖，待产品决定。
 
 ### P1：正式外部分发前完成
 

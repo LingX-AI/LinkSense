@@ -20,14 +20,18 @@ export function useTaskLocalModelStatus(
       }),
     enabled,
     refetchInterval: (query) =>
-      active || query.state.data?.status === "waiting" ? 1_500 : false,
+      query.state.data?.status === "idle" && query.state.data.enabled === false
+        ? false
+        : active || query.state.data?.status === "waiting"
+          ? 1_500
+          : false,
     retry: false,
   })
   const wasActive = useRef(active)
   useEffect(() => {
-    const finished = wasActive.current && !active
+    const changed = wasActive.current !== active
     wasActive.current = active
-    if (finished && enabled) void refetch()
+    if (changed && enabled) void refetch()
   }, [active, enabled, refetch])
   return data
 }

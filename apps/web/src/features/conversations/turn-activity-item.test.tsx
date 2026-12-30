@@ -12,6 +12,7 @@ import {
   TurnActivityItem,
   type TurnActivitySource,
 } from "@/features/conversations/turn-activity-item"
+import type { NativeToolActivity } from "@/features/conversations/native-activity-view-model"
 import i18n from "@/i18n"
 
 const completedTools: TurnActivitySource = {
@@ -116,14 +117,20 @@ describe("TurnActivityItem", () => {
     }
   )
 
-  it("keeps the tool disclosure open and its actual details current when the tool finishes", () => {
+  it("keeps the same indented command list as a single call finishes and a second arrives", () => {
     const { container, rerender } = render(
       <TurnActivityItem source={runningTools} showActive />
     )
     const label = screen.getByText("正在运行一个命令")
     const row = label.closest('[data-slot="marker"]')
     fireEvent.click(screen.getByRole("button"))
-    const details = within(screen.getByRole("list")).getByText("pnpm test")
+    const list = screen.getByRole("list", { name: "命令详情" })
+    expect(list).toHaveClass("border-l", "border-border", "pl-4")
+    expect(list.closest(".native-activity-details-inner")).toHaveClass("pl-[22px]")
+    const firstRow = within(list).getByRole("listitem")
+    expect(firstRow).toHaveTextContent("正在运行 pnpm test")
+    expect(firstRow.querySelector("[data-native-activity-icon]")).toBeVisible()
+    const details = within(list).getByText("pnpm test")
     expect(details).toBeVisible()
     rerender(<TurnActivityItem source={completedTools} stopped />)
     expect(screen.getByText("运行了一个命令")).toBe(label)
@@ -131,7 +138,84 @@ describe("TurnActivityItem", () => {
     expect(within(screen.getByRole("list")).getByText("pnpm test")).toBe(
       details
     )
+    expect(firstRow).toHaveTextContent("已运行 pnpm test")
     expect(container.querySelectorAll(".shimmer")).toHaveLength(0)
+    rerender(
+      <TurnActivityItem
+        source={{
+          kind: "native",
+          grouped: true,
+          activities: [
+            ...completedTools.activities,
+            {
+              method: "item/completed",
+              item: {
+                id: "build",
+                type: "commandExecution",
+                status: "completed",
+                command: "pnpm build",
+                commandActions: [],
+              },
+            },
+          ],
+        }}
+      />
+    )
+    expect(screen.getByRole("list", { name: "命令详情" })).toBe(list)
+    const rows = within(list).getAllByRole("listitem")
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toBe(firstRow)
+    expect(rows[1]).toHaveTextContent("已运行 pnpm build")
+  })
+
+  it("keeps live feedback through overlapping commands and cancels a pending preview on stop", () => {
+    const command = (id: string, done = false): NativeToolActivity => ({
+      method: done ? "item/completed" : "item/started",
+      item: {
+        type: "commandExecution",
+        status: done ? "completed" : "inProgress",
+        id,
+        command: `pnpm ${id}`,
+        commandActions: [],
+      },
+    })
+    const group = (...calls: NativeToolActivity[]): TurnActivitySource => ({
+      ...completedTools,
+      activities: [...completedTools.activities, ...calls],
+    })
+    const next = command("build")
+    const other = command("lint")
+    const { container, rerender } = render(
+      <TurnActivityItem source={runningTools} showActive />
+    )
+    rerender(<TurnActivityItem source={completedTools} waitingAfterGroup />)
+    const label = screen.getByText("运行了一个命令")
+    const feedback = screen.getByText("正在思考").closest(".shimmer")
+    rerender(<TurnActivityItem source={group(next)} showActive />)
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(feedback).toHaveTextContent("pnpm build")
+    rerender(<TurnActivityItem source={group(next, other)} showActive />)
+    expect(feedback).toHaveTextContent("pnpm build")
+    expect(feedback).toHaveTextContent("pnpm lint")
+    const built = command("build", true)
+    rerender(<TurnActivityItem source={group(built, other)} showActive />)
+    expect(feedback).toHaveTextContent("pnpm lint")
+    expect(feedback).not.toHaveTextContent("pnpm build")
+    expect(screen.getByText("已运行 2 条命令")).toBe(label)
+
+    const checked = command("lint", true)
+    rerender(
+      <TurnActivityItem source={group(built, checked)} waitingAfterGroup />
+    )
+    const last = group(built, checked, command("deploy"))
+    rerender(<TurnActivityItem source={last} showActive />)
+    act(() => vi.advanceTimersByTime(100))
+    expect(feedback).toHaveTextContent("正在思考")
+    rerender(<TurnActivityItem source={last} stopped />)
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(container.querySelector(".shimmer")).toBeNull()
+    expect(container.querySelector(".native-activity-preview")).toBeNull()
+    expect(screen.queryByText("正在思考")).toBeNull()
   })
 
   it.each([undefined, "Comparing options"])(
@@ -178,7 +262,7 @@ describe("TurnActivityItem", () => {
     expect(screen.queryByRole("button")).toBeNull()
   })
 
-  it("aligns image-view tools with the thinking heading while keeping their own details indented", () => {
+  it("keeps image paths out of live summaries and indented unavailable previews", () => {
     const imageTools: TurnActivitySource = {
       kind: "native",
       grouped: false,
@@ -194,23 +278,31 @@ describe("TurnActivityItem", () => {
       ],
     }
     const { container, rerender } = render(
-      <TurnActivityItem source={imageTools} />
+      <TurnActivityItem
+        source={{
+          ...imageTools,
+          activities: [{ ...imageTools.activities[0]!, method: "item/started" }],
+        }}
+        showActive
+      />
     )
+    expect(container).not.toHaveTextContent("attachments/image.png")
+    expect(container.querySelector(".native-activity-preview")).toBeNull()
+    expect(screen.queryByText("图片暂不可用")).toBeNull()
+    rerender(<TurnActivityItem source={imageTools} />)
     fireEvent.click(
       screen.getByRole("button", { name: "展开“已查看图像”的详情" })
     )
-    const imagePath = screen.getByText("$WORKSPACE/attachments/image.png")
-    expect(imagePath).toBeVisible()
-    expect(imagePath.closest(".native-activity-details-inner")).toHaveClass(
+    expect(container).not.toHaveTextContent("attachments/image.png")
+    const unavailable = screen.getByText("图片暂不可用")
+    expect(unavailable).toBeVisible()
+    expect(unavailable.closest(".native-activity-details-inner")).toHaveClass(
       "pl-[22px]"
     )
 
     rerender(<TurnActivityItem source={imageTools} stopped />)
-    const settledPath = screen.getByText("$WORKSPACE/attachments/image.png")
-    expect(settledPath).toBeVisible()
-    expect(settledPath.closest(".native-activity-details-inner")).toHaveClass(
-      "pl-[22px]"
-    )
+    expect(container).not.toHaveTextContent("attachments/image.png")
+    expect(screen.getByText("图片暂不可用")).toBe(unavailable)
     expect(
       container.querySelector('[data-slot="thinking-tool-list"]')
     ).toBeNull()

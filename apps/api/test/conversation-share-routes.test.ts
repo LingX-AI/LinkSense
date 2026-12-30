@@ -30,6 +30,7 @@ describe("public conversation share route", () => {
     });
 
     expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
     expect(get).toHaveBeenCalledWith(SHARE_ID);
   });
 

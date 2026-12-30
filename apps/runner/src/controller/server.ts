@@ -21,7 +21,7 @@ import {
   startTurnBodySchema,
   stdioMcpProbeBodySchema,
 } from "../server.js"
-import { sanitizeZodIssues } from "../turn-start-contract.js"
+import { sanitizeZodIssues, TURN_START_BODY_LIMIT } from "../turn-start-contract.js"
 import { ownerWorkerSecret } from "./storage-key.js"
 import {
   WorkerContractVersionMismatchError,
@@ -73,7 +73,7 @@ export function buildControllerServer(
   const app = Fastify({
     logController: new RunnerLogController(),
     logger: createLoggerOptions(),
-    bodyLimit: 16 * 1024 * 1024,
+    bodyLimit: TURN_START_BODY_LIMIT,
   })
   const durableTurnController = durableHarnessRuntime
     ? new DurableTurnController({

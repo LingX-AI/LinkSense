@@ -356,6 +356,57 @@ describe("LinkSense application", () => {
     })
   })
 
+  it("waits for a restored Skill before continuing after the output limit", async () => {
+    seedLocalDraft("c1", { input: "", capabilityIds: ["s1"] })
+    const { requests } = installApiMock({
+      conversationOverride: {
+        ai_harness: "pi",
+        messages: [{ ...conversation.messages[0], turn_id: localTurnId }],
+        execution_status: "failed",
+        running_turn: null,
+        turns: [
+          {
+            id: localTurnId,
+            status: "failed",
+            error_code: limitEvent.payload.error_code,
+          },
+        ],
+        events: [limitEvent],
+      },
+    })
+    let releaseCapabilities: (() => void) | undefined
+    const capabilitiesReady = new Promise<void>((resolve) => {
+      releaseCapabilities = resolve
+    })
+    const baseFetch = window.fetch
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        if (path.endsWith("/capabilities")) await capabilitiesReady
+        return baseFetch(input, init)
+      }
+    )
+    const starts = () =>
+      requests.filter(
+        (request) =>
+          request.method === "POST" && request.path.endsWith("/turns")
+      )
+    renderApp()
+    expect(await screen.findByText(/本次生成已达到长度上限/)).toBeVisible()
+    expect(screen.queryByRole("button", { name: "继续生成" })).toBeNull()
+    await act(async () => releaseCapabilities?.())
+    const button = await screen.findByRole("button", { name: "继续生成" })
+    expect(starts()).toHaveLength(0)
+    fireEvent.click(button)
+    await waitFor(() => expect(starts()).toHaveLength(1))
+    expect(starts()[0]?.body).toMatchObject({
+      idempotency_key: localTurnId,
+      input_text: i18n.t("conversation.continueGenerationPrompt"),
+      priority_capability_ids: ["s1"],
+    })
+  })
+
   it.each([
     { source: "reload", draft: "empty", send: true },
     { source: "SSE", draft: "empty", send: true },
@@ -443,6 +494,7 @@ describe("LinkSense application", () => {
   )
 
   it("moves a replayed harness draft into the timeline once and keeps its next answer separate", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const running = { id: localTurnId, status: "running" }
     const first = {
       schema_version: 1,
@@ -489,6 +541,15 @@ describe("LinkSense application", () => {
     expect(
       screen.getByText("检查已完成。").closest(".process-commentary")
     ).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_200)
+    })
+    const waiting = screen.getByText("正在思考", { exact: true })
+    expect(waiting).toBeVisible()
+    expect(waiting.closest("article")).toBe(
+      screen.getByText("检查已完成。").closest("article")
+    )
+    expect(waiting.closest(".turn-summary")).toBeNull()
   })
 
   it.each(["恢复后的正式回答", ""])(

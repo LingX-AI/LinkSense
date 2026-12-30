@@ -75,7 +75,7 @@ jobs:
             exit 1
           fi
           node scripts/agent-runtime-release.mjs verify-key
-          node scripts/agent-package-builder.mjs >> "$GITHUB_OUTPUT"
+          node scripts/agents/agent-package-builder.mjs >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
@@ -204,10 +204,10 @@ jobs:
           LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
         run: |
           set -euo pipefail
-          echo "::notice title=Mirror the Agent packages::$TAG is published on GitHub Releases but not mirrored to OSS. The release actor must mirror the signed archives and manifest with scripts/mirror-agent-packages.sh."
+          echo "::notice title=Mirror the Agent packages::$TAG is published on GitHub Releases but not mirrored to OSS. The release actor must mirror the signed archives and manifest with scripts/agents/mirror-agent-packages.sh."
           {
             echo "## Mirror the Agent packages to OSS"
             echo
             echo "GitHub Release \`$TAG\` was published and is **not** mirrored to \`$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN\`."
-            echo "This workflow does not upload to OSS. The release actor must download the release assets and run \`scripts/mirror-agent-packages.sh\` with the OSS bucket and credentials, then confirm \`https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/${TAG#agent-packages-}/agent-packages.json\` matches the released \`agent-packages.json\` before publishing a product or runtime."
+            echo "This workflow does not upload to OSS. The release actor must download the release assets and run \`scripts/agents/mirror-agent-packages.sh\` with the OSS bucket and credentials, then confirm \`https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/${TAG#agent-packages-}/agent-packages.json\` matches the released \`agent-packages.json\` before publishing a product or runtime."
           } >> "$GITHUB_STEP_SUMMARY"

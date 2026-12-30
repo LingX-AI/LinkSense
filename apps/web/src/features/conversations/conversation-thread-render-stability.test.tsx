@@ -407,7 +407,7 @@ describe("conversation stream render stability", () => {
     vi.useRealTimers()
   })
 
-  it("keeps a stable command row while thinking appears and disappears separately", () => {
+  it("keeps the completed command count stable and reuses the waiting row for the next command", () => {
     vi.useFakeTimers()
     const messages = [userMessage, firstCommentary]
     const started = nativeCommandLifecycleEvent({
@@ -434,7 +434,7 @@ describe("conversation stream render stability", () => {
       status: "inProgress",
       command: "pnpm build",
     })
-    const { rerender } = render(
+    const { container, rerender } = render(
       <ConversationThread
         conversation={createConversation(messages)}
         onDownload={vi.fn()}
@@ -462,7 +462,8 @@ describe("conversation stream render stability", () => {
       />
     )
     const waiting = screen.getByText("正在思考", { exact: true })
-    expect(waiting.closest('[data-slot="marker"]')).not.toBe(row)
+    const waitingRow = waiting.closest('[data-slot="marker"]')
+    expect(waitingRow).not.toBe(row)
     expect(label).toHaveTextContent("运行了一个命令")
     expect(label.closest('[data-slot="marker"]')).toBe(row)
     act(() => vi.advanceTimersByTime(100))
@@ -477,11 +478,14 @@ describe("conversation stream render stability", () => {
       />
     )
     act(() => vi.advanceTimersByTime(1_000))
-    expect(waiting).not.toBeInTheDocument()
     expect(screen.queryByText("正在思考", { exact: true })).toBeNull()
-    expect(screen.getByText("正在运行一个命令")).toBe(label)
+    expect(screen.getByText("运行了一个命令")).toBe(label)
     expect(label.closest('[data-slot="marker"]')).toBe(row)
-    expect(row?.parentElement?.querySelectorAll(".shimmer")).toHaveLength(1)
+    expect(label.closest(".shimmer")).toBeNull()
+    expect(screen.getByText("正在运行一个命令")).toBe(waiting)
+    expect(waiting.closest('[data-slot="marker"]')).toBe(waitingRow)
+    expect(waitingRow).toHaveTextContent("pnpm build")
+    expect(container.querySelectorAll(".shimmer")).toHaveLength(1)
   })
 
   it.each(["completed", "failed", "interrupted"] as const)(

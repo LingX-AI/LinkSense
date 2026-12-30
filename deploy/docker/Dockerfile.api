@@ -96,7 +96,7 @@ COPY prisma.config.ts ./prisma.config.ts
 COPY prisma ./prisma
 COPY --from=migration-dependencies /migration-runtime/apps/api/src/generated ./apps/api/src/generated
 COPY apps/api/src/lib/crypto.ts ./apps/api/src/lib/crypto.ts
-COPY packages/shared/src/connection-settings.ts packages/shared/src/connections.ts ./packages/shared/src/
+COPY packages/shared/src/connection-settings.ts packages/shared/src/connections.ts packages/shared/src/example-credentials.ts ./packages/shared/src/
 # The image already contains both scripts' dependencies. Avoid runtime package resolution.
 CMD ["sh", "-c", "node --run db:migrate:deploy && node --run db:seed"]
 
@@ -113,6 +113,8 @@ RUN --mount=type=bind,source=deploy/docker/build-voice-ffmpeg.sh,target=/tmp/bui
 FROM ${BASELINE_API_IMAGE} AS runtime
 USER root
 COPY --from=voice-ffmpeg /opt/linksense/ffmpeg /opt/linksense/ffmpeg
+# Docker initializes an empty named volume from this private, node-owned directory.
+RUN install -d -m 0700 -o node -g node /srv/linksense/telemetry
 COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
 COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
 WORKDIR /app

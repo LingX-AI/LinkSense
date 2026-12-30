@@ -19,6 +19,7 @@ import { frFR } from "@/i18n/fr-FR"
 import { jaJP } from "@/i18n/ja-JP"
 import { ptBR } from "@/i18n/pt-BR"
 import { zhCN } from "@/i18n/zh-CN"
+import { telemetryMessages } from "@/features/admin/telemetry-messages"
 import { getPublicRuntimeMessage } from "@/lib/public-copy"
 
 function leafKeys(value: unknown, prefix = ""): string[] {
@@ -69,6 +70,56 @@ describe("i18n resources", () => {
       expect(i18n.t(key, { lng: "de-DE" })).toBe(
         localizedErrorMessage("DESKTOP_UPDATE_REQUIRED", "zh-CN")
       )
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "provides all telemetry choices and status messages with Chinese fallback in %s",
+    (locale) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN")
+        fallback.removeResourceBundle(locale, "translation")
+      const chinese = telemetryMessages["zh-CN"]
+      expect(leafKeys(telemetryMessages[locale]).sort()).toEqual(
+        leafKeys(chinese).sort()
+      )
+      for (const [key, source] of leafEntries(chinese, "telemetry")) {
+        const translation = i18n.getResource(locale, "translation", key)
+        expect(translation, key).toBeTypeOf("string")
+        expect(interpolationTokens(translation), key).toEqual(
+          interpolationTokens(source)
+        )
+        if (locale !== "zh-CN") expect(translation, key).not.toBe(source)
+        expect(fallback.t(key, { lng: locale })).toBe(source)
+      }
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "localizes counted tool summaries and falls back to Chinese in %s",
+    (locale) => {
+      const prefix = "conversation.nativeActivities.summary"
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN")
+        fallback.removeResourceBundle(locale, "translation")
+      const options = { lng: locale, count: 12, tool: "Example", name: "Editor" }
+      for (const [key, source] of leafEntries(
+        zhCN.conversation.nativeActivities.summary,
+        prefix
+      )) {
+        const translated = i18n.getResource(locale, "translation", key)
+        expect(translated, key).toBeTypeOf("string")
+        expect(interpolationTokens(translated), key).toEqual(
+          interpolationTokens(source)
+        )
+        expect(i18n.t(key, options), key).not.toContain("{{")
+        if (key.endsWith("_other")) {
+          expect(i18n.t(key, options), key).toContain("12")
+        }
+        expect(fallback.t(key, options), key).toBe(
+          i18n.t(key, { ...options, lng: "zh-CN" })
+        )
+      }
     }
   )
 
@@ -1162,6 +1213,7 @@ describe("i18n resources", () => {
         "ja-JP": /2種類以上/u,
       }
       expect(message).toMatch(minimum[locale])
+      expect(message).toContain("128")
       expect(message).not.toMatch(/Unicode|code points?/iu)
       const fallback = i18n.cloneInstance({ forkResourceStore: true })
       fallback.removeResourceBundle(locale, "translation")
