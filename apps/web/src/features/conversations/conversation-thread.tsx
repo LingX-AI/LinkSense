@@ -99,7 +99,11 @@ import {
   formatFirstPartyCapabilityName,
   useProductName,
 } from "@/app/product-branding"
-import { harnessToolActivity, recoveredArtifactCalls } from "@/features/conversations/harness-tool-activity"
+import {
+  harnessToolActivity,
+  isHarnessImageGeneration,
+  recoveredArtifactCalls,
+} from "@/features/conversations/harness-tool-activity"
 import {
   collapseActivityLifecycle,
   isHarnessTool,
@@ -3388,6 +3392,29 @@ function isVisibleNativeLifecycleEntry(activity: NativeLifecycleEntry) {
   )
 }
 
+// These calls have a completion signal but no file IDs. Codex MCP results
+// already identify their outputs and use the exact IDs instead.
+function hasImageGenerationWithoutFileIds(
+  activities: readonly ConversationActivity[],
+  nativeActivities: readonly NativeLifecycleEntry[]
+) {
+  return (
+    activities.some(
+      (activity) =>
+        activity.type === "tool_completed" &&
+        activity.tool_outcome === "completed" &&
+        isHarnessTool(activity) &&
+        isHarnessImageGeneration(activity)
+    ) ||
+    nativeActivities.some(
+      ({ item, method }) =>
+        method === "item/completed" &&
+        item.type === "imageGeneration" &&
+        item.status === "completed"
+    )
+  )
+}
+
 function earliestTimestamp(values: Array<string | null | undefined>) {
   let earliest: { value: string; timestamp: number } | undefined
   for (const value of values) {
@@ -3706,8 +3733,8 @@ function TurnSummary({
   onActivityOpenChange,
   nativeActivityOpen,
   onNativeActivityOpenChange,
-  activities,
-  nativeEvents,
+  visibleActivities,
+  nativeActivities,
   contextEvents,
   subAgentSummaries,
   intermediateMessages,
@@ -3754,8 +3781,8 @@ function TurnSummary({
   onActivityOpenChange: (open: boolean) => void
   nativeActivityOpen: (itemId: string) => boolean
   onNativeActivityOpenChange: (itemId: string, open: boolean) => void
-  activities: ConversationActivity[]
-  nativeEvents: ConversationEvent[]
+  visibleActivities: ConversationActivity[]
+  nativeActivities: NativeLifecycleEntry[]
   contextEvents: ConversationEvent[]
   subAgentSummaries?: readonly NativeSubAgentSummary[]
   intermediateMessages: ConversationMessage[]
@@ -3804,15 +3831,9 @@ function TurnSummary({
     const startedAt = rememberedProcessingStarts.get(turn.id)
     return startedAt === undefined ? null : { turnId: turn.id, startedAt }
   })
-  const visibleActivities = collapseActivityLifecycle(activities).filter(
-    (activity) => shouldDisplayConversationActivity(activity.type)
-  )
   const recoveredArtifacts = recoveredArtifactCalls(visibleActivities)
   const terminalErrorActivity = visibleActivities.find(
     (activity) => activity.type === "error"
-  )
-  const nativeActivities = collapseNativeLifecycle(nativeEvents).filter(
-    isVisibleNativeLifecycleEntry
   )
   // Compaction is what this turn is, so its single summary line reports the
   // compaction instead of the generic processing states.
@@ -4929,6 +4950,7 @@ export function ConversationThread({
     message.artifacts?.forEach(indexConversationFile)
   })
   const inlineArtifactIds = new Set<string>()
+  const inlineImagesByMessage = new Map<ConversationMessage, string[]>()
   const activityImageArtifactIds = new Set<string>()
   const generatedImageFileIds = new Set<string>()
   for (const message of messages) {
@@ -4946,9 +4968,14 @@ export function ConversationThread({
         file.turn_id === message.turn_id &&
         isPreviewableConversationImage(file)
       ) {
-        inlineArtifactIds.add(file.id.toLowerCase())
+        const id = file.id.toLowerCase()
+        inlineArtifactIds.add(id)
         if (message.phase === "commentary") {
-          activityImageArtifactIds.add(file.id.toLowerCase())
+          activityImageArtifactIds.add(id)
+        } else if (file.kind === "artifact") {
+          const ids = inlineImagesByMessage.get(message) ?? []
+          ids.push(id)
+          inlineImagesByMessage.set(message, ids)
         }
       }
     }
@@ -5112,6 +5139,16 @@ export function ConversationThread({
     values.push(activity)
     activitiesByTurn.set(turnId, values)
   }
+  // The timeline and the image surface must agree on the latest state of
+  // each call, including when a snapshot overlaps replayed live events.
+  for (const [turnId, activities] of activitiesByTurn) {
+    activitiesByTurn.set(
+      turnId,
+      collapseActivityLifecycle(activities).filter((activity) =>
+        shouldDisplayConversationActivity(activity.type)
+      )
+    )
+  }
   const timelineEventsByTurn = new Map<string, ConversationEvent[]>()
   for (const event of conversation.events ?? []) {
     if (!getHarnessActivity(event) && !getNativeCodexPayload(event)) continue
@@ -5125,8 +5162,11 @@ export function ConversationThread({
     string,
     Extract<NativeCodexItem, { type: "mcpToolCall" }>[]
   >()
+  const nativeLifecycleByTurn = new Map<string, NativeLifecycleEntry[]>()
   for (const [turnId, events] of timelineEventsByTurn) {
-    const items = collapseNativeLifecycle(events).flatMap(({ item }) =>
+    const lifecycle = collapseNativeLifecycle(events)
+    nativeLifecycleByTurn.set(turnId, lifecycle)
+    const items = lifecycle.flatMap(({ item }) =>
       item.type === "mcpToolCall" && isImageGenerationNativeItem(item)
         ? [item]
         : []
@@ -5162,6 +5202,22 @@ export function ConversationThread({
   const imageArtifactIdsByTurn = new Map<string, string[]>()
   for (const [turnId, artifacts] of artifactsByTurn) {
     const imageIds: string[] = []
+    // Final-answer embeds were excluded from automatic artifact cards.
+    // Reserve all their IDs before the gallery deduplicates aliases.
+    const finalMessage = finalMessageByTurn.get(turnId)
+    const embeds = finalMessage && inlineImagesByMessage.get(finalMessage)
+    if (
+      embeds &&
+      hasImageGenerationWithoutFileIds(
+        activitiesByTurn.get(turnId) ?? [],
+        nativeLifecycleByTurn.get(turnId) ?? []
+      )
+    ) {
+      for (const id of embeds) {
+        imageIds.push(id)
+        generatedImageFileIds.add(id)
+      }
+    }
     for (const [id, file] of artifacts) {
       if (!isPreviewableConversationImage(file)) continue
       imageIds.push(id)
@@ -5200,7 +5256,23 @@ export function ConversationThread({
   const renderGeneratedImages = (turn: ConversationTurn) => {
     const items = imageGenerationItemsByTurn.get(turn.id) ?? []
     const registeredFileIds = imageArtifactIdsByTurn.get(turn.id) ?? []
+    const running = isTurnActiveRunning(turn)
+    // Harness tool activities and native imageGeneration calls can start
+    // before there is any MCP result or registered file for this turn.
+    const pendingGeneration =
+      running &&
+      ((activitiesByTurn.get(turn.id) ?? []).some(
+        (activity) =>
+          isHarnessTool(activity) &&
+          isRunningConversationActivity(activity) &&
+          isHarnessImageGeneration(activity)
+      ) ||
+        (nativeLifecycleByTurn.get(turn.id) ?? []).some(
+          ({ item, method }) =>
+            item.type === "imageGeneration" && method === "item/started"
+        ))
     if (
+      !pendingGeneration &&
       items.length === 0 &&
       registeredFileIds.length === 0 &&
       !turnsWithDeliveredImages.has(turn.id)
@@ -5211,13 +5283,14 @@ export function ConversationThread({
       <ConversationGeneratedImages
         key={`turn-images-${getTurnRenderKey(turn)}`}
         items={items}
+        pendingGeneration={pendingGeneration}
         registeredFileIds={registeredFileIds}
         finalMessage={
           finalMessage?.streaming === true ? undefined : finalMessage
         }
         turnId={turn.id}
         turnStatus={turn.status}
-        running={isTurnActiveRunning(turn)}
+        running={running}
         filesById={conversationFilesById}
         loadPreview={loadArtifactPreview}
         onPreviewImage={onPreviewImage}
@@ -5335,7 +5408,7 @@ export function ConversationThread({
       ...selectHarnessCommentary(turnTimelineEvents),
     ]
     const turnGuidedMessages = guidedMessagesByTurn.get(turn.id) ?? []
-    const turnActivities = activitiesByTurn.get(turn.id) ?? []
+    const visibleTurnActivities = activitiesByTurn.get(turn.id) ?? []
     const turnArtifacts = [...(artifactsByTurn.get(turn.id)?.values() ?? [])]
     const turnTerminalFormRequests = conversation.user_input_requests.filter(
       (request) =>
@@ -5379,11 +5452,8 @@ export function ConversationThread({
         Boolean(message.attachments?.length) ||
         Boolean(message.artifacts?.length)
     )
-    const visibleTurnActivities = turnActivities.filter((activity) =>
-      shouldDisplayConversationActivity(activity.type)
-    )
-    const visibleNativeActivities = collapseNativeLifecycle(
-      turnTimelineEvents
+    const visibleNativeActivities = (
+      nativeLifecycleByTurn.get(turn.id) ?? []
     ).filter(isVisibleNativeLifecycleEntry)
     const visiblePlanEvents = turnTimelineEvents.filter((event) => {
       const activity = getHarnessActivity(event)
@@ -5444,9 +5514,7 @@ export function ConversationThread({
           message.streaming === true &&
           (message.phase === "final_answer" || !turnFinalAnswerConfirmed)
       ) ||
-      collapseActivityLifecycle(visibleTurnActivities).some(
-        isRunningConversationActivity
-      ) ||
+      visibleTurnActivities.some(isRunningConversationActivity) ||
       visibleNativeActivities.some(isVisibleActiveNativeProcessingActivity)
     const processedStartedAt = earliestTimestamp([
       ...processedAssistantMessages.map((message) => message.created_at),
@@ -5514,8 +5582,8 @@ export function ConversationThread({
             [nativeActivityKey(itemId)]: open,
           }))
         }}
-        activities={turnActivities}
-        nativeEvents={turnTimelineEvents}
+        visibleActivities={visibleTurnActivities}
+        nativeActivities={visibleNativeActivities}
         contextEvents={conversation.events ?? []}
         subAgentSummaries={subAgentSummariesByTurnId?.get(turn.id)}
         codexRetryNotice={
