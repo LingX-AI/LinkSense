@@ -1,9 +1,10 @@
-import { isExampleCredential } from "@linksense/shared/example-credentials"
+import { isExampleCredential, isExamplePostgresPassword } from "@linksense/shared/example-credentials"
+import { parse as parsePostgresConnection } from "pg-connection-string"
 import type { AppConfig } from "../config.js"
 import { createLogger } from "../lib/logger.js"
 import type { PrismaAuthRepository } from "../modules/auth/repository.js"
 
-function usesExamplePassword(connection: string): boolean {
+function usesExampleRedisPassword(connection: string): boolean {
   const url = URL.parse(connection)
   if (!url) return false
   return isExampleCredential(decodeURIComponent(url.password)) ||
@@ -32,8 +33,12 @@ export async function assertProductionCredentials(
       DOCLING_SERVE_API_KEY: config.knowledge.docling.apiKey,
     }),
   }).filter(([, value]) => isExampleCredential(value)).map(([name]) => name)
-  if (usesExamplePassword(config.databaseUrl)) fields.push("DATABASE_URL")
-  if (usesExamplePassword(config.redisUrl)) fields.push("REDIS_URL")
+  // Match pg's socket URLs, query overrides and handling of literal percent signs.
+  const { password } = parsePostgresConnection(config.databaseUrl)
+  if (isExamplePostgresPassword(password || process.env.PGPASSWORD)) {
+    fields.push(password ? "DATABASE_URL" : "PGPASSWORD")
+  }
+  if (usesExampleRedisPassword(config.redisUrl)) fields.push("REDIS_URL")
   if (!fields.length) return
 
   // The persisted flag survives administrator deactivation and does not require a new migration.
