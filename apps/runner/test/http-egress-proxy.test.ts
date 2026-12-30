@@ -133,8 +133,7 @@ describe("personal MCP HTTP egress proxy", () => {
     const request = fakeRequest({ method: "tools/list" })
     request.headers["mcp-protocol-version"] = "2025-11-25"
     request.headers["last-event-id"] = "cursor-1"
-    request.headers["mcp-method"] = "untrusted"
-    request.headers["mcp-param-team"] = "untrusted"
+    request.headers["mcp-other"] = "untrusted"
     await proxyUserMcpHttpRequest(
       {
         ...target(),
@@ -155,12 +154,18 @@ describe("personal MCP HTTP egress proxy", () => {
     })
   })
 
-  it.each(["MCP-Method", "Mcp-Name", "mCp-PaRaM-Region", "Mcp-Protocol-Version"])(
-    "rejects API keys and mapped headers targeting %s before sending a modern request",
-    async (name) => {
+  it.each([
+    ["MCP-Method", "2026-07-28"],
+    ["Mcp-Name", "2026-07-28"],
+    ["mCp-PaRaM-Region", "2026-07-28"],
+    ["Mcp-Protocol-Version", "2026-07-28"],
+    ["Mcp-Param-Team", "2025-11-25"],
+  ] as const)(
+    "rejects API keys and mapped headers targeting %s on routed requests declaring %s",
+    async (name, version) => {
       configureResponse(200, {})
       const request = fakeRequest({ method: "tools/list" })
-      request.headers["mcp-protocol-version"] = "2026-07-28"
+      request.headers["mcp-protocol-version"] = version
       request.headers["mcp-method"] = "tools/list"
       for (const config of [
         { auth: { type: "api_key" as const, headerName: name, value: "key" } },
@@ -174,16 +179,21 @@ describe("personal MCP HTTP egress proxy", () => {
     }
   )
 
-  it.each(["server/discover", "tools/list"])(
-    "forwards the method alone for %s without synthesizing extra metadata",
-    async (method) => {
+  it.each([
+    ["server/discover", undefined],
+    ["tools/list", "2025-11-25"],
+    ["tools/list", "2026-07-28"],
+  ] as const)(
+    "forwards %s routing metadata independently of protocol version %s",
+    async (method, version) => {
       configureResponse(200, {})
       const request = fakeRequest({ method })
-      request.headers["mcp-protocol-version"] = "2026-07-28"
+      if (version) request.headers["mcp-protocol-version"] = version
       request.headers["mcp-method"] = method
       await proxyUserMcpHttpRequest(target(), request, fakeReply())
       const headers = requestMock.mock.calls[0]?.[1]?.headers
       expect(headers["mcp-method"]).toBe(method)
+      expect(headers["mcp-protocol-version"]).toBe(version)
       expect(headers).not.toHaveProperty("mcp-name")
     }
   )

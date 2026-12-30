@@ -24,13 +24,13 @@ export class UserMcpProxyRequestError extends Error {
 
 const MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version"
 const MCP_PARAM_PREFIX = "mcp-param-"
-const REQUEST_HEADER_ALLOWLIST = new Set([
+const REQUEST_HEADER_ALLOWLIST = [
   "accept",
   "content-type",
   "last-event-id",
   MCP_PROTOCOL_VERSION_HEADER,
   "mcp-session-id",
-])
+] as const
 
 const RESPONSE_HEADER_ALLOWLIST = [
   "cache-control",
@@ -58,6 +58,15 @@ const RESERVED_INJECTED_HEADERS = new Set([
   "upgrade",
 ])
 
+function isMcpRoutingHeader(name: string): boolean {
+  return (
+    name === "mcp-method" ||
+    name === "mcp-name" ||
+    (name.startsWith(MCP_PARAM_PREFIX) &&
+      HTTP_HEADER_NAME_PATTERN.test(name.slice(MCP_PARAM_PREFIX.length)))
+  )
+}
+
 export async function proxyUserMcpHttpRequest(
   target: UserMcpProxyTarget,
   request: FastifyRequest,
@@ -65,23 +74,15 @@ export async function proxyUserMcpHttpRequest(
 ): Promise<void> {
   const url = validateTargetUrl(target.url)
   const headers: Record<string, string> = {}
-  // Legacy servers may already use these names for configured credentials.
-  // MCP 2026-07-28 and later reserve them for per-request metadata.
-  const version = request.headers[MCP_PROTOCOL_VERSION_HEADER]
-  const perRequestMetadata =
-    typeof version === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/u.test(version) &&
-    version >= "2026-07-28"
-  const isRoutingHeader = (name: string) =>
-    perRequestMetadata &&
-    (name === MCP_PROTOCOL_VERSION_HEADER ||
-      name === "mcp-method" ||
-      name === "mcp-name" ||
-      (name.startsWith(MCP_PARAM_PREFIX) &&
-        HTTP_HEADER_NAME_PATTERN.test(name.slice(MCP_PARAM_PREFIX.length))))
+  const routingHeaders = Object.keys(request.headers).filter(isMcpRoutingHeader)
+  // Legacy credentials may use these names. Reserve them as a group from
+  // discovery onwards so credentials never become routing metadata.
+  const conflictsWithRouting = (name: string) =>
+    routingHeaders.length > 0 &&
+    (name === MCP_PROTOCOL_VERSION_HEADER || isMcpRoutingHeader(name))
 
-  for (const [name, value] of Object.entries(request.headers)) {
-    if (!REQUEST_HEADER_ALLOWLIST.has(name) && !isRoutingHeader(name)) continue
+  for (const name of [...REQUEST_HEADER_ALLOWLIST, ...routingHeaders]) {
+    const value = request.headers[name]
     if (typeof value === "string") headers[name] = value
     else if (Array.isArray(value)) headers[name] = value.join(", ")
   }
@@ -91,7 +92,7 @@ export async function proxyUserMcpHttpRequest(
     headers.authorization = `Bearer ${target.auth.value}`
   } else if (target.auth.type === "api_key") {
     primaryAuthHeader = target.auth.headerName.toLowerCase()
-    if (isRoutingHeader(primaryAuthHeader)) {
+    if (conflictsWithRouting(primaryAuthHeader)) {
       throw new UserMcpProxyRequestError("DESTINATION_FORBIDDEN")
     }
     headers[target.auth.headerName] = target.auth.value
@@ -104,7 +105,7 @@ export async function proxyUserMcpHttpRequest(
       header.value.length === 0 ||
       /[\r\n]/u.test(header.value) ||
       RESERVED_INJECTED_HEADERS.has(normalizedName) ||
-      isRoutingHeader(normalizedName) ||
+      conflictsWithRouting(normalizedName) ||
       normalizedName === primaryAuthHeader ||
       injectedNames.has(normalizedName)
     ) {
