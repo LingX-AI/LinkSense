@@ -494,6 +494,7 @@ describe("LinkSense application", () => {
   )
 
   it("moves a replayed harness draft into the timeline once and keeps its next answer separate", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const running = { id: localTurnId, status: "running" }
     const first = {
       schema_version: 1,
@@ -540,6 +541,15 @@ describe("LinkSense application", () => {
     expect(
       screen.getByText("检查已完成。").closest(".process-commentary")
     ).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_200)
+    })
+    const waiting = screen.getByText("正在思考", { exact: true })
+    expect(waiting).toBeVisible()
+    expect(waiting.closest("article")).toBe(
+      screen.getByText("检查已完成。").closest("article")
+    )
+    expect(waiting.closest(".turn-summary")).toBeNull()
   })
 
   it.each(["恢复后的正式回答", ""])(
