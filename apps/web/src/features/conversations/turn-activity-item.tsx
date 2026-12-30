@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react"
+import type { TFunction } from "i18next"
 import { WrenchIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
@@ -27,9 +29,95 @@ export type TurnActivitySource =
     }
   | { kind: "thinking" }
 
+const streamPauseMs = 1_000
+const toolPreviewDelayMs = 500
+
+function useStableFor(key: string | null, delayMs: number): boolean {
+  const [stableKey, setStableKey] = useState<string | null>(null)
+  if (stableKey !== null && stableKey !== key) setStableKey(null)
+  useEffect(() => {
+    if (key === null) return
+    const timer = window.setTimeout(() => setStableKey(key), delayMs)
+    return () => window.clearTimeout(timer)
+  }, [key, delayMs])
+  return key !== null && key === stableKey
+}
+
+/** A draft can stay open while the model prepares its next tool call. */
+export function StreamingThinkingActivity({ content }: { content: string }) {
+  // A new delta hides the indicator in the same render. Replaying the same
+  // text or updating the elapsed-time heading must not restart the delay.
+  if (!useStableFor(content, streamPauseMs)) return null
+  return (
+    <div className="text-muted-foreground">
+      <TurnActivityItem source={{ kind: "thinking" }} />
+    </div>
+  )
+}
+
+function ToolGroupProgress({
+  active,
+  reasoningSummary,
+}: {
+  active?: ActivitySummary
+  reasoningSummary?: string
+}) {
+  const { t } = useTranslation()
+  // The disclosure updates immediately. Only switch the status line after
+  // sustained work, without resetting it as parallel calls join or finish.
+  const showPreview = useStableFor(
+    active ? "running" : null,
+    toolPreviewDelayMs
+  )
+  return (
+    <ConversationActivityItem
+      className="native-activity-item"
+      summary={
+        active && showPreview
+          ? active
+          : {
+              key: "thinking",
+              label: reasoningSummary?.trim() || t("conversation.thinking"),
+              running: true,
+              thinking: true,
+            }
+      }
+    />
+  )
+}
+
+function completedGroupSummary(
+  activities: NativeToolActivity[],
+  t: TFunction
+): ActivitySummary | undefined {
+  const completed = activities.filter(
+    (activity) => activity.method === "item/completed"
+  )
+  const first = completed[0]
+  if (!first) return
+  const label = translateNativeActivitySummary(
+    buildNativeToolGroupViewModel(completed),
+    t
+  )
+  if (!label) return
+  return {
+    key: "settled",
+    label,
+    running: false,
+    icon: (
+      <NativeActivityIcon
+        item={first.item}
+        method={first.method}
+        activityItems={completed.map((activity) => activity.item)}
+      />
+    ),
+  }
+}
+
 export function TurnActivityItem({
   source,
   showActive = false,
+  waitingAfterGroup = false,
   reasoningSummary,
   stopped = false,
   open,
@@ -43,6 +131,7 @@ export function TurnActivityItem({
 }: {
   source: TurnActivitySource
   showActive?: boolean
+  waitingAfterGroup?: boolean
   reasoningSummary?: string
   stopped?: boolean
   open?: boolean
@@ -84,8 +173,18 @@ export function TurnActivityItem({
     (activity) => activity.method === "item/started"
   )
   const active = activeActivities.at(-1)
-  // The header describes the current activity; the disclosure keeps the full
-  // group's actual results, including tools completed during the display hold.
+  // Once the group has shown a completed count, subsequent starts must
+  // neither replace that count nor remove the progress line below it.
+  const [hasShownCount, setHasShownCount] = useState(waitingAfterGroup)
+  if (waitingAfterGroup && !hasShownCount) setHasShownCount(true)
+  const completedHeader =
+    hasShownCount &&
+    showActive &&
+    active &&
+    source.kind === "native" &&
+    source.grouped
+      ? completedGroupSummary(effectiveActivities, t)
+      : undefined
   const activeModel = active
     ? source.kind === "native" && source.grouped
       ? buildNativeToolGroupViewModel(activeActivities)
@@ -132,10 +231,10 @@ export function TurnActivityItem({
     ),
   }
   if (!label) return null
-  return (
+  const disclosure = (
     <ConversationActivityItem
-      summary={summary}
-      deferred={showActive && !isContextCompaction}
+      summary={completedHeader ?? summary}
+      deferred={showActive && !completedHeader && !isContextCompaction}
       className={
         source.kind === "legacy"
           ? "legacy-activity-item"
@@ -160,5 +259,16 @@ export function TurnActivityItem({
         />
       )}
     </ConversationActivityItem>
+  )
+  return (
+    <>
+      {disclosure}
+      {(waitingAfterGroup || completedHeader) && (
+        <ToolGroupProgress
+          active={completedHeader ? summary : undefined}
+          reasoningSummary={reasoningSummary}
+        />
+      )}
+    </>
   )
 }

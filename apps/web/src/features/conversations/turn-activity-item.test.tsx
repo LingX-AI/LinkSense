@@ -12,6 +12,7 @@ import {
   TurnActivityItem,
   type TurnActivitySource,
 } from "@/features/conversations/turn-activity-item"
+import type { NativeToolActivity } from "@/features/conversations/native-activity-view-model"
 import i18n from "@/i18n"
 
 const completedTools: TurnActivitySource = {
@@ -165,6 +166,56 @@ describe("TurnActivityItem", () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]).toBe(firstRow)
     expect(rows[1]).toHaveTextContent("已运行 pnpm build")
+  })
+
+  it("keeps live feedback through overlapping commands and cancels a pending preview on stop", () => {
+    const command = (id: string, done = false): NativeToolActivity => ({
+      method: done ? "item/completed" : "item/started",
+      item: {
+        type: "commandExecution",
+        status: done ? "completed" : "inProgress",
+        id,
+        command: `pnpm ${id}`,
+        commandActions: [],
+      },
+    })
+    const group = (...calls: NativeToolActivity[]): TurnActivitySource => ({
+      ...completedTools,
+      activities: [...completedTools.activities, ...calls],
+    })
+    const next = command("build")
+    const other = command("lint")
+    const { container, rerender } = render(
+      <TurnActivityItem source={runningTools} showActive />
+    )
+    rerender(<TurnActivityItem source={completedTools} waitingAfterGroup />)
+    const label = screen.getByText("运行了一个命令")
+    const feedback = screen.getByText("正在思考").closest(".shimmer")
+    rerender(<TurnActivityItem source={group(next)} showActive />)
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(feedback).toHaveTextContent("pnpm build")
+    rerender(<TurnActivityItem source={group(next, other)} showActive />)
+    expect(feedback).toHaveTextContent("pnpm build")
+    expect(feedback).toHaveTextContent("pnpm lint")
+    const built = command("build", true)
+    rerender(<TurnActivityItem source={group(built, other)} showActive />)
+    expect(feedback).toHaveTextContent("pnpm lint")
+    expect(feedback).not.toHaveTextContent("pnpm build")
+    expect(screen.getByText("已运行 2 条命令")).toBe(label)
+
+    const checked = command("lint", true)
+    rerender(
+      <TurnActivityItem source={group(built, checked)} waitingAfterGroup />
+    )
+    const last = group(built, checked, command("deploy"))
+    rerender(<TurnActivityItem source={last} showActive />)
+    act(() => vi.advanceTimersByTime(100))
+    expect(feedback).toHaveTextContent("正在思考")
+    rerender(<TurnActivityItem source={last} stopped />)
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(container.querySelector(".shimmer")).toBeNull()
+    expect(container.querySelector(".native-activity-preview")).toBeNull()
+    expect(screen.queryByText("正在思考")).toBeNull()
   })
 
   it.each([undefined, "Comparing options"])(

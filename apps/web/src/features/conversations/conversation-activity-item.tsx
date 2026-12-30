@@ -88,7 +88,7 @@ export function ConversationActivityItem({
           <MarkerContent className="conversation-marker-content">
             <span
               className={cn(
-                "native-activity-summary min-w-0 truncate",
+                "native-activity-summary min-w-0 truncate tabular-nums",
                 displayed.running && "shimmer"
               )}
             >
