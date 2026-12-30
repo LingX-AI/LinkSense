@@ -186,7 +186,7 @@ pnpm --filter @linksense/api test test/application-development-recovery.test.ts 
 pnpm --filter @linksense/web exec vitest run src/features/applications/application-development.test.tsx src/features/applications/interactive-application-page.ui.test.tsx src/pages/conversation-pages.test.tsx src/i18n.test.ts --maxWorkers=2
 pnpm --filter @linksense/runner test test/application-builder-service.test.ts test/application-builder-route.test.ts test/core-service-registry.test.ts test/process-pool.test.ts
 pnpm --filter @linksense/shared test tests/application-test-sessions.test.ts tests/application-development.test.ts
-node --test scripts/deployment.test.mjs
+node --test scripts/deployment/deployment.test.mjs
 pnpm --filter @linksense/api exec tsx test/integration/application-development-postgres.ts
 pnpm --filter @linksense/api typecheck
 pnpm --filter @linksense/web typecheck

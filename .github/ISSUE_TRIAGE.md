@@ -60,7 +60,7 @@ The compiler manages `github/gh-aw-actions/*` pins together with its generated m
 Verify the generated agent and detection proxy configurations with:
 
 ```bash
-pnpm exec node --test scripts/github-issue-automation.test.mjs
+pnpm exec node --test scripts/repository/github-issue-automation.test.mjs
 ```
 
 The regression check covers both workflows, compiler/action alignment, Dependabot ownership, model-specific pricing in both proxy phases, and preservation of the budget and fail-closed behavior for unknown models. A live GitHub Actions run is still required to verify the configured gateway credentials and model access. Rerunning an old failed run executes its old workflow revision; validate the new revision instead.

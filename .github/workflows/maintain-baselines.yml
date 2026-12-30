@@ -233,7 +233,7 @@ jobs:
             postgres) docker run --rm --entrypoint gosu "$IMAGE" --version; docker run --rm --entrypoint postgres "$IMAGE" --version ;;
             redis) docker run --rm --entrypoint redis-server "$IMAGE" --version ;;
             gateway) docker run --rm --entrypoint nginx "$IMAGE" -t ;;
-            elasticsearch) node scripts/elasticsearch-image-smoke.mjs "$IMAGE" ;;
+            elasticsearch) node scripts/images/elasticsearch-image-smoke.mjs "$IMAGE" ;;
             docling) docker run --rm --network none --env DOCLING_SERVE_ENG_KIND=rq --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis://127.0.0.1:6379/0 \
               --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
               --entrypoint /opt/app-root/bin/python -i "$IMAGE" - < deploy/hardened/verify-docling-runtime.py ;;
@@ -299,7 +299,7 @@ jobs:
           names=$(node deploy/baselines/tools/baseline-images.mjs names)
           test -n "$names"
           mkdir image-references
-          xargs -n 1 -P 3 bash scripts/merge-release-index.sh "$BASELINE_ID" <<< "$names"
+          xargs -n 1 -P 3 bash scripts/release/merge-release-index.sh "$BASELINE_ID" <<< "$names"
           node deploy/baselines/tools/verify-office-layer.mjs image-references
           node deploy/baselines/tools/baseline-images.mjs assemble image-references baseline-inputs/upstream-images.env baseline-candidate
           (cd baseline-candidate && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum) > "$RUNNER_TEMP/SHA256SUMS"

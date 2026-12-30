@@ -183,8 +183,8 @@ native manager archives.
 
 ```sh
 pnpm --dir deploy/release install --frozen-lockfile --ignore-scripts
-scripts/package-install-manager.sh ./manager-packages
-node scripts/prepare-manager-bootstrap.mjs ./manager-packages
+scripts/installer/package-install-manager.sh ./manager-packages
+node scripts/installer/prepare-manager-bootstrap.mjs ./manager-packages
 ```
 
 The packaging step creates macOS and Linux AMD64 and ARM64 archives, checksum

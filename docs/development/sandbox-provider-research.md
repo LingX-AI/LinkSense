@@ -18,7 +18,7 @@
 - Runner 配置原生支持 `controller`、`worker`、`standalone` 三种模式，且默认值是 `standalone`：[`apps/runner/src/config.ts`](../../apps/runner/src/config.ts#L72)。
 - 只有 `controller` 模式会创建 `DockerEngineClient`；`standalone` 会直接进入 execution runner：[`apps/runner/src/index.ts`](../../apps/runner/src/index.ts#L60)。
 - execution runner 已经使用 Node.js `spawn()` 启动 `codex app-server`，通过 stdio 维护 JSON-RPC 连接：[`apps/runner/src/codex/json-rpc-client.ts`](../../apps/runner/src/codex/json-rpc-client.ts#L101)。
-- 当前真正导致 `pnpm dev` 强制依赖 Docker 的是开发编排脚本：它固定构建镜像、启动 Compose 基础设施并构建 Worker image：[`scripts/dev.mjs`](../../scripts/dev.mjs#L1291)。
+- 当前真正导致 `pnpm dev` 强制依赖 Docker 的是开发编排脚本：它固定构建镜像、启动 Compose 基础设施并构建 Worker image：[`scripts/dev/dev.mjs`](../../scripts/dev/dev.mjs#L1291)。
 
 因此本地模式不需要重新实现教程中的 Sandbox 工具接口。最小修复是新增一个明确标注为不隔离的 host development profile，直接启动已有 standalone Runner；PostgreSQL、Redis、MinIO 等依赖可以是本机服务，也可以使用远程开发服务。
 

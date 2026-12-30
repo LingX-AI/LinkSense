@@ -1,6 +1,6 @@
 # ACR image mirror
 
-Release images are mirrored to the company ACR repository manually with `scripts/release-image-mirror.mjs` after publication. By default the installer checks the local cache, tries that repository and falls back to GHCR or Docker Hub.
+Release images are mirrored to the company ACR repository manually with `scripts/release/release-image-mirror.mjs` after publication. By default the installer checks the local cache, tries that repository and falls back to GHCR or Docker Hub.
 
 ## ACR layout
 
@@ -30,7 +30,7 @@ Manual mirror runs read these environment variables:
 Mirroring is manual. Download `release-manifest.env` from the published release, then run the script on a host that can reach the ACR endpoint (preferably inside the VPC or another China-hosted machine):
 
 ```sh
-node scripts/release-image-mirror.mjs \
+node scripts/release/release-image-mirror.mjs \
   --manifest release-assets/release-manifest.env \
   --verify-anonymous
 ```

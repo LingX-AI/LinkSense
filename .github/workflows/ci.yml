@@ -263,7 +263,7 @@ jobs:
       - name: Build shared and Agent adapter packages
         run: pnpm --filter '@linksense/ai-adapter...' build
       - run: pnpm test:deployment
-      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_patch_*.py'
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/images -p 'test_patch_*.py'
 
   integration:
     name: Integration check (${{ matrix.check }})
@@ -343,7 +343,7 @@ jobs:
       - name: Build shared and Agent adapter packages
         run: pnpm --filter '@linksense/ai-adapter...' build
       - name: Verify World deployment and backup contracts
-        run: node --test scripts/durable-world-deployment.test.mjs scripts/installer-backup.test.mjs
+        run: node --test scripts/deployment/durable-world-deployment.test.mjs scripts/installer/installer-backup.test.mjs
       - name: Run durable harness unit contracts
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres

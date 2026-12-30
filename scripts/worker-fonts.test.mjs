@@ -50,7 +50,7 @@ test("the worker baseline installs verified fonts and the application rechecks t
     const body = production.split(`${name}() {`)[1].split("\n}")[0];
     assert.ok(body.includes("deploy/runtime/fonts"));
   }
-  const development = await readFile("scripts/dev.mjs", "utf8");
+  const development = await readFile("scripts/dev/dev.mjs", "utf8");
   assert.ok(development.split("export function workerImageFingerprint(")[1].split("\n}")[0].includes('"deploy/runtime/fonts"'));
 });
 

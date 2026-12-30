@@ -45,7 +45,7 @@ jobs:
         run: pnpm --filter link-sense install --frozen-lockfile --ignore-scripts
 
       - name: Test contributor rendering
-        run: node --test scripts/update-contributors.test.mjs scripts/readme.test.mjs
+        run: node --test scripts/repository/update-contributors.test.mjs scripts/repository/readme.test.mjs
 
       - name: Update both READMEs from GitHub contributors
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -54,13 +54,13 @@ jobs:
           script: |
             const { pathToFileURL } = await import('node:url')
             const { updateContributors } = await import(pathToFileURL(
-              `${process.env.GITHUB_WORKSPACE}/scripts/update-contributors.mjs`
+              `${process.env.GITHUB_WORKSPACE}/scripts/repository/update-contributors.mjs`
             ).href)
             const changed = await updateContributors({ github, ...context.repo })
             core.info(changed.length ? `Updated ${changed.join(', ')}` : 'Contributors are unchanged.')
 
       - name: Verify the generated READMEs
-        run: node --test scripts/readme.test.mjs
+        run: node --test scripts/repository/readme.test.mjs
 
       - name: Propose only the contributor documentation changes
         id: proposal

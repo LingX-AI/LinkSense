@@ -17,6 +17,6 @@ if [[ -n "$inputs" ]]; then
 fi
 relative=$(docker run -i --rm --pull never --read-only --cap-drop ALL --user "$owner" \
   --security-opt no-new-privileges:true --env NODE_OPTIONS= --mount "type=bind,source=$cache,target=/cache" \
-  "${options[@]}" --entrypoint node "$image" --input-type=module - "$mode" < scripts/stage-agent-packages.mjs)
+  "${options[@]}" --entrypoint node "$image" --input-type=module - "$mode" < scripts/agents/stage-agent-packages.mjs)
 [[ "$relative" =~ ^\.agent-runtime/packages/[0-9]+\.[0-9]+\.[0-9]+-(amd64|arm64)$ ]]
 printf '%s/%s\n' "$cache" "$relative"

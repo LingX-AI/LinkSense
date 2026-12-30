@@ -58,7 +58,7 @@ jobs:
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
           recorded=$(jq -er '.sourceCommit | select(test("^[a-f0-9]{40}$"))' deploy/baselines/images.lock.json)
           git fetch --no-tags --depth=1 origin "$recorded"
-          plan=$(node scripts/installer-docling-baseline.mjs)
+          plan=$(node scripts/installer/installer-docling-baseline.mjs)
           pinned=$(jq -er .upstream <<< "$plan")
           upstream=$(sh scripts/resolve-release-image.sh "$pinned" linux/amd64 linux/arm64)
           plan=$(jq -c --arg image "$upstream" '.upstream = $image' <<< "$plan")
@@ -298,7 +298,7 @@ jobs:
       - name: Run the real CentOS guest with its own kernel and Docker daemon
         env:
           EDITION: ${{ matrix.edition }}
-        run: bash scripts/installer-centos-vm.sh "$EDITION" installation-reports
+        run: bash scripts/installer/installer-centos-vm.sh "$EDITION" installation-reports
       - name: Save VM and installation reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

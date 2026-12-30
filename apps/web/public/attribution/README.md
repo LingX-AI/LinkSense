@@ -59,7 +59,7 @@ Keep the filenames, overwrite the files, then:
 1. Re-run the legibility check (render at 16px and 24px and look at them)
 2. Confirm the new files contain no `<text>`, no external references, and no shared
    `id` attributes
-3. Run `node --test scripts/license.test.mjs` from the repository root
+3. Run `node --test scripts/repository/license.test.mjs` from the repository root
 4. **Send the same artwork to trademark counsel to update the registration** — the mark
    used for attribution and the mark on file should be the same one, or enforcement
    later invites an argument about whether they are.

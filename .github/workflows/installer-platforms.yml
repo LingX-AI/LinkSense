@@ -9,8 +9,10 @@ on:
       - 'deploy/nginx/production-gateway.conf.template'
       - 'deploy/release/**'
       - 'deploy/install/manager.sh.in'
-      - 'scripts/prepare-manager-bootstrap.mjs'
+      - 'scripts/installer/**'
       - 'scripts/*install*'
+      - 'scripts/fixtures/installed-*'
+      - 'scripts/fixtures/pre-host-adaptation-env-parser.sh'
       - 'scripts/fixtures/published-*'
       - '.github/workflows/installer-platforms.yml'
       - '.github/workflows/installer-smoke.yml'
@@ -22,8 +24,10 @@ on:
       - 'deploy/nginx/production-gateway.conf.template'
       - 'deploy/release/**'
       - 'deploy/install/manager.sh.in'
-      - 'scripts/prepare-manager-bootstrap.mjs'
+      - 'scripts/installer/**'
       - 'scripts/*install*'
+      - 'scripts/fixtures/installed-*'
+      - 'scripts/fixtures/pre-host-adaptation-env-parser.sh'
       - 'scripts/fixtures/published-*'
       - '.github/workflows/installer-platforms.yml'
       - '.github/workflows/installer-smoke.yml'
@@ -51,7 +55,7 @@ jobs:
         with:
           node-version: 24
       - name: Verify release activation and production site routing
-        run: node scripts/installer-gateway-smoke.mjs
+        run: node scripts/installer/installer-gateway-smoke.mjs
 
   native-scripts:
     # macOS gets a separate queue per runner label and PR/main class.
@@ -73,7 +77,7 @@ jobs:
         with:
           node-version: 24
       - name: Test installer scripts with native system tools (no Docker runtime)
-        run: node scripts/installer-platform-tests.mjs platform-reports
+        run: node scripts/installer/installer-platform-tests.mjs platform-reports
       - name: Save script compatibility results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -131,8 +135,8 @@ jobs:
           export PATH="$zig_dir:$PATH"
 
           packages="$RUNNER_TEMP/manager-packages"
-          scripts/package-install-manager.sh "$packages"
-          node scripts/prepare-manager-bootstrap.mjs "$packages"
+          scripts/installer/package-install-manager.sh "$packages"
+          node scripts/installer/prepare-manager-bootstrap.mjs "$packages"
           sh -n "$packages/install-manager.sh"
           for target in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
             binary="$packages/linksense-manager-$target"
@@ -202,7 +206,7 @@ jobs:
                 command -v curl >/dev/null 2>&1 || dnf install --assumeyes curl
               fi
               export PATH="/node:$PATH"
-              node scripts/installer-platform-tests.mjs /reports
+              node scripts/installer/installer-platform-tests.mjs /reports
             '
       - name: Return container reports to the runner user
         if: always()

@@ -26,8 +26,8 @@
 
 ```sh
 pnpm test:deployment
-pnpm exec node scripts/dev-images-smoke.mjs
-pnpm exec node scripts/dev-watch-smoke.mjs
+pnpm exec node scripts/dev/dev-images-smoke.mjs
+pnpm exec node scripts/dev/dev-watch-smoke.mjs
 pnpm --filter @linksense/api exec tsx test/integration/maintenance-period-postgres.ts
 pnpm --filter @linksense/api exec tsx test/integration/interactive-files-postgres.ts
 ```

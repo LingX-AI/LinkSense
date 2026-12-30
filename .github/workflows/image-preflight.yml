@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           [[ "$IMAGE" =~ ^ghcr\.io/lingx-ai/linksense-elasticsearch@sha256:[0-9a-f]{64}$ ]]
           timeout --kill-after=30s 300 docker pull "$IMAGE"
-          node scripts/elasticsearch-image-smoke.mjs "$IMAGE"
+          node scripts/images/elasticsearch-image-smoke.mjs "$IMAGE"
 
   freeze:
     if: inputs.images_json != ''

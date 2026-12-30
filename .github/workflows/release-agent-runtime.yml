@@ -93,7 +93,7 @@ jobs:
           [[ "$image" =~ ^ghcr\.io/lingx-ai/linksense-worker@sha256:[a-f0-9]{64}$ ]]
           node scripts/agent-package-release.mjs --verify-mirror
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
-          node scripts/baseline-adoption.mjs --check
+          node scripts/images/baseline-adoption.mjs --check
           tool=deploy/baselines/tools/baseline-images.mjs
           node "$tool" verify-proof deploy/baselines/images.lock.json
           node "$tool" runtime-env deploy/baselines/images.lock.json >> "$GITHUB_OUTPUT"
@@ -185,7 +185,7 @@ jobs:
           for old in "$PRODUCT" "$PREVIOUS"; do
             if [ -z "$old" ]; then continue; fi
             docker pull "$old"
-            bash scripts/agent-runtime-history-smoke.sh "$old" "$image" "${TAG#agent-runtime-v}"
+            bash scripts/agents/agent-runtime-history-smoke.sh "$old" "$image" "${TAG#agent-runtime-v}"
           done
           echo "$image" > "worker-$ARCHITECTURE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -327,7 +327,7 @@ jobs:
         run: |
           set -euo pipefail
           ref="ghcr.io/lingx-ai/linksense-worker:$TAG"
-          bash scripts/promote-release-image.sh "$ref" "$RUNTIME_IMAGE"
+          bash scripts/release/promote-release-image.sh "$ref" "$RUNTIME_IMAGE"
           docker logout ghcr.io
           test "$(scripts/resolve-release-image.sh "$ref" linux/amd64 linux/arm64)" = "$RUNTIME_IMAGE"
           gh release create "$TAG" agent-runtime.json agent-runtime-mirror.env --target "$GITHUB_SHA" \

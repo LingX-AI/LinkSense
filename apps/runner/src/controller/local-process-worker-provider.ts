@@ -118,7 +118,7 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
   }
 
   async prepareHostDsh(): Promise<void> {
-    const script = fileURLToPath(new URL("../../../../scripts/dev-host.mjs", import.meta.url))
+    const script = fileURLToPath(new URL("../../../../scripts/dev/dev-host.mjs", import.meta.url))
     const env = Object.fromEntries([
       "PATH", "HOME", "USERPROFILE", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "TMPDIR",
       "APPDATA", "LOCALAPPDATA", "npm_execpath", "PNPM_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
