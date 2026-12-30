@@ -44,6 +44,7 @@ async function isolatedMigrationRuntime(): Promise<string> {
     ["apps/api/src/lib/crypto.ts", "apps/api/src/lib/crypto.ts"],
     ["packages/shared/src/connection-settings.ts", "packages/shared/src/connection-settings.ts"],
     ["packages/shared/src/connections.ts", "packages/shared/src/connections.ts"],
+    ["packages/shared/src/example-credentials.ts", "packages/shared/src/example-credentials.ts"],
   ]) {
     assert(source && destination);
     const target = join(migrationRuntime, destination);

@@ -185,6 +185,7 @@ services:
     image: ${LINKSENSE_MIGRATE_IMAGE:?release manifest did not provide LINKSENSE_MIGRATE_IMAGE}
     restart: "no"
     environment:
+      NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL}
       LINKSENSE_CREDENTIAL_MASTER_KEY: ${LINKSENSE_CREDENTIAL_MASTER_KEY}
       LINKSENSE_CREDENTIAL_KEY_ID: ${LINKSENSE_CREDENTIAL_KEY_ID}

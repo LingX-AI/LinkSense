@@ -7,6 +7,7 @@ import { assertProductionCredentials } from "../src/operations/production-creden
 import { testConfig } from "./test-config.js"
 
 const example = parseEnv(readFileSync(new URL("../../../.env.example", import.meta.url), "utf8"))
+const hostExample = parseEnv(readFileSync(new URL("../../../deploy/development/env.host.example", import.meta.url), "utf8"))
 const production = { NODE_ENV: "production" }
 const fresh = { isSystemInitialized: async () => false }
 const upgraded = { isSystemInitialized: async () => true }
@@ -32,11 +33,66 @@ describe("production startup credentials", () => {
   it("detects reused and URL-encoded example passwords on different hosts", async () => {
     const url = new URL(example.DATABASE_URL ?? "")
     url.hostname = "db.example.org"
-    url.password = "%"+url.password.charCodeAt(0).toString(16)+url.password.slice(1)
+    url.password = `%${url.password.charCodeAt(0).toString(16)}${url.password.slice(1)}`
     await expect(assertProductionCredentials(testConfig({ ...production, DATABASE_URL: url.href }), fresh))
       .rejects.toThrow("EXAMPLE_CREDENTIAL_DATABASE_URL")
     await expect(assertProductionCredentials(testConfig({ ...production, LINKSENSE_INITIALIZATION_TOKEN: example.LINKSENSE_JWT_SECRET }), fresh))
       .rejects.toThrow("EXAMPLE_CREDENTIAL_LINKSENSE_INITIALIZATION_TOKEN")
+  })
+
+  it("accepts a literal percent sign supported by the PostgreSQL driver on upgrade", async () => {
+    const url = new URL(testConfig().databaseUrl)
+    url.password = "fixture%value"
+    await expect(assertProductionCredentials(testConfig({ ...production, DATABASE_URL: url.href }), upgraded))
+      .resolves.toBeUndefined()
+  })
+
+  it("checks PGPASSWORD only when pg falls back to the environment", async () => {
+    vi.stubEnv("PGPASSWORD", example.POSTGRES_PASSWORD)
+    try {
+      const url = new URL(testConfig().databaseUrl)
+      await expect(assertProductionCredentials(testConfig(production), fresh)).resolves.toBeUndefined()
+      url.password = ""
+      const config = testConfig({ ...production, DATABASE_URL: url.href })
+      await expect(assertProductionCredentials(config, fresh)).rejects.toThrow("EXAMPLE_CREDENTIAL_PGPASSWORD")
+      const warn = vi.fn()
+      await assertProductionCredentials(config, upgraded, warn)
+      expect(warn).toHaveBeenCalledExactlyOnceWith(["PGPASSWORD"])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("allows the host template's database username as a MinIO account name", async () => {
+    const { username } = new URL(hostExample.DATABASE_URL ?? "")
+    await expect(assertProductionCredentials(testConfig({ ...production, MINIO_ACCESS_KEY: username }), fresh))
+      .resolves.toBeUndefined()
+  })
+
+  it("checks the effective PostgreSQL password for socket connections and query overrides", async () => {
+    const url = new URL(example.DATABASE_URL ?? "")
+    const socketUrl = `postgresql://user:${url.password}@/db?host=/tmp`
+    await expect(assertProductionCredentials(testConfig({ ...production, DATABASE_URL: socketUrl }), fresh))
+      .rejects.toThrow("EXAMPLE_CREDENTIAL_DATABASE_URL")
+    url.searchParams.set("password", "replacement")
+    await expect(assertProductionCredentials(testConfig({ ...production, DATABASE_URL: url.href }), fresh))
+      .resolves.toBeUndefined()
+    url.password = "replacement"
+    url.searchParams.set("password", example.POSTGRES_PASSWORD ?? "")
+    await expect(assertProductionCredentials(testConfig({ ...production, DATABASE_URL: url.href }), fresh))
+      .rejects.toThrow("EXAMPLE_CREDENTIAL_DATABASE_URL")
+  })
+
+  it.each([
+    "DATABASE_URL", "LINKSENSE_JWT_SECRET", "LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET",
+    "LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET", "LINKSENSE_CREDENTIAL_MASTER_KEY",
+    "LINKSENSE_RUNNER_SHARED_SECRET",
+  ])("checks the host development template's %s without interrupting upgrades", async (key) => {
+    const config = testConfig({ ...production, [key]: hostExample[key] })
+    await expect(assertProductionCredentials(config, fresh)).rejects.toThrow(`EXAMPLE_CREDENTIAL_${key}`)
+    const warn = vi.fn()
+    await assertProductionCredentials(config, upgraded, warn)
+    expect(warn).toHaveBeenCalledExactlyOnceWith([key])
   })
 
   it("preserves legacy encrypted data and warns with field names only", async () => {

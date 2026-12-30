@@ -25,3 +25,10 @@ const exampleCredentials = new Set([
 export function isExampleCredential(value: string | undefined): boolean {
   return !!value && exampleCredentials.has(hash("sha256", value.trim()))
 }
+
+export function isExamplePostgresPassword(value: string | undefined): boolean {
+  if (!value) return false
+  const digest = hash("sha256", value.trim())
+  // The host template reuses the product name as its DB password. Allow it as an account ID.
+  return exampleCredentials.has(digest) || digest === "503705919f21c88293504739d340f4a8035cc322b5e7cbdfc2cbb27021161a24"
+}

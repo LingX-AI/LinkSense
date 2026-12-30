@@ -6,6 +6,7 @@ import {
   connectionSettingsStorage,
 } from "../packages/shared/src/connection-settings.js";
 import { connectionProviderSchema } from "../packages/shared/src/connections.js";
+import { isExampleCredential } from "../packages/shared/src/example-credentials.js";
 import { initialSettings } from "./initial-settings.js";
 
 // Frozen pre-split format. This runs during deployment, never on an OAuth request.
@@ -15,10 +16,12 @@ const previousEnvelopeSchema = z.object({
   google: previousConfigurationSchema.optional(),
 });
 const encryptionSchema = z.strictObject({ masterKey: z.string().min(32), keyId: z.string().min(1) });
+export const exampleMasterKeyError = "EXAMPLE_CREDENTIAL_LINKSENSE_CREDENTIAL_MASTER_KEY";
 
 export async function upgradeConnectionSettings(
   prisma: PrismaClient,
   encryption: { masterKey: string; keyId: string },
+  nodeEnv = process.env.NODE_ENV,
 ): Promise<{ initialized: boolean; configuredProviders: number }> {
   const { masterKey, keyId } = encryptionSchema.parse(encryption);
   return prisma.$transaction(async (tx) => {
@@ -28,6 +31,10 @@ export async function upgradeConnectionSettings(
       where: { id: connectionSettingsStorage.id }, select: { settingsJson: true },
     });
     const json = jsonObject(row?.settingsJson);
+    // Even an empty envelope would bind a fresh database to the rejected key before API startup.
+    if (nodeEnv === "production" && json.system_initialized !== true && isExampleCredential(masterKey)) {
+      throw new Error(exampleMasterKeyError);
+    }
     const saved = json[connectionSettingsStorage.key];
     if (saved !== undefined) {
       const existing = connectionSettingsEnvelopeSchema.parse(decryptJson<unknown>(

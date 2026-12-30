@@ -1425,8 +1425,8 @@ test("development Web proxies browser OIDC callbacks to the API service", async 
   assert.match(viteConfig, /process\.env\.LINKSENSE_DEV_API_PROXY_TARGET/u);
 });
 
-test("migration startup uses the API credential key for default and explicit key IDs", async () => {
-  for (const keyId of ["", "test-rotated-key"]) {
+test("migration startup matches the API environment, credential key and key ID", async () => {
+  for (const [nodeEnv, keyId] of [["production", ""], ["development", "test-rotated-key"]]) {
     const { stdout } = await execFileAsync("docker", [
       "compose", "--env-file", environmentExamplePath,
       "-f", composePath, "config", "--format", "json",
@@ -1436,12 +1436,15 @@ test("migration startup uses the API credential key for default and explicit key
         ...process.env,
         LINKSENSE_CREDENTIAL_MASTER_KEY: "test-only-migration-master-key-00000000000",
         LINKSENSE_CREDENTIAL_KEY_ID: keyId,
+        NODE_ENV: nodeEnv,
       },
     });
     const { services } = JSON.parse(stdout);
     assert.equal(services.api.environment.LINKSENSE_CREDENTIAL_KEY_ID, keyId || "v1");
     assert.equal(services.migrate.environment.LINKSENSE_CREDENTIAL_KEY_ID, services.api.environment.LINKSENSE_CREDENTIAL_KEY_ID);
     assert.equal(services.migrate.environment.LINKSENSE_CREDENTIAL_MASTER_KEY, services.api.environment.LINKSENSE_CREDENTIAL_MASTER_KEY);
+    assert.equal(services.migrate.environment.NODE_ENV, nodeEnv);
+    assert.equal(services.api.environment.NODE_ENV, nodeEnv);
   }
 });
 
@@ -1463,11 +1466,12 @@ test("development applications are independently managed and promptly report fai
   const { stdout } = await execFileAsync("docker", [
     "compose", "--env-file", environmentExamplePath,
     "-f", composePath, "-f", developmentComposePath, "config", "--format", "json",
-  ], { maxBuffer: 4 * 1024 * 1024 });
+  ], { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, NODE_ENV: "production" } });
   const { services } = JSON.parse(stdout);
   assert.equal(services.api.environment.LINKSENSE_TELEMETRY_DISABLED, "true");
   assert.equal(services.api.environment.NODE_ENV, "development");
   assert.deepEqual(services.api.extra_hosts, ["host.docker.internal=host-gateway"]);
+  assert.equal(services.migrate.environment.NODE_ENV, "development");
   for (const service of ["api", "runner", "web", "docs"]) {
     assert.deepEqual(services[service].depends_on ?? {}, {}, service);
   }
