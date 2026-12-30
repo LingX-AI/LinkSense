@@ -424,7 +424,7 @@ export const zhCN = {
     personalizationDescription: "自定义指令与记忆",
     appearance: "外观",
     appearanceDescription: "界面主题与字号",
-    security: "安全",
+    security: "账号安全",
     securityDescription: "修改登录密码",
     credentials: "插件凭据",
     credentialsDescription: "管理个人插件凭据",
@@ -499,12 +499,10 @@ export const zhCN = {
       "此操作无法撤销。你的任务、自定义指令、插件和 Skill 将保留。",
     resettingMemories: "正在重置记忆…",
     memoriesReset: "记忆已重置",
-    privacyMasking: "隐私脱敏",
-    privacyMaskingDescription:
-      "在请求发送给模型渠道前，把密钥和敏感值替换为占位符，并在回复返回运行时前还原。",
-    privacyMaskingEnabled: "启用隐私脱敏",
-    privacyMaskingEnabledDescription:
-      "仅脱敏通过任务模型网关发送的文本。不保护自动标题、网页搜索、图片生成或知识库向量化的请求。任务历史与事件仍按原文保存。",
+    privacyMasking: "个人补充规则",
+    privacyMaskingDescription: "补充需要保护的内容。任务历史仍会保留原文。",
+    privacyMaskingEnabled: "应用个人补充规则",
+    privacyMaskingEnabledDescription: "此开关只影响你的补充规则，组织规则仍会生效。",
     privacyMaskingSecrets: "密钥与凭据",
     privacyMaskingSecretsDescription:
       "API Key、Token、私钥、密码，以及 Authorization 或 Cookie 请求头的值。",
@@ -518,26 +516,22 @@ export const zhCN = {
       "不区分大小写匹配，例如 nightjar、Nightjar 和 NIGHTJAR 视为同一个词。",
     privacyMaskingWholeWord: "仅匹配完整词",
     privacyMaskingWholeWordDescription: "不匹配更长单词或标识符中的一部分。",
-    privacyMaskingAllow: "允许原样发送的值",
-    privacyMaskingAllowDescription:
-      "每行填写一个值。只有检测到的值与某一项完全一致（包括大小写）时，才会原样发送。自定义词的大小写设置不影响此列表。",
+    privacyMaskingAllow: "个人规则例外",
+    privacyMaskingAllowDescription: "每行一个值，须完全一致，包括大小写。例外不适用于组织规则。",
     privacyMaskingAllowPlaceholder: "example@example.test",
-    privacyMaskingSaved: "隐私脱敏设置已保存。",
-    privacyMaskingSave: "保存隐私脱敏",
-    privacyMaskingBehaviorNote:
-      "模型看到的是占位符而不是原值。需要检查密钥本身的任务可能无法继续，可把该值加入允许列表。",
+    privacyMaskingSaved: "个人规则已保存。",
+    privacyMaskingSave: "保存个人规则",
+    privacyMaskingBehaviorNote: "脱敏会将原文替换为占位符，可能影响需要核对原值的任务。请勿在任务中粘贴真实凭据。",
     privacyMaskingPageDescription:
-      "选择哪些内容不发送给模型渠道，并先用示例文本测试规则。",
+      "在组织规则的基础上，补充需要脱敏或拦截的内容。保存前可用示例文本预览效果。",
     privacyMaskingWhatToMask: "脱敏范围",
     privacyMaskingTryIt: "试一试",
-    privacyMaskingTryItDescription:
-      "粘贴一段 Agent 可能发送的文本。这里会按真实请求的方式脱敏，且不会保存任何内容。",
+    privacyMaskingTryItDescription: "用示例文本预览组织规则和个人草稿。预览不调用 AI，也不会保存示例。",
     privacyMaskingTryItPlaceholder:
       "使用密钥 sk-proj-… 部署，然后调用预发环境 API",
     privacyMaskingTryItOutput: "草稿规则下的文本预览",
     privacyMaskingTryItEmpty: "这段文本中没有需要脱敏的内容。",
-    privacyMaskingTryItOffNote:
-      "隐私脱敏当前已关闭。此预览显示开启后会被替换的内容。",
+    privacyMaskingTryItOffNote: "个人规则已关闭。预览展示启用后的效果。",
     privacyMaskingKindPrivateKey: "私钥",
     privacyMaskingKindApiKey: "API Key",
     privacyMaskingKindToken: "Token",
@@ -548,18 +542,17 @@ export const zhCN = {
     privacyMaskingKindPhone: "电话号码",
     privacyMaskingKindIdCard: "身份证号",
     privacyMaskingKindBankCard: "银行卡号",
-    privacyMaskingActivity: "脱敏动态",
-    privacyMaskingActivityDescription:
-      "可查看最近 30 天的脱敏请求。记录替换类别、长度、位置和次数，不保存原值。",
+    privacyMaskingActivity: "保护记录",
+    privacyMaskingActivityDescription: "查看处理方式和发送状态。这里不保存命中的原文。",
     privacyMaskingSections: "配置与统计",
-    privacyMaskingSectionSettings: "配置",
-    privacyMaskingSectionActivity: "统计",
+    privacyMaskingSectionSettings: "个人规则",
+    privacyMaskingSectionActivity: "处理记录",
     privacyMaskingActivityPeriod: "统计周期",
     privacyMaskingActivity7Days: "7 天",
     privacyMaskingActivity30Days: "30 天",
     privacyMaskingActivityMasked: "处已脱敏",
     privacyMaskingActivityRequests: "次请求",
-    privacyMaskingActivityEmpty: "这段时间还没有需要脱敏的请求。",
+    privacyMaskingActivityEmpty: "这段时间没有处理记录。",
     privacyMaskingActivityLoadMore: "加载更多",
     privacyMaskingActivityHintLength: "{{length}} 字符",
     privacyMaskingActivityLocationPrompt: "提问",
@@ -5306,6 +5299,7 @@ export const zhCN = {
       timeout: localizedErrorMessage("WEB_SEARCH_TIMEOUT", "zh-CN"),
     },
     privacyMasking: {
+      blocked: localizedErrorMessage("DATA_PROTECTION_BLOCKED", "zh-CN"),
       unavailable: localizedErrorMessage(
         "PRIVACY_MASKING_SETTINGS_UNAVAILABLE",
         "zh-CN"

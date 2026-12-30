@@ -67,11 +67,12 @@ export function SettingsShell() {
     settingsReturnTo ? { settingsReturnTo } : undefined
 
   const filterItems = (items: SettingsNavigationItem[]) =>
-    items.filter((item) =>
-      `${t(item.labelKey)} ${t(item.descriptionKey)}`
+    items.filter((item) => {
+      const keywords = item.keywordsKey ? t(item.keywordsKey) : ""
+      return `${t(item.labelKey)} ${t(item.descriptionKey)} ${keywords}`
         .toLocaleLowerCase()
         .includes(normalizedSearch)
-    )
+    })
   const personalItems = useMemo(
     () => filterItems(personalSettingsItems),
     // Translation changes re-render the component through useTranslation.

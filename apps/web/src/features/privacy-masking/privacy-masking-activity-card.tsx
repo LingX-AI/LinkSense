@@ -76,7 +76,7 @@ export function PrivacyMaskingActivityCard() {
         {summary && (
           <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
             <div>
-              <div className="text-4xl font-extralight leading-none tracking-tight tabular-nums">
+              <div className="text-4xl leading-none font-extralight tracking-tight tabular-nums">
                 {numberFormat.format(summary.masked_count)}
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
@@ -84,7 +84,7 @@ export function PrivacyMaskingActivityCard() {
               </div>
             </div>
             <div>
-              <div className="text-lg font-light leading-tight tabular-nums">
+              <div className="text-lg leading-tight font-light tabular-nums">
                 {numberFormat.format(summary.request_count)}
               </div>
               <div className="text-xs text-muted-foreground">
@@ -122,8 +122,37 @@ export function PrivacyMaskingActivityCard() {
                     {formatWhen(record.created_at, i18n.language)}
                   </time>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-                    {record.model}
+                    {record.decision && record.decision.source !== "model"
+                      ? t(`sensitiveData.${record.decision.source}`)
+                      : record.model}
                   </span>
+                  {record.decision && (
+                    <span className="flex min-w-0 flex-wrap gap-x-2 text-xs">
+                      <span className="font-medium">
+                        {t(`sensitiveData.action_${record.decision.action}`)}
+                      </span>
+                      <span>
+                        {t(`sensitiveData.outcome_${record.decision.outcome}`)}
+                      </span>
+                      <span>
+                        {t("sensitiveData.version", {
+                          revision: record.decision.revision,
+                        })}
+                      </span>
+                      {record.decision.personal_revision !== undefined && (
+                        <span>
+                          {t("sensitiveData.personalVersion", {
+                            revision: record.decision.personal_revision,
+                          })}
+                        </span>
+                      )}
+                      {record.request_id && (
+                        <code className="break-all text-muted-foreground">
+                          {record.request_id}
+                        </code>
+                      )}
+                    </span>
+                  )}
                   <span className="flex flex-wrap gap-1">
                     {Object.entries(record.kinds)
                       .sort((left, right) => right[1] - left[1])
@@ -141,9 +170,12 @@ export function PrivacyMaskingActivityCard() {
                         </span>
                       ))}
                   </span>
-                  <span className="shrink-0 text-xs font-medium tabular-nums">
-                    ×{record.masked_count}
-                  </span>
+                  {record.masked_count > 0 && (
+                    <span className="shrink-0 text-xs font-medium tabular-nums">
+                      {numberFormat.format(record.masked_count)}{" "}
+                      {t("settings.privacyMaskingActivityMasked")}
+                    </span>
+                  )}
                 </>
               )
               return (
