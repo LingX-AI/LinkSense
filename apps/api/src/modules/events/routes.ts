@@ -291,6 +291,10 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       if (body.owner_id !== ownerId) {
         throw new AppError("FORBIDDEN")
       }
+      if (body.decision && (body.decision.source !== "model" || !body.conversation_id)) {
+        throw new AppError("VALIDATION_ERROR")
+      }
+      if (body.conversation_id) await services.conversations.assertOwner(ownerId, body.conversation_id)
       await services.privacyMaskingActivity.record(body)
       return reply.send(ok({ recorded: true }, request.id))
     })
