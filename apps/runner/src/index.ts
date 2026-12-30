@@ -9,6 +9,7 @@ import type { Logger } from "pino"
 import { createLogger } from "./lib/logger.js"
 
 import { aiHarnessKindSchema, linksenseRuntimeIdentity } from "@linksense/shared"
+import { isExampleCredential } from "@linksense/shared/example-credentials"
 
 import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
 import { dockerWorkerCodexBin } from "./agent-package-mount.js"
@@ -86,6 +87,10 @@ export function resolveNativeImageTemporaryRoots(
 
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const config = parseRunnerConfig(env)
+  // Only the API can check the installation state in the business database.
+  if (config.NODE_ENV === "production" && isExampleCredential(config.LINKSENSE_RUNNER_SHARED_SECRET)) {
+    createLogger("startup").warn("EXAMPLE_CREDENTIAL_LINKSENSE_RUNNER_SHARED_SECRET")
+  }
   if (config.LINKSENSE_RUNNER_MODE === "controller") {
     await startController(config)
     flushCompileCache()

@@ -7,6 +7,11 @@
   "main": "./dist/index.js",
   "types": "./src/index.ts",
   "exports": {
+    "./example-credentials": {
+      "types": "./src/example-credentials.ts",
+      "development": "./src/example-credentials.ts",
+      "import": "./dist/example-credentials.js"
+    },
     "./skill-manifest": {
       "types": "./src/skill-manifest.ts",
       "development": "./src/skill-manifest.ts",

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { parseEnv } from "node:util"
 import { expect, it, vi } from "vitest"
 
 const startup = vi.hoisted(() => {
@@ -13,6 +15,15 @@ const startup = vi.hoisted(() => {
     initialize: vi.fn(),
     listen: vi.fn(async () => undefined),
     verifyVersion: vi.fn(),
+    warn: vi.fn(),
+  }
+})
+
+vi.mock("../src/lib/logger.js", async (original) => {
+  const logger = await original<typeof import("../src/lib/logger.js")>()
+  return {
+    ...logger,
+    createLogger: (name: string) => name === "startup" ? { warn: startup.warn } : logger.createLogger(name),
   }
 })
 
@@ -22,7 +33,9 @@ vi.mock("../src/codex/runtime-version.js", () => ({
 
 vi.mock("../src/config.js", async (original) => ({
   ...await original<object>(),
-  parseRunnerConfig: () => ({
+  parseRunnerConfig: (env: NodeJS.ProcessEnv) => ({
+    NODE_ENV: "production",
+    LINKSENSE_RUNNER_SHARED_SECRET: env.LINKSENSE_RUNNER_SHARED_SECRET,
     LINKSENSE_RUNNER_MODE: "controller",
     LINKSENSE_WORKER_PROVIDER: "docker",
     CODEX_BIN: "codex",
@@ -57,7 +70,8 @@ it("overlaps controller module loading with the real worker initialization gate"
   const previous = new Set(signals.flatMap((signal) => process.listeners(signal)))
   vi.stubEnv("WORKFLOW_POSTGRES_URL", "postgresql://world.test/fixture")
   vi.stubEnv("CODEX_BIN", "codex")
-  const running = main({})
+  const example = parseEnv(readFileSync(new URL("../../../.env.example", import.meta.url), "utf8"))
+  const running = main({ LINKSENSE_RUNNER_SHARED_SECRET: example.LINKSENSE_RUNNER_SHARED_SECRET })
   void running.catch(() => undefined)
   try {
     await vi.waitFor(() => {
@@ -70,6 +84,7 @@ it("overlaps controller module loading with the real worker initialization gate"
     startup.initialized.resolve()
     await running
     expect(startup.listen).toHaveBeenCalledWith({ host: "127.0.0.1", port: 4010 })
+    expect(startup.warn.mock.calls).toEqual([["EXAMPLE_CREDENTIAL_LINKSENSE_RUNNER_SHARED_SECRET"]])
     expect(startup.verifyVersion).not.toHaveBeenCalled()
     expect(process.env.CODEX_BIN).toBe("/opt/linksense/agents/codex/bin/codex")
   } finally {
