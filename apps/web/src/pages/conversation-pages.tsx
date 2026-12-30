@@ -5847,6 +5847,7 @@ export function ConversationPage({
   const submitComposer = (input: string, continuationKey?: string) => {
     if (
       defaultAgentSelectionRequired ||
+      capabilitySelectionPending ||
       applicationSubmissionSending ||
       applicationInteractionBlocked
     )
@@ -7345,6 +7346,7 @@ export function ConversationPage({
           !displayGoal &&
           !displayGoalSynchronizing &&
           !attachmentOperationPending &&
+          !capabilitySelectionPending &&
           !sendMutation.isPending &&
           !sideChatReference &&
           attachments.length === 0 &&
