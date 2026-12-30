@@ -1,3 +1,5 @@
+import { defaultProtectionPolicy, defaultPrivacyMaskingSettings } from "@linksense/shared"
+import { createProtectedDisclosure } from "../src/modules/sensitive-data/outbound.js"
 import { describe, expect, it, vi } from "vitest"
 
 import type { SensitiveDataPreference, SensitiveDataRelayInput } from "@linksense/shared"
@@ -22,6 +24,7 @@ const personalPreference = {
 } satisfies SensitiveDataPreference
 const firstRequest = {
   kind: "inspect",
+  policy_revision: 1,
   conversation_id: conversationId,
   turn_id: firstTurn,
   execution_model: "external",
@@ -41,6 +44,226 @@ describe("sensitive data routing", () => {
       .toMatchObject({ action: "local", runtime: { model: "local-a" } })
     expect(check).not.toHaveBeenCalled()
     expect(preferences.getPersonalization).not.toHaveBeenCalled()
+  })
+
+  it("bypasses detection on ordinary tasks when globally off, and never forwards a pinned task", async () => {
+    const { service, settings, check, preferences } = fixture()
+    settings.enabled = false
+    const rules = { runtimeForUser: vi.fn().mockRejectedValue(new Error("offline")) }
+    expect(await service.runtimeForTask(ownerId, conversationId, rules)).toBeUndefined()
+    expect(await service.getUserSettings(ownerId)).toMatchObject({ enabled: false, local_models: [] })
+    expect(await service.getTaskStatus(ownerId, conversationId)).toEqual({ status: "idle", enabled: false })
+    expect(rules.runtimeForUser).not.toHaveBeenCalled()
+    expect(preferences.getPersonalization).not.toHaveBeenCalled()
+    settings.enabled = true
+    expect(await service.authorize(ownerId, { ...firstRequest, local_only: true })).toEqual({ action: "waiting" })
+    await service.chooseModel(ownerId, conversationId, { model_id: "local-a", turn_id: firstTurn, remember: false })
+    settings.enabled = false
+    expect(await service.runtimeForTask(ownerId, conversationId, rules)).toMatchObject({ pinned: true })
+    expect(rules.runtimeForUser).not.toHaveBeenCalled()
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it("uses the local detector alone without loading personal masking rules or issuing a placeholder key", async () => {
+    const { service, check, settings } = fixture(personalPreference)
+    settings.policy = { ...defaultProtectionPolicy, mode: "classifier", words: ["ordinary task"], word_action: "block" }
+    const rules = { runtimeForUser: vi.fn().mockRejectedValue(new Error("must not read rules")) }
+    expect(await service.runtimeForTask(ownerId, conversationId, rules)).toEqual({
+      organization: { mode: "classifier" }, revision: 0, policy_revision: 1,
+    })
+    expect(rules.runtimeForUser).not.toHaveBeenCalled()
+    expect((await service.getUserSettings(ownerId)).organization).toEqual({ mode: "classifier", outbound: "inspect" })
+    expect(await service.authorize(ownerId, firstRequest)).toEqual({ action: "forward" })
+    expect(check).toHaveBeenCalledWith(
+      expect.objectContaining({ personalPrompt: personalPreference.detection_prompt }), firstRequest.context, undefined,
+    )
+    check.mockResolvedValueOnce(false)
+    expect(await service.authorize(ownerId, { ...firstRequest, context: "sensitive" })).toEqual({ action: "waiting" })
+  })
+
+  it("runs local tasks without reading dormant rules or exposing them in the member summary", async () => {
+    const { service, check, settings } = fixture()
+    settings.local_model_ids = ["local-a"]
+    settings.policy = { ...defaultProtectionPolicy, mode: "local", words: ["ordinary task"], word_action: "block" }
+    const rules = { runtimeForUser: vi.fn().mockRejectedValue(new Error("must not read rules")) }
+    expect(await service.runtimeForTask(ownerId, conversationId, rules)).toEqual({
+      organization: { mode: "local" }, revision: 0, policy_revision: 1,
+    })
+    expect((await service.getUserSettings(ownerId)).organization).toEqual({
+      mode: "local", local_disclosure: { search: true, share: true },
+    })
+    expect(await service.authorize(ownerId, firstRequest)).toMatchObject({ action: "local", runtime: { model: "local-a" } })
+    settings.modelBindings["local-a"] = "changed"
+    expect(await service.authorize(ownerId, firstRequest)).toEqual({ action: "blocked" })
+    expect(check).not.toHaveBeenCalled()
+    expect(rules.runtimeForUser).not.toHaveBeenCalled()
+  })
+
+  it.each(["search", "share"] as const)("allows %s by default in local mode and respects independent restrictions on pinned tasks", async source => {
+    const { service, settings, check, prisma } = fixture()
+    settings.policy = { ...defaultProtectionPolicy, mode: "local", words: ["private fixture"], outbound: "deny" }
+    settings.local_model_ids = ["local-a"]
+    expect(await service.authorize(ownerId, firstRequest)).toMatchObject({ action: "local" })
+    const record = vi.fn()
+    const send = vi.fn(async () => "ok")
+    const content = vi.fn(() => ["private fixture"])
+    const runtimeForUser = vi.fn().mockRejectedValue(new Error("must not read rules"))
+    const disclose = createProtectedDisclosure(service, { runtimeForUser }, { record })
+    const input = { source, ownerId, conversationId, turnId: firstTurn, content }
+    expect(await disclose(input, send)).toBe("ok")
+    settings.policy.local_disclosure = { search: false, share: false }
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    settings.policy.local_disclosure = { search: source === "search", share: source === "share" }
+    expect((await service.getUserSettings(ownerId)).organization).toEqual({
+      mode: "local", local_disclosure: settings.policy.local_disclosure,
+    })
+    await expect(disclose({ ...input, source: source === "search" ? "share" : "search" }, send))
+      .rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(await disclose(input, send)).toBe("ok")
+    expect(record.mock.calls.at(-1)?.[0].decision).toEqual({ source, action: "forward", outcome: "accepted", revision: 1 })
+    expect(JSON.stringify(record.mock.calls)).not.toContain("private fixture")
+    prisma.conversation.findFirst.mockResolvedValueOnce(null)
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" })
+    vi.mocked(service.settings.read).mockResolvedValueOnce(settings).mockResolvedValueOnce({ ...settings, revision: 2 })
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(content).not.toHaveBeenCalled()
+    settings.policy.mode = "classifier"
+    settings.policy.outbound = "inspect"
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(check).not.toHaveBeenCalled()
+    expect(runtimeForUser).not.toHaveBeenCalled()
+  })
+
+  it("never reuses a turn approval for unreadable content in detector-only mode", async () => {
+    const { service, check, settings } = fixture()
+    settings.policy = { ...defaultProtectionPolicy, mode: "classifier" }
+    settings.inspection = "turn_start"
+    expect(await service.authorize(ownerId, firstRequest)).toEqual({ action: "forward" })
+    expect(await service.authorize(ownerId, { ...firstRequest, context: null })).toEqual({ action: "waiting" })
+    expect(check).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["search", "share"] as const)("requires positive local clearance for %s without running rules in detector-only mode", async source => {
+    const { service, settings, check } = fixture()
+    settings.policy = { ...defaultProtectionPolicy, mode: "classifier", words: ["example phrase"] }
+    const record = vi.fn()
+    const runtimeForUser = vi.fn().mockRejectedValue(new Error("must not read rules"))
+    const send = vi.fn(async () => "ok")
+    const disclose = createProtectedDisclosure(service, { runtimeForUser }, { record })
+    const input = { source, ownerId, conversationId, turnId: null, content: () => ["example phrase"] }
+    check.mockResolvedValueOnce(false)
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(await disclose(input, send)).toBe("ok")
+    expect(check).toHaveBeenCalledWith(expect.anything(), "example phrase", undefined)
+    expect(record.mock.calls[0]?.[0].decision).toEqual({ action: "blocked", outcome: "not_sent", revision: 1, source })
+    expect(JSON.stringify(record.mock.calls)).not.toContain("example phrase")
+    settings.policy.mode = "local"
+    settings.policy.local_disclosure = { search: false, share: false }
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(runtimeForUser).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it("pins an already trusted execution model when a mandatory local rule matches", async () => {
+    const { service, check, settings, preferences } = fixture()
+    expect(await service.authorize(ownerId, { ...firstRequest, execution_model: "local-b", local_only: true }))
+      .toMatchObject({ action: "local", runtime: { model: "local-b" } })
+    expect(await service.getTaskStatus(ownerId, conversationId)).toMatchObject({ status: "local", model: { id: "local-b" } })
+    settings.enabled = false
+    expect(await service.runtimeForTask(ownerId, conversationId, { runtimeForUser: vi.fn() })).toMatchObject({ pinned: true })
+    expect(check).not.toHaveBeenCalled()
+    expect(preferences.getPersonalization).not.toHaveBeenCalled()
+  })
+
+  it("reports expired choices and unavailable pinned models instead of an idle task", async () => {
+    const { service, settings } = fixture()
+    await service.authorize(ownerId, { ...firstRequest, local_only: true })
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 100_000)
+    try {
+      expect(await service.getTaskStatus(ownerId, conversationId)).toEqual({ status: "blocked", reason: "expired" })
+    } finally {
+      clock.mockRestore()
+    }
+    await service.chooseModel(ownerId, conversationId, { model_id: "local-a", turn_id: firstTurn, remember: false })
+    settings.modelBindings["local-a"] = "changed"
+    expect(await service.getTaskStatus(ownerId, conversationId)).toEqual({ status: "blocked", reason: "unavailable" })
+  })
+
+  it("rejects an outdated local selection after a policy change", async () => {
+    const { service, settings } = fixture()
+    await service.authorize(ownerId, { ...firstRequest, local_only: true })
+    await service.chooseModel(ownerId, conversationId, { model_id: "local-a", turn_id: firstTurn, remember: false })
+    settings.revision += 1
+    expect(await service.authorize(ownerId, {
+      kind: "selection", conversation_id: conversationId, turn_id: firstTurn,
+      execution_model: "external", policy_revision: settings.revision - 1,
+    })).toEqual({ action: "blocked" })
+  })
+
+  it("checks mandatory hits before reusing a semantic approval and rejects obsolete policy versions", async () => {
+    const { service, settings, check } = fixture()
+    settings.inspection = "turn_start"
+    await service.authorize(ownerId, firstRequest)
+    expect(await service.authorize(ownerId, { ...firstRequest, policy_revision: 0 })).toEqual({ action: "blocked" })
+    expect(await service.authorize(ownerId, { ...firstRequest, local_only: true })).toEqual({ action: "waiting" })
+    expect(check).toHaveBeenCalledTimes(1)
+  })
+
+  it("rechecks new tool results despite a turn approval and never sends local-only matches to AI", async () => {
+    const { service, settings, check } = fixture()
+    settings.inspection = "turn_start"
+    await service.authorize(ownerId, firstRequest)
+    check.mockResolvedValueOnce(false)
+    expect(await service.authorize(ownerId, { ...firstRequest, tool_output: true, context: "confidential quote" }))
+      .toEqual({ action: "waiting" })
+    expect(check).toHaveBeenCalledTimes(2)
+  })
+
+  it("evaluates rules without an AI endpoint, enforces local-only mode and exposes only a policy summary", async () => {
+    const { service, settings, check } = fixture()
+    settings.decision_endpoint = null
+    settings.decision_model_id = null
+    settings.policy = { ...defaultProtectionPolicy, mode: "rules", words: ["private fixture"] }
+    const summary = await service.getUserSettings(ownerId)
+    expect(summary.organization).toMatchObject({ mode: "rules", word_count: 1 })
+    expect(JSON.stringify(summary)).not.toContain("private fixture")
+    expect(await service.authorize(ownerId, { ...firstRequest, context: null })).toEqual({ action: "forward" })
+    settings.policy.mode = "local"
+    expect(await service.authorize(ownerId, firstRequest)).toEqual({ action: "waiting" })
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it.each(["search", "share"] as const)("protects the actual %s payload and records only metadata", async source => {
+    const { service, settings, check } = fixture()
+    const record = vi.fn()
+    const send = vi.fn(async () => "ok")
+    const content = vi.fn(() => ["private fixture"])
+    const runtimeForUser = vi.fn(async () => ({
+      ...defaultPrivacyMaskingSettings, revision: 1, placeholder_key: "a".repeat(64),
+      organization: settings.policy,
+    }))
+    const disclose = createProtectedDisclosure(service, { runtimeForUser }, { record })
+    const input = { source, ownerId, conversationId, turnId: null, content }
+    settings.enabled = false
+    expect(await disclose(input, send)).toBe("ok")
+    expect(runtimeForUser).not.toHaveBeenCalled()
+    expect(content).not.toHaveBeenCalled()
+    expect(record).not.toHaveBeenCalled()
+    settings.enabled = true
+    settings.policy = { ...defaultProtectionPolicy, words: ["private fixture"] }
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(check).not.toHaveBeenCalled()
+    expect(record.mock.calls[0]?.[0].decision).toMatchObject({ action: "blocked", outcome: "not_sent", source })
+    expect(JSON.stringify(record.mock.calls)).not.toContain("private fixture")
+    content.mockReturnValue(["public text"])
+    check.mockResolvedValueOnce(false)
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(await disclose(input, send)).toBe("ok")
+    settings.policy.outbound = "deny"
+    await expect(disclose(input, send)).rejects.toMatchObject({ code: "DATA_PROTECTION_BLOCKED" })
+    expect(send).toHaveBeenCalledTimes(2)
   })
 
   it("checks the first model request of each turn and reuses only that turn's approval", async () => {

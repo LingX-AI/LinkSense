@@ -1,9 +1,12 @@
 import {
   defaultPrivacyMaskingSettings,
+  defaultProtectionPolicy,
   privacyMaskingPreviewResponseSchema,
   privacyMaskingRuntimeSchema,
   privacyMaskingSettingsSchema,
   updatePrivacyMaskingSettingsSchema,
+  usesRuleEngine,
+  type ProtectionPolicy,
   type PrivacyMaskingPreviewRequest,
   type PrivacyMaskingPreviewResponse,
   type PrivacyMaskingRuntime,
@@ -21,6 +24,7 @@ import type { AppConfig } from "../../config.js";
 import type { PrismaClient } from "../../generated/prisma/client.js";
 import { decryptJson, encryptJson, hmacSha256 } from "../../lib/crypto.js";
 import { AppError } from "../../lib/errors.js";
+import type { SensitiveDataSettingsService } from "../sensitive-data/settings.js";
 import type { AuditContext } from "../audit/service.js";
 
 const SETTINGS_CONTEXT = "linksense:user-privacy-masking:v1";
@@ -38,7 +42,7 @@ function cloneSettings(
   };
 }
 
-function throwPrivacyMaskingRuleError(error: unknown): never {
+export function throwPrivacyMaskingRuleError(error: unknown): never {
   if (error instanceof InvalidPrivacyMaskingRegex) {
     throw new AppError("VALIDATION_ERROR", { privacy_masking_rule_id: error.ruleId });
   }
@@ -85,6 +89,7 @@ export class PrivacyMaskingSettingsService {
       AppConfig,
       "credentialMasterKey" | "credentialKeyId"
     >,
+    private readonly organizationSettings?: Pick<SensitiveDataSettingsService, "read">,
   ) {}
 
   async getForUser(userId: string): Promise<PrivacyMaskingSettingsResponse> {
@@ -175,15 +180,24 @@ export class PrivacyMaskingSettingsService {
    */
   async runtimeForUser(
     userId: string,
+    organization?: ProtectionPolicy,
+    policyRevision?: number,
   ): Promise<PrivacyMaskingRuntime | undefined> {
+    if (organization && !usesRuleEngine(organization.mode)) return undefined;
     const stored = await this.readForUser(userId);
-    if (!stored.settings.enabled) return undefined;
-    return this.toRuntime(userId, stored.revision, stored.settings);
+    if (!stored.settings.enabled && !organization) return undefined;
+    const personal = stored.settings.enabled
+      ? stored.settings
+      : { ...defaultPrivacyMaskingSettings, secrets: false };
+    return {
+      ...this.toRuntime(userId, stored.revision, personal),
+      ...(organization && { organization, policy_revision: policyRevision }),
+    };
   }
 
   /**
    * The settings page's try-it: the text masked with the saved settings or
-   * the unsaved draft. The preview runs while masking is off, so a user can
+   * the unsaved draft. With organization protection on, a user can
    * check the rules before enabling them, and it uses the user's own
    * placeholder key so the placeholders match what a turn would send.
    * Nothing here is stored.
@@ -192,19 +206,25 @@ export class PrivacyMaskingSettingsService {
     userId: string,
     input: PrivacyMaskingPreviewRequest,
   ): Promise<PrivacyMaskingPreviewResponse> {
+    const policy = await this.organizationSettings?.read();
+    if (policy && (!policy.enabled || !usesRuleEngine(policy.policy?.mode ?? defaultProtectionPolicy.mode))) {
+      throw new AppError("CONFLICT");
+    }
+    const organization = policy ? policy.policy ?? defaultProtectionPolicy : undefined;
     const settings =
       input.settings ?? (await this.readForUser(userId)).settings;
     try {
-      const masker = new PrivacyMasker(this.toRuntime(userId, 0, settings));
+      const masker = new PrivacyMasker({ ...this.toRuntime(userId, 0, settings), organization });
       const masked = masker.maskText(input.text);
       const blocked = masked.hits.some((hit) => hit.action === "block");
       const hits = new Map<string, PrivacyMaskingPreviewResponse["hits"][number]>();
       for (const { placeholder, kind, action, rule_ids, related_kinds } of masked.hits) {
+        const personalRules = rule_ids?.filter(id => settings.custom_rules?.some(rule => rule.id === id));
         const hit = {
           placeholder,
           kind,
           action,
-          ...(rule_ids ? { rule_ids } : {}),
+          ...(personalRules?.length ? { rule_ids: personalRules } : {}),
           ...(related_kinds ? { related_kinds } : {}),
         };
         hits.set(JSON.stringify(hit), hit);

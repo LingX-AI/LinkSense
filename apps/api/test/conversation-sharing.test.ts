@@ -10,6 +10,81 @@ const TURN_ID = "40000000-0000-4000-8000-000000000001";
 const MESSAGE_ID = "50000000-0000-4000-8000-000000000001";
 
 describe("ConversationShareService", () => {
+  it("projects a bounded owner page with no stored content", async () => {
+    const $queryRaw = vi.fn(async () => Array.from({ length: 21 }, () => ({
+      id: SHARE_ID, created_at: shareRow().createdAt, expires_at: null, content: "confidential",
+    })))
+    const service = new ConversationShareService({ $queryRaw } as never, { get: vi.fn() }, (_input, send) => send())
+    const page = await service.list(OWNER_ID, CONVERSATION_ID, 20)
+    expect($queryRaw).toHaveBeenCalledWith(expect.anything(), OWNER_ID, CONVERSATION_ID, expect.any(String), 20)
+    expect(page.has_more).toBe(true)
+    expect(page.links).toHaveLength(20)
+    expect(JSON.stringify(page)).not.toContain("confidential")
+  })
+
+  it("enforces an optional lifetime and owner revocation without deleting historical content", async () => {
+    const original = conversationDetail()
+    const row = { ...shareRow(), snapshotJson: {} as Record<string, unknown> }
+    const prisma = {
+      conversationShare: {
+        create: vi.fn(async ({ data }: { data: { snapshotJson: Record<string, unknown> } }) => {
+          row.snapshotJson = data.snapshotJson
+          return row
+        }),
+        findUnique: vi.fn(async () => row),
+        findFirst: vi.fn(async ({ where }: { where: typeof row }) =>
+          where.ownerId === row.ownerId && where.conversationId === row.conversationId && where.id === row.id ? row : null),
+        update: vi.fn(async ({ data }: { data: { snapshotJson: Record<string, unknown> } }) => {
+          row.snapshotJson = data.snapshotJson
+        }),
+      },
+      auditLog: { create: vi.fn() },
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+    }
+    const service = new ConversationShareService(prisma as never, { get: async () => original }, (_input, send) => send())
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date("2026-09-03T04:00:00.000Z"))
+      const input = conversationShareCreateSchema.parse({ snapshot: original, expires_in_days: 1 })
+      expect((await service.create(OWNER_ID, CONVERSATION_ID, input)).expires_at).toBe("2026-09-04T04:00:00.000Z")
+      expect((await service.get(SHARE_ID)).snapshot).toEqual(input.snapshot)
+      vi.advanceTimersByTime(86_400_000)
+      await expect(service.get(SHARE_ID)).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" })
+      row.snapshotJson = original
+      await expect(service.revoke(TURN_ID, CONVERSATION_ID, SHARE_ID)).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" })
+      expect(prisma.conversationShare.update).not.toHaveBeenCalled()
+      expect(await service.get(SHARE_ID)).toHaveProperty("id", SHARE_ID)
+      await service.revoke(OWNER_ID, CONVERSATION_ID, SHARE_ID)
+      await service.revoke(OWNER_ID, CONVERSATION_ID, SHARE_ID)
+      expect(prisma.auditLog.create).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(prisma.auditLog.create.mock.calls)).not.toContain(SHARE_ID)
+      expect(row.snapshotJson.messages).toEqual(original.messages)
+      await expect(service.get(SHARE_ID)).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("inspects the frozen title, message and filename before publishing the share", async () => {
+    const input = conversationShareCreateSchema.parse({ snapshot: conversationDetail() });
+    input.snapshot.conversation.title = "Private quote";
+    input.snapshot.conversation.updated_at = "Private metadata";
+    const create = vi.fn();
+    const service = new ConversationShareService(
+      { conversationShare: { create } } as never,
+      { get: vi.fn(async () => conversationDetail()) },
+      async (check) => {
+        expect(check.content()).toEqual(expect.arrayContaining([
+          "Private quote", "Private metadata", ...input.snapshot.messages.map(m => m.content_text),
+          ...input.snapshot.files.map(f => f.filename),
+        ]));
+        throw new Error("blocked");
+      },
+    );
+    await expect(service.create(OWNER_ID, CONVERSATION_ID, input)).rejects.toThrow("blocked");
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("serves readable descriptions without resource bindings from stored rich snapshots", async () => {
     const fileId = "60000000-0000-4000-8000-000000000042";
     const source = conversationDetail();
@@ -24,6 +99,7 @@ describe("ConversationShareService", () => {
     const service = new ConversationShareService(
       { conversationShare: { findUnique: vi.fn(async () => ({ ...shareRow(), snapshotJson: source })) } } as never,
       { get: vi.fn() },
+      (_input, send) => send(),
     );
     const saved = await service.get(SHARE_ID);
     const answer = saved.snapshot.messages.find((item) => item.id === message.id);
@@ -75,6 +151,7 @@ describe("ConversationShareService", () => {
     const service = new ConversationShareService(
       { conversationShare: { create } } as never,
       { get: vi.fn(async () => source) },
+      (_input, send) => send(),
     );
 
     await expect(
@@ -114,6 +191,7 @@ describe("ConversationShareService", () => {
     const service = new ConversationShareService(
       { conversationShare: { create } } as never,
       { get: vi.fn(async () => source) },
+      (_input, send) => send(),
     );
 
     await expect(
@@ -162,6 +240,7 @@ describe("ConversationShareService", () => {
         },
       } as never,
       reader,
+      (_input, send) => send(),
     );
 
     source.messages.push({
@@ -215,6 +294,7 @@ describe("ConversationShareService", () => {
       const service = new ConversationShareService(
         { conversationShare: { create } } as never,
         { get: vi.fn(async () => conversationDetail()) },
+        (_input, send) => send(),
       );
       await expect(
         service.create(OWNER_ID, CONVERSATION_ID, input),
@@ -237,6 +317,7 @@ describe("ConversationShareService", () => {
     const service = new ConversationShareService(
       { conversationShare: { create } } as never,
       { get: vi.fn(async () => source) },
+      (_input, send) => send(),
     );
 
     await expect(
@@ -250,6 +331,7 @@ describe("ConversationShareService", () => {
     const service = new ConversationShareService(
       { conversationShare: { create } } as never,
       { get: vi.fn().mockRejectedValue(new Error("access denied")) },
+      (_input, send) => send(),
     );
     await expect(
       service.create(
@@ -272,6 +354,7 @@ describe("ConversationShareService", () => {
     const service = new ConversationShareService(
       { conversationShare: { create } } as never,
       reader,
+      (_input, send) => send(),
     );
 
     const result = await service.create(
@@ -327,6 +410,7 @@ describe("ConversationShareService", () => {
         },
       } as never,
       reader,
+      (_input, send) => send(),
     );
 
     const result = await service.get(SHARE_ID);
@@ -341,6 +425,7 @@ describe("ConversationShareService", () => {
         conversationShare: { findUnique: vi.fn(async () => null) },
       } as never,
       { get: vi.fn() },
+      (_input, send) => send(),
     );
 
     await expect(service.get(SHARE_ID)).rejects.toMatchObject({
