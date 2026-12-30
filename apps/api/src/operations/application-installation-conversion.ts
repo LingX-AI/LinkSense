@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { applicationVersionNumberSchema, interactiveApplicationManifestSchema } from "@linksense/shared";
-import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
+import { Prisma, type Application, type Conversation, type PrismaClient } from "../generated/prisma/client.js";
 import { ApplicationPublicationService } from "../modules/applications/publication-service.js";
 import { interactiveApplicationBaseInstructions, interactiveApplicationRuntimeInstructions } from "../modules/applications/service.js";
-
-export const installationMigrationName = "20260918130000_application_runtime_installations";
+import { installationMigration, pendingApplicationOwners, predatesInstallationMigration } from "./runtime-layout-readiness.js";
 
 /** Offline, resumable upgrade of live legacy configurations. Existing distribution
  * pointers and admitted turn history are never advanced by this operation. */
@@ -13,15 +12,21 @@ export async function convertApplicationInstallations(input: {
 }): Promise<{ owners: number; consumers: number; debug: number; applied: boolean }> {
   const { prisma } = input;
   if (await prisma.conversationTurn.count({ where: { status: "running" } }) || await prisma.conversationTurnStartIntent.count()) throw new Error("MIGRATION_ACTIVE_TASKS");
-  const [migration] = await prisma.$queryRaw<Array<{ finished_at: Date }>>(Prisma.sql`SELECT finished_at FROM _prisma_migrations WHERE migration_name = ${installationMigrationName} AND finished_at IS NOT NULL AND rolled_back_at IS NULL`);
+  const [migration] = await prisma.$queryRaw<unknown[]>(installationMigration);
   if (!migration) throw new Error("MIGRATION_SCHEMA_REQUIRED");
-  const cutoff = migration.finished_at;
-  const applications = await prisma.application.findMany({ where: { createdAt: { lte: cutoff }, status: { not: "deleted" }, }, orderBy: { id: "asc" } });
+  const applications = await prisma.$queryRaw<Array<Pick<Application,
+    "id" | "ownerId" | "developmentOnly" | "interactivePackageId" | "instructions" | "usageInstructions" |
+    "name" | "description" | "iconPreset" | "iconObjectKey"
+  >>>(Prisma.sql`
+    SELECT a.id, a.owner_id AS "ownerId", a.development_only AS "developmentOnly",
+      a.interactive_package_id AS "interactivePackageId", a.instructions, a.usage_instructions AS "usageInstructions",
+      a.name, a.description, a.icon_preset AS "iconPreset", a.icon_object_key AS "iconObjectKey"
+    ${pendingApplicationOwners}
+    ORDER BY a.id
+  `);
   const publications = new ApplicationPublicationService(prisma, input.capabilityRoot);
   let owners = 0, consumers = 0, debug = 0;
   for (const application of applications) {
-    const selected = await prisma.applicationRuntimeInstallation.findUnique({ where: { ownerId_applicationId: { ownerId: application.ownerId, applicationId: application.id } } });
-    if (selected && selected.updatedAt >= cutoff) continue;
     const [test] = application.developmentOnly ? await prisma.$queryRaw<Array<{ interactiveApplicationPackageId: string | null }>>(Prisma.sql`
       SELECT c.interactive_application_package_id AS "interactiveApplicationPackageId" FROM conversations c
       WHERE c.application_id = ${application.id}::uuid AND c.owner_id = ${application.ownerId}::uuid
@@ -57,31 +62,41 @@ export async function convertApplicationInstallations(input: {
         mcpServerIds: (await prisma.applicationMcpServer.findMany({ where: { applicationId: application.id }, orderBy: { selectionOrder: "asc" } })).map(item => item.mcpServerId),
       } } : {}),
       complete: async (tx, version) => {
-        await tx.applicationRuntimeInstallation.upsert({
-          where: { ownerId_applicationId: { ownerId: application.ownerId, applicationId: application.id } },
-          create: { ownerId: application.ownerId, applicationId: application.id, versionId: version.id, channel: "direct" },
-          update: { versionId: version.id },
-        });
+        // Use the same database clock as the migration marker, even outside UTC.
+        await tx.$executeRaw`INSERT INTO application_runtime_installations (owner_id, application_id, version_id, channel)
+          VALUES (${application.ownerId}::uuid, ${application.id}::uuid, ${version.id}::uuid, 'direct')
+          ON CONFLICT (owner_id, application_id) DO UPDATE SET version_id = EXCLUDED.version_id, updated_at = CURRENT_TIMESTAMP`;
       },
     });
   }
   // Existing service users with no admitted snapshot used the shared version.
   // Only pre-upgrade tasks qualify; opening a new card never creates an install.
-  const tasks = await prisma.conversation.findMany({ where: { createdAt: { lte: cutoff }, applicationId: { in: applications.filter(item => !item.developmentOnly).map(item => item.id) } }, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], distinct: ["ownerId", "applicationId"] });
+  const tasks = await prisma.$queryRaw<Array<Pick<Conversation, "ownerId" | "applicationChannel" | "applicationVersionId"> & {
+    applicationId: string; applicationOwnerId: string; publishedVersionId: string | null; ownerVersionId: string | null;
+  }>>(Prisma.sql`
+    SELECT DISTINCT ON (c.owner_id, c.application_id)
+      c.owner_id AS "ownerId", c.application_id AS "applicationId", c.application_channel AS "applicationChannel",
+      c.application_version_id AS "applicationVersionId", a.owner_id AS "applicationOwnerId",
+      a.published_version_id AS "publishedVersionId", owner_install.version_id AS "ownerVersionId"
+    FROM conversations c JOIN applications a ON a.id = c.application_id CROSS JOIN (${installationMigration}) m
+    LEFT JOIN application_runtime_installations owner_install ON owner_install.owner_id = a.owner_id AND owner_install.application_id = a.id
+    WHERE a.status <> 'deleted' AND NOT a.development_only
+      AND ${predatesInstallationMigration(Prisma.sql`a.created_at`)}
+      AND ${predatesInstallationMigration(Prisma.sql`c.created_at`)}
+      AND NOT EXISTS (SELECT 1 FROM application_runtime_installations i WHERE i.owner_id = c.owner_id AND i.application_id = c.application_id)
+    ORDER BY c.owner_id, c.application_id, c.updated_at DESC, c.id
+  `);
   for (const task of tasks) {
-    if (!task.applicationId || await prisma.applicationRuntimeInstallation.findUnique({ where: { ownerId_applicationId: { ownerId: task.ownerId, applicationId: task.applicationId } } })) continue;
-    const app = applications.find(item => item.id === task.applicationId)!;
-    const center = task.applicationChannel === "center" ? await prisma.applicationRelease.findFirst({ where: { applicationId: app.id, status: "approved" }, orderBy: { reviewedAt: "desc" } }) : null;
+    const center = task.applicationChannel === "center" ? await prisma.applicationRelease.findFirst({ where: { applicationId: task.applicationId, status: "approved" }, orderBy: { reviewedAt: "desc" } }) : null;
     // Before snapshots existed, admitted service tasks read the creator's live
     // configuration. Preserve that upgrade-time configuration; execution still
     // rechecks grants, listing status and external-session authorization.
-    const ownerSelection = await prisma.applicationRuntimeInstallation.findUnique({ where: { ownerId_applicationId: { ownerId: app.ownerId, applicationId: app.id } } });
-    const versionId = task.applicationVersionId ?? center?.versionId ?? app.publishedVersionId ?? ownerSelection?.versionId;
-    if (!versionId && !input.apply) { if (task.ownerId !== app.ownerId) consumers++; continue; }
+    const versionId = task.applicationVersionId ?? center?.versionId ?? task.publishedVersionId ?? task.ownerVersionId;
+    if (!versionId && !input.apply) { if (task.ownerId !== task.applicationOwnerId) consumers++; continue; }
     if (!versionId) throw new Error("MIGRATION_APPLICATION_VERSION_UNRESOLVED");
-    await publications.readVersion(app.id, versionId);
+    await publications.readVersion(task.applicationId, versionId);
     consumers++;
-    if (input.apply) await prisma.applicationRuntimeInstallation.create({ data: { ownerId: task.ownerId, applicationId: app.id, versionId, channel: task.applicationChannel ?? "direct" } });
+    if (input.apply) await prisma.applicationRuntimeInstallation.create({ data: { ownerId: task.ownerId, applicationId: task.applicationId, versionId, channel: task.applicationChannel ?? "direct" } });
   }
   return { owners, consumers, debug, applied: input.apply };
 }
