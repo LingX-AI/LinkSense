@@ -221,6 +221,8 @@ export type RunnerStartInput = {
   conversationId: string;
   projectionTurnId: string;
   harness?: AiHarnessKind;
+  capabilityCatalog?: true;
+  applicationScoped?: true;
   appServerProcessLimit: number;
   operationKind?: "turn" | "compact";
   eventProjectionTurnId?: string;

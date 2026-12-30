@@ -314,6 +314,8 @@ export class HarnessSessionBindingService {
     const current = await this.loadRecoveryState(input);
     if (
       current.revision !== original.revision ||
+      current.state.taskKind !== original.state.taskKind ||
+      current.state.collaborationMode !== original.state.collaborationMode ||
       current.conversation.applicationVersionId !== original.conversation.applicationVersionId ||
       current.conversation.applicationChannel !== original.conversation.applicationChannel ||
       current.conversation.interactiveApplicationPackageId !== original.conversation.interactiveApplicationPackageId ||
@@ -353,6 +355,7 @@ export class HarnessSessionBindingService {
       }
 
       const stateFields = {
+        taskKind: true, collaborationMode: true,
         model: true, reasoningEffort: true, capabilityGeneration: true,
         capabilitiesJson: true, mcpGeneration: true, mcpServersJson: true,
       } as const;
@@ -400,10 +403,10 @@ export class HarnessSessionBindingService {
       ) {
         throw new AppError("CONFLICT");
       }
-      const { model, reasoningEffort, capabilityGeneration, capabilitiesJson, mcpGeneration, mcpServersJson } = state;
+      const { taskKind, collaborationMode, model, reasoningEffort, capabilityGeneration, capabilitiesJson, mcpGeneration, mcpServersJson } = state;
       return {
         conversation,
-        state: { model, reasoningEffort, capabilityGeneration, capabilitiesJson, mcpGeneration, mcpServersJson },
+        state: { taskKind, collaborationMode, model, reasoningEffort, capabilityGeneration, capabilitiesJson, mcpGeneration, mcpServersJson },
         scope,
         revision: binding.revision,
       };

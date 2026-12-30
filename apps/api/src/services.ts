@@ -1479,6 +1479,9 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
           select: {
             id: true,
             ownerId: true,
+            name: true,
+            type: true,
+            updatedAt: true,
             sourceType: true,
             marketplaceListingId: true,
             marketplaceReleaseId: true,
@@ -1508,6 +1511,12 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
           return (
             !active ||
             active.ownerId !== (capability.sourceOwnerId ?? input.userId) ||
+            // Personal snapshots identify a live package. Published applications
+            // instead pin their own copy, checked against the installed version.
+            (!input.applicationId && (
+              active.ownerId !== input.userId || active.name !== capability.name ||
+              active.type !== capability.type || active.updatedAt.toISOString() !== capability.revision
+            )) ||
             disabledIds.has(capability.id)
           );
         })
@@ -1677,15 +1686,12 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
       )) throw new AppError("CAPABILITY_NOT_FOUND");
     }
     const environment: Record<string, string> = {};
-    const applicationIdentity = input.applicationId
+    // All isolated application types use the publisher's bindings at admission.
+    // Recovery must use that same principal, including for interactive apps.
+    const applicationOwnerId = input.applicationId
       ? await this.#resolveApplicationOwnerId(input.applicationId)
       : null;
-    const applicationOwnerId = applicationIdentity?.ownerId ?? null;
-    const applicationUsesOwnerResources =
-      applicationIdentity !== null && applicationIdentity.kind !== "interactive";
-    const credentialOwnerId = applicationUsesOwnerResources
-      ? applicationOwnerId!
-      : input.userId;
+    const credentialOwnerId = applicationOwnerId ?? input.userId;
     const credentialRequests = input.capabilities.filter(capability => capability.type !== "skill" && Object.keys(capability.credentialEnvironment ?? {}).length > 0).map(capability => ({
       capabilityId: capability.id,
       requiredEnvironmentKeys: Object.keys(capability.credentialEnvironment ?? {}).sort(),
@@ -1742,8 +1748,7 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
       }
     }
     let mcp: { environment: Record<string, string> };
-    if (input.applicationId && applicationUsesOwnerResources) {
-      if (applicationOwnerId === null) throw new AppError("INTERNAL_ERROR");
+    if (input.applicationId && applicationOwnerId) {
       mcp = await this.#resolveApplicationMcpRecovery({
         applicationId: input.applicationId,
         applicationOwnerId,
@@ -1784,10 +1789,10 @@ export class DatabaseConversationPreflight implements ConversationPreflight {
   async #resolveApplicationOwnerId(applicationId: string) {
     const application = await this.prisma.application.findUnique({
       where: { id: applicationId },
-      select: { ownerId: true, kind: true },
+      select: { ownerId: true },
     });
     if (!application) throw new AppError("APPLICATION_NOT_FOUND");
-    return application;
+    return application.ownerId;
   }
 
   async commitCredentialUsage(

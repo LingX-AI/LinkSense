@@ -430,6 +430,9 @@ describe("DatabaseConversationPreflight credential isolation", () => {
     const root = await capabilityRoot();
     const prisma = {
       ...prismaFixture([]),
+      application: {
+        findUnique: vi.fn(async () => ({ ownerId: APPLICATION_OWNER_ID, kind: "interactive" })),
+      },
       applicationExternalSession: {
         findUnique: vi.fn(
           async ({ where }: { where: { runtimePrincipalId: string } }) => {
@@ -507,6 +510,15 @@ describe("DatabaseConversationPreflight credential isolation", () => {
       [APPLICATION_MCP_SERVER_ID],
       [],
     );
+    mcpServers.resolveApplicationRecovery.mockResolvedValueOnce({ environment: {} });
+    await preflight.resolveStartIntentRecovery({
+      userId: USER_ID, conversationId: TASK_ID, applicationId: APPLICATION_ID,
+      capabilities: [], mcpServers: [],
+    });
+    expect(mcpServers.resolveApplicationRecovery).toHaveBeenCalledWith(
+      APPLICATION_OWNER_ID, [], [], [{ headerName: "X-Session-Id", value: "business-session-a" }],
+    );
+    expect(mcpServers.resolveRecovery).not.toHaveBeenCalled();
   });
 
   it("injects the application owner's plugin credential for a recipient", async () => {
@@ -1383,6 +1395,23 @@ describe("DatabaseConversationPreflight credential isolation", () => {
       ),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(action).not.toHaveBeenCalled();
+  });
+
+  it("refuses a personal recovery after a package was updated or replaced", async () => {
+    const root = await capabilityRoot();
+    const plugin = capability(PRIMARY_PLUGIN_ID, join(root, "primary"), true);
+    const preflight = new DatabaseConversationPreflight(
+      prismaFixture([plugin]) as never,
+      { resolveForCapabilities: batchCredentialStub, resolveForCapability: vi.fn() } as never,
+      root, "credential-source-secret-for-tests-1234567890", materializer(),
+    );
+    await expect(preflight.resolveStartIntentRecovery({
+      userId: USER_ID,
+      capabilities: [{
+        id: plugin.id, name: plugin.name, type: "plugin", sourceType: "local", description: null,
+        revision: "2026-06-01T00:00:00.000Z",
+      }],
+    })).rejects.toMatchObject({ code: "CAPABILITY_NOT_FOUND" });
   });
 
   it("rejects a recovery snapshot when its capability no longer exists without materializing HOME", async () => {

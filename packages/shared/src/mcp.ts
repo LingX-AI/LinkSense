@@ -4,6 +4,14 @@ import { applicationKindSchema } from "./application-kind.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 
 export const coreMcpServerKey = "linksense_core" as const;
+
+// Keep the declarations stable across Codex thread resumes. The Worker
+// resolves names against the current turn's catalog at call time.
+export const harnessCapabilityTools = {
+  list: "list_capabilities",
+  read: "read_capability_skill",
+  call: "call_capability_tool",
+} as const;
 export const managedBrowserMcpServerKey = "linksense_managed_browser" as const;
 export const managedBrowserCommandToolName = "run_browser_command" as const;
 export const builtInMcpServerKeys = [

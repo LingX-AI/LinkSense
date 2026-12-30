@@ -24,6 +24,7 @@ import type {
   RunnerCodexGoal,
   RunnerCodexSubAgentSummaries,
   RunnerStartResult,
+  RuntimeMcpServer,
 } from "@linksense/shared";
 
 import {
@@ -73,6 +74,25 @@ const CAPABILITY_VERIFICATION = {
 } satisfies CapabilityRuntimeVerification;
 const EMPTY_MCP_GENERATION = createHash("sha256").update("").digest("hex");
 const NOW = new Date("2026-07-11T08:00:00.000Z");
+const PLUGIN_SOURCE = "LINKSENSE_CREDENTIAL_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const MCP_SOURCE = "LINKSENSE_MCP_CREDENTIAL_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+const TEST_PLUGIN = {
+  id: "60000000-0000-4000-8000-000000000003", type: "plugin", name: "reports",
+  revision: NOW.toISOString(), credentialEnvironment: { API_KEY: PLUGIN_SOURCE },
+} as const;
+const TEST_MCP = {
+  id: "70000000-0000-4000-8000-000000000001", name: "Reports",
+  serverKey: "user_70000000000040008000000000000001", transport: "streamable_http",
+  url: "https://mcp.example.test/", revision: "a".repeat(64),
+  startupTimeoutSeconds: 5, toolTimeoutSeconds: 30, credential: { type: "bearer", source: MCP_SOURCE },
+} satisfies RuntimeMcpServer;
+const STDIO_SOURCE = "LINKSENSE_MCP_STDIO_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+const TEST_STDIO = {
+  id: "70000000-0000-4000-8000-000000000002", name: "Analysis",
+  serverKey: "user_70000000000040008000000000000002", transport: "stdio",
+  command: "node", args: ["analysis.mjs"], revision: "b".repeat(64),
+  startupTimeoutSeconds: 5, toolTimeoutSeconds: 30, environmentVariables: [{ name: "API_KEY", source: STDIO_SOURCE }],
+} satisfies RuntimeMcpServer;
 const TEST_MODEL_RUNTIME = {
   model: "test-model",
   reasoningEffort: "medium" as const,
@@ -674,6 +694,31 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.runner.prewarmConversation).not.toHaveBeenCalled();
   });
 
+  it("withholds the personal catalog from application instructions in legacy unisolated workspaces", async () => {
+    const fixture = await conversationFixture();
+    const runtime = await fixture.applicationResolver.resolveRuntime(OWNER_ID, APPLICATION_ID);
+    runtime.applicationOwnerId = OWNER_ID;
+    fixture.applicationResolver.resolveRuntime.mockResolvedValue(runtime);
+    fixture.defaultTransaction.application.findFirst.mockResolvedValue({
+      id: APPLICATION_ID, ownerId: OWNER_ID, kind: runtime.kind, status: "active",
+      updatedAt: NOW, instructions: runtime.instructions, model: runtime.model, reasoningEffort: runtime.reasoningEffort,
+    });
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ applicationId: APPLICATION_ID }));
+    fixture.preflight.resolve.mockResolvedValueOnce({
+      capabilityGeneration: CAPABILITY_GENERATION, capabilityVerification: CAPABILITY_VERIFICATION,
+      capabilities: [{ ...TEST_PLUGIN, description: null, sourcePath: "/private/plugin", sourceType: "local" }],
+      mcpServers: [TEST_MCP], mcpGeneration: "b".repeat(64),
+      environment: { [PLUGIN_SOURCE]: "plugin-lease", [MCP_SOURCE]: "mcp-lease" },
+    });
+    vi.spyOn(fixture.service, "recoverStartIntent").mockResolvedValue("projected");
+    await fixture.service.acceptTurn(OWNER_ID, CONVERSATION_ID, {
+      inputText: "Test the application", priorityCapabilityIds: [], submitMode: "normal",
+    }, {});
+    const input = fixture.runner.acceptStartTurn.mock.calls[0]?.[0];
+    expect(input).toMatchObject({ applicationScoped: true, capabilities: [], mcpServers: [], environment: {} });
+    expect(input).not.toHaveProperty("capabilityCatalog");
+  });
+
   it.each(["codex", "pi", "claude", "dsh", "ai-sdk"] as const)(
     "warms the existing %s task's own Worker without starting a model or taking a slot",
     async (aiHarness) => {
@@ -936,6 +981,58 @@ describe("ConversationService ownership and draft lifecycle", () => {
     await expect(recover()).rejects.toMatchObject({ code: "USER_DISABLED" });
     expect(resolveRuntime).not.toHaveBeenCalled();
     expect(resolveRuntimeForSelection).toHaveBeenCalledTimes(2);
+  });
+
+  it("rebuilds only the reauthorized application catalog on Default recovery and keeps Plan isolated", async () => {
+    const fixture = await conversationFixture();
+    const application = await fixture.applicationResolver.resolveRuntime(OWNER_ID, APPLICATION_ID);
+    const conversation = {
+      ...conversationRow(), applicationChannel: null, interactiveApplicationPackageId: null,
+      applicationId: APPLICATION_ID, applicationVersionId: APPLICATION_ID,
+    };
+    const capability = { ...TEST_PLUGIN, sourceType: "local", sourceOwnerId: APPLICATION_OWNER_ID, description: null };
+    const server = { ...TEST_MCP, requestHeaders: [{
+      headerName: "X-Session-Id", source: "LINKSENSE_MCP_CREDENTIAL_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+    }] };
+    const runtime = {
+      ...application,
+      capabilityIds: [TEST_PLUGIN.id], mcpServerIds: [TEST_MCP.id],
+      publishedCapabilities: [{
+        id: TEST_PLUGIN.id, name: TEST_PLUGIN.name, type: TEST_PLUGIN.type, revision: TEST_PLUGIN.revision,
+        description: null, sourceType: "local" as const, storagePath: "application-versions/plugin",
+        contentSha256: "d".repeat(64), manifestJson: null, riskSummaryJson: null,
+      }],
+    };
+    const state = {
+      capabilityGeneration: CAPABILITY_GENERATION, capabilitiesJson: [capability],
+      mcpGeneration: "b".repeat(64), mcpServersJson: [server], collaborationMode: "default", taskKind: "turn",
+      model: TEST_MODEL_RUNTIME.model, reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
+    };
+    const environment = {
+      [PLUGIN_SOURCE]: "plugin-lease", [MCP_SOURCE]: "mcp-lease", [server.requestHeaders[0]!.source]: "session-lease",
+    };
+    fixture.applicationResolver.resolveRuntime.mockResolvedValue(runtime);
+    fixture.preflight.resolveStartIntentRecovery.mockResolvedValue({ environment });
+    await expect(fixture.service.resolveHarnessSessionRecoveryRuntime(conversation, state, "pi")).resolves.toMatchObject({
+      capabilities: [TEST_PLUGIN], capabilityGeneration: CAPABILITY_GENERATION,
+      mcpGeneration: state.mcpGeneration, mcpServers: [server], environment,
+    });
+    expect(fixture.preflight.resolve).not.toHaveBeenCalled();
+    const plan = await fixture.service.resolveHarnessSessionRecoveryRuntime(
+      conversation, { ...state, collaborationMode: "plan" }, "pi",
+    );
+    expect(plan).not.toHaveProperty("environment");
+    expect(plan).not.toHaveProperty("mcpServers");
+    expect(plan).not.toHaveProperty("capabilities");
+    fixture.applicationResolver.resolveRuntime.mockResolvedValueOnce({ ...runtime, mcpServerIds: [] });
+    await expect(fixture.service.resolveHarnessSessionRecoveryRuntime(conversation, state, "pi"))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(fixture.service.resolveHarnessSessionRecoveryRuntime(
+      conversation, { ...state, capabilitiesJson: [{ ...capability, revision: "2025-01-01T00:00:00.000Z" }] }, "pi",
+    )).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(fixture.service.resolveHarnessSessionRecoveryRuntime({
+      ...conversation, applicationId: null, applicationVersionId: null,
+    }, state, "pi")).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
   it("recovers the exact source runtime while the first target-model turn is still running", async () => {
@@ -6739,7 +6836,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
   });
 
   it.each(AI_HARNESS_KINDS)(
-    "starts a %s turn with attachments, knowledge, and only the selected Skill guidance",
+    "starts a %s turn with attachments, knowledge, the full authorized catalog and only the selected priorities",
     async (harness) => {
       const fixture = await conversationFixture();
       const service = createService(fixture, fixture.root, undefined, undefined, harness);
@@ -6766,15 +6863,16 @@ describe("ConversationService pending and turn materialization", () => {;;;
           revision: NOW.toISOString(),
           sourceType: "local",
         }, {
-          id: "60000000-0000-4000-8000-000000000003",
-          type: "plugin",
-          name: "private-plugin",
+          ...TEST_PLUGIN,
           description: null,
           sourcePath: "/private/plugin",
-          revision: NOW.toISOString(),
           sourceType: "local",
         }],
-        environment: { PRIVATE_TOKEN: "must-not-reach-the-harness" },
+        mcpServers: [TEST_MCP, TEST_STDIO], mcpGeneration: "b".repeat(64),
+        environment: {
+          [PLUGIN_SOURCE]: "plugin-lease", [MCP_SOURCE]: "mcp-lease", [STDIO_SOURCE]: "stdio-lease",
+          PRIVATE_TOKEN: "must-not-reach-the-harness",
+        },
         credentialUsageReceipts: [],
       });
       const workspaceFile = join(
@@ -6792,6 +6890,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
       ]);
       fixture.runner.startTurn.mockResolvedValueOnce({
         harness, codexThreadId: null, codexTurnId: null,
+        availableCapabilityIds: [capabilityId, TEST_PLUGIN.id],
+        availableMcpServerIds: [TEST_MCP.id, TEST_STDIO.id],
       } satisfies RunnerStartResult);
       const transaction = transactionFixture();
       transaction.$queryRaw.mockResolvedValue([{ id: CONVERSATION_ID }]);
@@ -6800,7 +6900,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
 
       await expect(service.startTurn(OWNER_ID, CONVERSATION_ID, {
         inputText: "analyze the attachment",
-        priorityCapabilityIds: [capabilityId],
+        priorityCapabilityIds: [capabilityId, TEST_PLUGIN.id],
         knowledgeBaseIds: [KNOWLEDGE_BASE_ID],
         submitMode: "normal",
       }, {})).resolves.toMatchObject({ status: "running" });
@@ -6809,11 +6909,15 @@ describe("ConversationService pending and turn materialization", () => {;;;
       const runnerInput = fixture.runner.startTurn.mock.calls[0]?.[0];
       expect(runnerInput?.capabilities).toEqual([{
         id: capabilityId, name: "spreadsheet-helper", type: "skill", revision: "2026-07-19T00:00:00.000Z",
-      }]);
+      }, {
+        id: "60000000-0000-4000-8000-000000000002",
+        name: "unselected-skill", type: "skill", revision: NOW.toISOString(),
+      }, TEST_PLUGIN]);
       expect(runnerInput).toMatchObject({
         harness,
-        environment: {},
-        mcpServers: [],
+        capabilityCatalog: true,
+        environment: { [PLUGIN_SOURCE]: "plugin-lease", [MCP_SOURCE]: "mcp-lease", [STDIO_SOURCE]: "stdio-lease" },
+        mcpServers: [TEST_MCP, TEST_STDIO],
         context: {
           userInput: "analyze the attachment",
           attachments: [{
@@ -6821,7 +6925,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
             homeRelativePath: "workspace/attachments/file-1/notes.txt",
           }],
           selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
-          priorityPlugins: [],
+          priorityPlugins: [{ id: TEST_PLUGIN.id, name: TEST_PLUGIN.name, description: null }],
           prioritySkills: [{
             id: capabilityId,
             name: "spreadsheet-helper",
@@ -6830,16 +6934,91 @@ describe("ConversationService pending and turn materialization", () => {;;;
         },
       });
       expect(JSON.stringify(runnerInput)).not.toContain("must-not-reach-the-harness");
+      const attached = transaction.conversationEvent.create.mock.calls
+        .filter(([{ data }]) => data.eventType === "conversation.capability.attached")
+        .map(([{ data }]) => data.payloadJson);
+      expect(attached).toEqual([
+        expect.objectContaining({ capability_id: capabilityId, priority_requested: true, status: "active" }),
+        expect.objectContaining({ capability_id: TEST_PLUGIN.id, priority_requested: true, status: "active" }),
+      ]);
+      expect(JSON.stringify([transaction.conversationTurn.create.mock.calls, attached]))
+        .not.toMatch(/plugin-lease|mcp-lease|stdio-lease|private\/plugin/);
       // The selection stays durable on the intent for the turn's knowledge scope.
       expect(fixture.prisma.conversationTurnStartIntent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           aiHarness: harness,
           knowledgeBaseIdsJson: [KNOWLEDGE_BASE_ID],
-          priorityCapabilityIdsJson: [capabilityId],
+          priorityCapabilityIdsJson: [capabilityId, TEST_PLUGIN.id],
         }),
       });
     },
   );
+
+  it.each(AI_HARNESS_KINDS)("passes unselected extensions to %s, but never claims a failed discovery", async (harness) => {
+    const fixture = await conversationFixture();
+    const service = createService(fixture, fixture.root, undefined, undefined, harness);
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: harness }));
+    fixture.preflight.resolve.mockResolvedValueOnce({
+      capabilityGeneration: CAPABILITY_GENERATION, capabilityVerification: CAPABILITY_VERIFICATION,
+      capabilities: [{ ...TEST_PLUGIN, description: null, sourcePath: "/private/plugin", sourceType: "local" }],
+      mcpServers: [TEST_MCP], mcpGeneration: "b".repeat(64),
+      environment: { [PLUGIN_SOURCE]: "plugin-lease", [MCP_SOURCE]: "mcp-lease" },
+      credentialUsageReceipts: [{ userId: OWNER_ID, capabilityId: TEST_PLUGIN.id, credentialIds: [TEST_CAPABILITY_ID] }],
+      mcpCredentialUsageReceipts: [{ serverId: TEST_MCP.id }],
+    });
+    fixture.runner.startTurn.mockResolvedValueOnce({
+      harness, codexThreadId: null, codexTurnId: null, availableCapabilityIds: [], availableMcpServerIds: [],
+    });
+    await service.startTurn(OWNER_ID, CONVERSATION_ID, {
+      inputText: "find reports", priorityCapabilityIds: [], submitMode: "normal",
+    }, {});
+    expect(fixture.runner.startTurn).toHaveBeenCalledWith(expect.objectContaining({
+      capabilityCatalog: true, capabilities: [TEST_PLUGIN], mcpServers: [TEST_MCP],
+      context: expect.objectContaining({ priorityPlugins: [], prioritySkills: [] }),
+    }));
+    expect(fixture.defaultTransaction.conversationEvent.create).not.toHaveBeenCalledWith({
+      data: expect.objectContaining({ eventType: "conversation.capability.attached" }),
+    });
+    expect(fixture.defaultTransaction.credential.updateMany).not.toHaveBeenCalled();
+    expect(fixture.defaultTransaction.mcpServer.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("keeps Plan restricted to selected Skill guidance (available %s)", async (available) => {
+    const fixture = await conversationFixture();
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ collaborationMode: "plan" }));
+    const skill = {
+      id: TEST_CAPABILITY_ID, type: "skill", name: "reporting", revision: NOW.toISOString(),
+    } as const;
+    fixture.preflight.resolve.mockResolvedValueOnce({
+      capabilityGeneration: CAPABILITY_GENERATION, capabilityVerification: CAPABILITY_VERIFICATION,
+      capabilities: [skill, TEST_PLUGIN].map(capability => ({
+        ...capability, sourceType: "local", sourcePath: "/private/pkg", description: null,
+      })),
+      mcpServers: [TEST_MCP], mcpGeneration: "b".repeat(64),
+      environment: { [PLUGIN_SOURCE]: "plugin-lease", [MCP_SOURCE]: "mcp-lease" },
+    });
+    fixture.runner.startTurn.mockResolvedValueOnce({
+      harness: "codex", codexThreadId: null, codexTurnId: null,
+      ...(available ? {} : { availableCapabilityIds: [] }),
+    });
+    await fixture.service.startTurn(OWNER_ID, CONVERSATION_ID, {
+      inputText: "plan reports", priorityCapabilityIds: [TEST_PLUGIN.id, skill.id],
+      collaborationMode: "plan", submitMode: "normal",
+    }, {});
+    expect(fixture.runner.startTurn).toHaveBeenCalledWith(expect.objectContaining({
+      collaborationMode: "plan", capabilities: [skill], mcpServers: [], environment: {},
+      context: expect.objectContaining({ priorityPlugins: [], prioritySkills: [{ id: skill.id, name: skill.name, description: null }] }),
+    }));
+    expect(fixture.runner.startTurn.mock.calls[0]?.[0]).not.toHaveProperty("capabilityCatalog");
+    expect(fixture.defaultTransaction.conversationEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ payloadJson: expect.objectContaining({
+        capability_id: skill.id, status: available ? "active" : "disabled",
+      }) }),
+    });
+    expect(fixture.defaultTransaction.conversationEvent.create).not.toHaveBeenCalledWith({
+      data: expect.objectContaining({ payloadJson: expect.objectContaining({ capability_id: TEST_PLUGIN.id, status: "active" }) }),
+    });
+  });
 
   it.each(["codex", "ai-sdk", "pi", "claude", "dsh"] as const)(
     "projects a successful %s start receipt immediately without polling or another submission",
@@ -7241,6 +7420,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
         expect.objectContaining({
           harness: aiHarness,
           conversationId: CONVERSATION_ID,
+          applicationScoped: true,
+          capabilityCatalog: true,
           ownerId: OWNER_ID,
           model: expectedModel,
           reasoningEffort: expectedReasoningEffort,
@@ -9021,6 +9202,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith({
         conversationId: CONVERSATION_ID,
         harness: "codex",
+        capabilityCatalog: true,
         projectionTurnId: intent.projectionTurnId,
         appServerProcessLimit: 5,
         ownerId: OWNER_ID,
@@ -9133,6 +9315,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith({
       conversationId: CONVERSATION_ID,
       harness: "codex",
+      capabilityCatalog: true,
       projectionTurnId: intent.projectionTurnId,
       appServerProcessLimit: 5,
       ownerId: OWNER_ID,
@@ -9146,11 +9329,14 @@ describe("ConversationService pending and turn materialization", () => {;;;
         userInput: "recover with the authorized plugin",
         selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
         attachments: [],
-        priorityPlugins: [],
+        priorityPlugins: [{ id: capabilityId, name: "reports", description: "Generate reports" }],
         prioritySkills: [],
       },
-      capabilities: [],
-      environment: {},
+      capabilities: [{
+        id: capabilityId, type: "plugin", name: "reports", revision: "2026-07-24T00:00:00.000Z",
+        credentialEnvironment: { REPORTS_API_KEY: credentialSource },
+      }],
+      environment: { [credentialSource]: "current-secret" },
       model: TEST_MODEL_RUNTIME.model,
       reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
       modelProvider: TEST_MODEL_RUNTIME.provider,
@@ -9166,6 +9352,40 @@ describe("ConversationService pending and turn materialization", () => {;;;
       reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
     });
     expect(JSON.stringify(persistedTurn)).not.toContain("current-secret");
+  });
+
+  it.each([true, false])("recovers a discovery receipt after a projection crash (available %s)", async (available) => {
+    const fixture = await conversationFixture();
+    const intent = startIntentRow({
+      runnerStatus: "runner_succeeded", priorityCapabilityIdsJson: [TEST_PLUGIN.id],
+      capabilitiesJson: [{ ...TEST_PLUGIN, description: null, sourceType: "local" }],
+      mcpServersJson: [TEST_MCP], mcpGeneration: "b".repeat(64),
+      credentialUsageReceiptsJson: [{ userId: OWNER_ID, capabilityId: TEST_PLUGIN.id, credentialIds: [TEST_CAPABILITY_ID] }],
+      mcpCredentialUsageReceiptsJson: [{ serverId: TEST_MCP.id }],
+    });
+    await fixture.prisma.conversationTurnStartIntent.create({ data: intent });
+    fixture.runner.inspectStartOperation.mockResolvedValueOnce({
+      conversationId: CONVERSATION_ID, projectionTurnId: intent.projectionTurnId, status: "succeeded",
+      result: {
+        harness: "codex", codexThreadId: null, codexTurnId: null,
+        availableCapabilityIds: available ? [TEST_PLUGIN.id] : [],
+        availableMcpServerIds: available ? [TEST_MCP.id] : [],
+      },
+      createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+    });
+    const tx = fixture.defaultTransaction;
+    tx.$queryRaw.mockResolvedValue([{ id: CONVERSATION_ID }]);
+    tx.conversationTurn.create.mockImplementationOnce(async ({ data }) => turnRow(data));
+    tx.conversationEvent.create.mockImplementation(async ({ data }) => eventRow(data));
+    await expect(fixture.service.recoverStartIntent(intent.projectionTurnId)).resolves.toBe("projected");
+    expect(tx.conversationEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ eventType: "conversation.capability.attached", payloadJson: expect.objectContaining({
+        capability_id: TEST_PLUGIN.id, priority_requested: true, status: available ? "active" : "failed",
+      }) }),
+    });
+    expect(tx.credential.updateMany).toHaveBeenCalledTimes(available ? 1 : 0);
+    expect(tx.mcpServer.updateMany).toHaveBeenCalledTimes(available ? 1 : 0);
+    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
   });
 
   it("fails closed and releases crash recovery when the persisted capability authorization was revoked", async () => {
@@ -13417,6 +13637,9 @@ async function conversationFixture(organizationMemoryEnabled?: boolean) {
         capabilityGeneration: string;
         capabilityVerification: CapabilityRuntimeVerification;
         environment?: Record<string, string>;
+        mcpServers?: RuntimeMcpServer[];
+        mcpGeneration?: string;
+        mcpCredentialUsageReceipts?: Array<{ serverId: string }>;
         credentialUsageReceipts?: Array<{
           userId: string;
           capabilityId: string;
@@ -14171,6 +14394,7 @@ function transactionFixture() {
     credential: {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
+    mcpServer: { updateMany: vi.fn(async () => ({ count: 1 })) },
     retainedArtifact: { create: vi.fn(async () => ({})) },
     runtimeCleanupOutbox: {
       findUnique: vi.fn(async () => null as Record<string, unknown> | null),
