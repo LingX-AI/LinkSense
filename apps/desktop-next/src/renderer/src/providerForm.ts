@@ -130,15 +130,20 @@ export function providerFailure(error: unknown, action: 'load' | 'save' | 'disco
   return action === 'save' ? 'providerForm.saveFailed' : 'models.unreadable'
 }
 
-export function discoveryFailure(error: unknown): { key: string; manual: boolean } {
-  const message = error instanceof Error ? error.message : String(error)
-  if (/HTTP (404|405|501)\b/u.test(message)) return { key: 'modelDiscovery.unsupported', manual: true }
+export function discoveryFailure(error: unknown): { key: string; manual: boolean; reason?: string } {
+  const raw = error instanceof Error ? error.message : String(error)
+  const [message, ...lines] = raw.split('\n')
+  const detail = lines.length && /Model discovery failed(?: \(HTTP \d{3}\))?$/u.test(message)
+    ? { reason: lines.join('\n') } : {}
+  if (/HTTP (404|405|501)\b/u.test(message)) return { key: 'modelDiscovery.unsupported', manual: true, ...detail }
   if (message.includes('MODEL_PROVIDER_DISCOVERY_TIMEOUT')) return { key: 'modelDiscovery.timeout', manual: false }
   if (message.includes('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')) return { key: 'modelDiscovery.tooLarge', manual: true }
-  const key = providerFailure(error, 'discover')
-  return key === 'providerForm.discoveryFailed'
-    ? { key: 'modelDiscovery.failed', manual: false }
-    : { key, manual: key === 'providerForm.noModels' }
+  const key = providerFailure(message, 'discover')
+  return {
+    key: key === 'providerForm.discoveryFailed' ? 'modelDiscovery.failed' : key,
+    manual: key === 'providerForm.noModels',
+    ...detail,
+  }
 }
 
 export function instanceFailure(error: unknown): { key: string; version?: string } {

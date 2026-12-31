@@ -164,3 +164,24 @@ test('a provider key read that finishes after the deadline cannot start a probe'
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(calls, 0)
 })
+
+test('settings show upstream error messages from HTTP and stream probes, without echoing the saved key', async t => {
+  const { dataDir, apiKey, providerId } = await savedProvider(t)
+  const error = { message: 'This workspace cannot use ' + apiKey, request: 'do not expose request bodies' }
+  for (const response of [
+    Response.json({ error }, { status: 401 }),
+    Response.json({ error }),
+    eventStream(frame({ type: 'response.failed', response: { error } })),
+    eventStream(frame({ type: 'error', error })),
+  ]) {
+    assert.deepEqual(await probeModelProvider(dataDir, { ...input, providerId }, async () => response),
+      { message: 'This workspace cannot use [redacted]' })
+  }
+})
+
+test('settings expose transport reasons without credentials', async () => {
+  const result = await probeModelProvider(noDisk, { ...input, apiKey: 'example-key' }, async () => {
+    throw new TypeError('fetch failed', { cause: new Error('certificate expired for example-key') })
+  })
+  assert.deepEqual(result, { message: 'fetch failed\nCaused by: certificate expired for [redacted]' })
+})

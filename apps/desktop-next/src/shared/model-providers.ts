@@ -144,8 +144,9 @@ export interface ModelProbeInput extends DiscoverModelsInput {
   model: string
 }
 
-/** Fixed IPC result codes. Provider messages and model output stay in main. */
+/** Only a bounded, redacted failure message may accompany a probe failure. */
 export type ModelProbeResult =
+  | { message: string }
   | 'success'
   | 'invalidInput'
   | 'endpointChanged'

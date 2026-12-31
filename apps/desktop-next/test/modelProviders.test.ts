@@ -738,3 +738,19 @@ test('cancelling discovery aborts a pending fetch or stream and discards late ga
     assert.ok(cancelled)
   }
 })
+
+test('model list errors include the redacted provider message and keep the original HTTP status', async () => {
+  await assert.rejects(discoverModelProviderModels('', { ...discoveryEndpoint, apiKey: 'fixture-key' }, async () =>
+    Response.json({ error: { message: 'Access revoked (fixture-key)', debug: 'private' } }, { status: 403 })),
+  { message: 'Model discovery failed (HTTP 403)\nAccess revoked ([redacted])' })
+})
+
+test('discovery keeps network and successful HTTP error envelopes separate from invalid responses', async () => {
+  const input = { ...discoveryEndpoint, apiKey: 'fixture-key' }
+  await assert.rejects(discoverModelProviderModels('', input, async () => {
+    throw new Error('Network unreachable for fixture-key')
+  }), { message: 'Model discovery failed\nNetwork unreachable for [redacted]' })
+  await assert.rejects(discoverModelProviderModels('', input, async () => Response.json({
+    error: { message: 'Network unreachable for fixture-key' },
+  })), { message: 'Model discovery failed\nNetwork unreachable for [redacted]' })
+})

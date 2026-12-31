@@ -37,7 +37,8 @@ const server = createServer((request, response) => {
   if (request.url === '/api/hello') {
     return response.end(JSON.stringify({ name: gateway === 'offline' ? 'other' : 'magpie' }))
   }
-  if (request.url === '/blocked/models') return response.writeHead(401).end()
+  if (request.url === '/blocked/models') return response.writeHead(401, { 'content-type': 'application/json' })
+    .end(JSON.stringify({ error: { message: 'Workspace access is disabled' } }))
   if (request.url === '/manual/models') return response.writeHead(404).end()
   const send = data => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }))
   if (request.url === '/v1/models' && request.headers.authorization === 'Bearer magpie-linksense')
@@ -114,7 +115,7 @@ try {
   }
   await name.fill('Data Lab')
   await setUrl('/blocked')
-  await page.locator('.provider-discovery .settings-inline-error').waitFor()
+  await page.locator('.provider-discovery .settings-inline-error').filter({ hasText: 'Workspace access is disabled' }).waitFor()
   assert.equal(await manual.count(), 0)
   const slowRequest = once(server, 'request', { signal: AbortSignal.timeout(5000) })
   await setUrl('/slow')

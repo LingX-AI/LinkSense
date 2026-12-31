@@ -165,3 +165,9 @@ test('saving custom providers never serializes the managed LinkSense entry', () 
   assert.equal(saved.activeId, server.id)
   assert.deepEqual(saved.providers.map(item => item.id), [provider.id])
 })
+
+test('discovery keeps the server reason separate from the HTTP recovery hint', () => {
+  const failure = discoveryFailure(new Error("Error invoking remote method 'models': Error: Model discovery failed (HTTP 403)\nNo project access"))
+  assert.deepEqual(failure, { key: 'modelProbe.unauthorized', manual: false, reason: 'No project access' })
+  assert.equal(discoveryFailure(new Error('Model discovery failed\nUpstream unreachable')).reason, 'Upstream unreachable')
+})

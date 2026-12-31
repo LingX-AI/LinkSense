@@ -505,7 +505,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                 </div>}
                 {discovery.failure ? (
                   <span className={discovery.failure.manual ? 'provider-discovery-hint' : 'settings-inline-error'} role="status">
-                    {t(discovery.failure.key)}
+                    {discovery.failure.reason ?? t(discovery.failure.key)}
                   </span>
                 ) : !discovery.pending && !discovery.models.length && (
                   <span className="provider-discovery-hint">{t('modelDiscovery.automatic')}</span>
@@ -571,7 +571,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
               ) : probe ? (
                 <div className="settings-inline-error" role="alert">
                   {probeApi && <strong>{t(`models.apiProtocols.${probeApi}`)} </strong>}
-                  {probe === 'endpointChanged' || probe === 'keyUnavailable' || probe === 'unreadable'
+                  {typeof probe === 'object' ? probe.message : probe === 'endpointChanged' || probe === 'keyUnavailable' || probe === 'unreadable'
                     ? t(`models.${probe}`)
                     : t(`modelProbe.${probe}`)}
                 </div>

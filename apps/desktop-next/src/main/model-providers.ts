@@ -9,6 +9,7 @@ import {
   type ModelGatewayRoute, type ModelProviderEndpoints, type ProviderProtocol,
 } from '../shared/model-providers.ts'
 import { localAgentIdSchema, type AgentId } from '../shared/local-agents.ts'
+import { describeFailureCause, failureText, failureWithDetail, safeFailureText } from '../shared/failure-message.ts'
 import { readLocalConfig } from './local-config.ts'
 import type {
   DiscoverModelsInput,
@@ -374,7 +375,7 @@ async function providerRoute(
   if (provider.source === 'magpie') {
     // Refresh enabled models only when opening a session.
     const available = await discoverModelProviderModels(dataDir, { source: 'magpie', baseUrl: provider.baseUrl })
-      .catch(() => { throw new Error('MAGPIE_UNAVAILABLE') })
+      .catch(error => { throw new Error(failureWithDetail('MAGPIE_UNAVAILABLE', describeFailureCause(error))) })
     const live = new Map(available.map(model => [model.id, model]))
     models = models.flatMap(model => live.has(model.id) ? [{ ...model, ...live.get(model.id) }] : [])
     if (!models.some(model => model.id === provider.defaultModel)) throw new Error('MAGPIE_MODEL_MISSING')
@@ -574,12 +575,46 @@ const discoveredModel = z.object({
 
 class DiscoveryFailure extends Error {}
 
-async function boundedJson(response: Response, signal: AbortSignal, byteLimit: number): Promise<unknown> {
-  if (response.redirected || !response.ok || signal.aborted) {
+const opaqueProviderValue = /^[\w.-]{32,}$/u
+
+function transportReason(error: unknown, key: string, baseUrl: string): string {
+  const message = describeFailureCause(error, key, baseUrl)
+  return opaqueProviderValue.test(message) ? '' : message
+}
+
+function providerErrorMessage(value: unknown, key: string): string {
+  if (!value || typeof value !== 'object') return ''
+  if (('error' in value && value.error != null) || ('type' in value && (value.type === 'response.failed' || value.type === 'error')))
+    return safeFailureText(failureText(value), key)
+  return ''
+}
+
+async function boundedJson(response: Response, signal: AbortSignal, byteLimit: number, key = ''): Promise<unknown> {
+  if (response.redirected || signal.aborted) {
     void response.body?.cancel().catch(() => undefined)
-    if (response.redirected || signal.aborted) throw new DiscoveryFailure('Model discovery failed')
-    throw new DiscoveryFailure(`Model discovery failed (HTTP ${response.status})`)
+    throw new DiscoveryFailure('Model discovery failed')
   }
+  if (!response.ok) {
+    const reason = safeFailureText(failureText(await readProviderError(response, signal)), key)
+    throw new DiscoveryFailure('Model discovery failed (HTTP ' + response.status + ')' + (reason ? '\n' + reason : ''))
+  }
+  return JSON.parse(await boundedText(response, signal, byteLimit))
+}
+
+/** Only inspect bounded error responses. HTML pages and opaque token bodies are not diagnostics. */
+export async function readProviderError(response: Response, signal: AbortSignal): Promise<unknown> {
+  try {
+    const text = (await boundedText(response, signal, 64 * 1024)).trim()
+    const plain = /^text\/plain\b/i.test(response.headers.get('content-type') ?? '')
+    const value: unknown = plain && !['<', '{', '['].includes(text.charAt(0)) ? text : JSON.parse(text)
+    return typeof value === 'string' && opaqueProviderValue.test(value) ? undefined : value
+  } catch {
+    signal.throwIfAborted()
+    return undefined
+  }
+}
+
+async function boundedText(response: Response, signal: AbortSignal, byteLimit: number): Promise<string> {
   const reader = response.body?.getReader()
   if (!reader) throw new DiscoveryFailure('The server returned no models')
   const cancel = () => { void reader.cancel().catch(() => undefined) }
@@ -598,7 +633,7 @@ async function boundedJson(response: Response, signal: AbortSignal, byteLimit: n
       text += decoder.decode(chunk.value, { stream: true })
     }
     signal.throwIfAborted()
-    return JSON.parse(text + decoder.decode())
+    return text + decoder.decode()
   } finally {
     signal.removeEventListener('abort', cancel)
     cancel()
@@ -627,10 +662,11 @@ export async function discoverModelProviderModels(
     const key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, credentials)
     // Credential reads may finish after the user switches endpoints.
     if (signal.aborted) throw interrupted()
+    let response: Response
     try {
       const protocol = input.protocol ?? 'responses'
       const url = protocol === 'anthropic-messages' ? `${anthropicBaseUrl(baseUrl)}/v1/models` : `${baseUrl}/models`
-      const response = await fetchImpl(url, {
+      response = await fetchImpl(url, {
         redirect: 'error',
         headers: {
           Accept: 'application/json',
@@ -638,13 +674,22 @@ export async function discoverModelProviderModels(
         },
         signal,
       })
-      const { data } = modelEnvelope.parse(await boundedJson(response, signal, discoveryByteLimit))
+    } catch (error) {
+      if (signal.aborted) throw interrupted()
+      const reason = transportReason(error, key, baseUrl)
+      throw new DiscoveryFailure('Model discovery failed' + (reason ? '\n' + reason : ''))
+    }
+    try {
+      const value = await boundedJson(response, signal, discoveryByteLimit, key)
+      const reason = providerErrorMessage(value, key)
+      if (reason) throw new DiscoveryFailure('Model discovery failed\n' + reason)
+      const { data } = modelEnvelope.parse(value)
       if (data.length > discoveryModelLimit) throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
       const models = normalizeModels(data, discoveredModel)
       if (!models.length) throw new DiscoveryFailure('The server returned no models')
       return models
     } catch (error) {
-      // Transport, decoder and schema errors can contain upstream content or URLs.
+      // Parser errors can include the entire response.
       if (error instanceof DiscoveryFailure) throw error
       throw new Error('Model discovery failed')
     }
@@ -694,10 +739,19 @@ function hasProbeText(item: unknown): boolean {
 
 /** Check the streaming Responses contract used by Codex, including its terminal event.
  * A successful HTTP status, a partial reply or a Chat Completions body is insufficient. */
-async function readProbeStream(response: Response, signal: AbortSignal, protocol: ProviderProtocol = 'responses'): Promise<ModelProbeResult> {
-  if (!response.ok || response.redirected) {
+async function readProbeStream(response: Response, signal: AbortSignal, protocol: ProviderProtocol, key: string): Promise<ModelProbeResult> {
+  if (response.redirected) {
     void response.body?.cancel().catch(() => undefined)
+    return 'failed'
+  }
+  if (!response.ok) {
+    const message = safeFailureText(failureText(await readProviderError(response, signal)), key)
+    if (message) return { message }
     return response.status === 401 || response.status === 403 ? 'unauthorized' : 'failed'
+  }
+  if (/^application\/json\b/iu.test(response.headers.get('content-type') ?? '')) {
+    const message = providerErrorMessage(await readProviderError(response, signal), key)
+    return message ? { message } : 'incompatible'
   }
   const reader = response.body?.getReader()
   if (!reader) return 'incompatible'
@@ -730,6 +784,8 @@ async function readProbeStream(response: Response, signal: AbortSignal, protocol
         if (protocol === 'chat-completions' && data === '[DONE]') return text && finished ? 'success' : 'incompatible'
         let value: unknown
         try { value = JSON.parse(data) } catch { return 'incompatible' }
+        const message = providerErrorMessage(value, key)
+        if (message) return { message }
         if (protocol === 'chat-completions') {
           const chunk = chatProbe.safeParse(value)
           if (!chunk.success) return 'incompatible'
@@ -790,8 +846,8 @@ export async function probeModelProvider(
   try { baseUrl = normalizeBaseUrl(input.baseUrl) } catch { return 'invalidInput' }
   const controller = new AbortController()
   const { signal } = controller
+  let key = ''
   const run = async (): Promise<ModelProbeResult> => {
-    let key: string
     try {
       key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, credentials)
     } catch (error) {
@@ -823,7 +879,7 @@ export async function probeModelProvider(
       },
       body: JSON.stringify(body),
     })
-    return readProbeStream(response, signal, protocol)
+    return readProbeStream(response, signal, protocol, key)
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<'timeout'>(resolve => {
@@ -834,9 +890,10 @@ export async function probeModelProvider(
   })
   try {
     return await Promise.race([run(), deadline])
-  } catch {
-    // Network exceptions may contain credentials, upstream URLs or response data.
-    return signal.aborted ? 'timeout' : 'failed'
+  } catch (error) {
+    if (signal.aborted) return 'timeout'
+    const message = transportReason(error, key, baseUrl)
+    return message ? { message } : 'failed'
   } finally {
     clearTimeout(timer)
   }
