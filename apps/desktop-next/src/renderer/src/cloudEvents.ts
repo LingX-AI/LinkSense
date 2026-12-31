@@ -16,6 +16,7 @@ import type {
   LinkSenseCloudTurn,
   LinkSenseConversationStatus,
 } from '../../shared/linksense'
+import { failureText, safeFailureText } from '../../shared/failure-message.ts'
 import { cloudFilePart } from './cloudFilePresentation.ts'
 import { readCodexContextUsage, type ContextUsage } from './contextUsage.ts'
 import { normalizeGoal, type TaskGoal } from './goalPresentation.ts'
@@ -160,7 +161,11 @@ function turnReply(
   if (!turn) return message
   if (turn.id === runningTurnId) message.status = 'streaming'
   else if (turn.status === 'interrupted') message.status = 'cancelled'
-  else if (turn.status === 'failed') message.status = 'error'
+  else if (turn.status === 'failed') {
+    message.status = 'error'
+    const reason = turn.error_message || turn.error_code
+    if (reason) message.parts.push({ type: 'error', message: safeFailureText(reason) })
+  }
   const duration = cloudTurnDuration(turn)
   if (duration !== null) message.duration_ms = duration
   return message
@@ -331,10 +336,12 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   const loadedTurns = new Set(detail.history?.turn_ids)
   for (const turn of detail.turns) {
     if (finalAssistantByTurn.has(turn.id)) continue
-    const artifacts = lastMessageByTurn.has(turn.id) || loadedTurns.has(turn.id)
+    const loaded = lastMessageByTurn.has(turn.id) || loadedTurns.has(turn.id)
+    const artifacts = loaded
       ? filesByTurn.get(turn.id)?.filter(file => file.kind === 'artifact') ?? []
       : []
-    if (turn.id !== running?.id && !fileChanges.has(turn.id) && !artifacts.length) continue
+    const failed = loaded && turn.status === 'failed' && (turn.error_message || turn.error_code)
+    if (!failed && turn.id !== running?.id && !fileChanges.has(turn.id) && !artifacts.length) continue
     repliesWithoutText.set(turn.id, turnReply({
       id: 'cloud-live-' + turn.id,
       task_id: conversationId,
@@ -424,7 +431,8 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     title_source: title.title_source,
     status: detail.conversation.execution_status,
     activeTurnId,
-    error: lastTurn?.status === 'failed' && !detail.startingTurn ? lastTurn.error_message : null,
+    error: lastTurn?.status === 'failed' && !detail.startingTurn && lastTurn.error_message
+      ? safeFailureText(lastTurn.error_message) : null,
     userInputRequests: detail.userInputRequests,
     planReviews: detail.planReviews,
     goal,
@@ -752,11 +760,14 @@ function appendNativePart(transcript: CloudTranscript, part: Part, turnId: strin
   return { ...view, messages }
 }
 
-function finishStreaming(transcript: CloudTranscript, status: Message['status']): CloudTranscript {
+function finishStreaming(transcript: CloudTranscript, status: Message['status'], error?: string | null): CloudTranscript {
   const index = streamingAssistant(transcript.messages)
   if (index < 0) return transcript
   const messages = transcript.messages.slice()
-  messages[index] = { ...messages[index], status }
+  const message = { ...messages[index], status }
+  if (status === 'error' && error && error !== CLOUD_TASK_FAILED)
+    message.parts = [...message.parts, { type: 'error', message: error }]
+  messages[index] = message
   return { ...transcript, messages }
 }
 
@@ -787,7 +798,7 @@ function finishCloudTurn(
     ? 'pending'
     : status
   return {
-    ...finishStreaming(transcript, messageStatus),
+    ...finishStreaming(transcript, messageStatus, error),
     status: nextStatus,
     busy: cloudExecutionBusy(nextStatus, transcript.queuedMessages),
     activeTurnId: null,
@@ -865,6 +876,7 @@ export function applyCloudEvent(
       status,
       busy,
       activeTurnId,
+      error: activeTurnId && activeTurnId !== transcript.activeTurnId ? null : transcript.error,
       contextCompactingTurnId: activeTurnId === transcript.contextCompactingTurnId ? activeTurnId : null,
     }
   }
@@ -882,7 +894,8 @@ export function applyCloudEvent(
       eventType === 'conversation.interrupted' ? 'interrupted' : eventType === 'conversation.error' ? 'failed' : 'completed',
       terminalStatus(eventType),
       eventType === 'conversation.error'
-        ? stringValue(payload.message_key) ?? stringValue(payload.error_code) ?? CLOUD_TASK_FAILED
+        ? transcript.error ?? (event.visibility === 'internal_sanitized' ? CLOUD_TASK_FAILED
+          : safeFailureText(failureText(payload)) || CLOUD_TASK_FAILED)
         : transcript.error,
     )
   }
@@ -913,6 +926,7 @@ export function applyCloudEvent(
       ...transcript,
       busy: true,
       status: 'running',
+      error: null,
       activeTurnId:
         record.turn_id ?? stringValue(turn.id) ?? transcript.activeTurnId,
     }
@@ -972,15 +986,20 @@ export function applyCloudEvent(
         ? native.params.turn as Record<string, unknown>
         : {}
     const status = turn.status === 'interrupted' || turn.status === 'failed' ? turn.status : 'completed'
+    const reason = status === 'failed' && event.visibility !== 'internal_sanitized'
+      ? safeFailureText(failureText(turn.error)) : null
     return finishCloudTurn(transcript, record.turn_id, status,
-      status === 'interrupted' ? 'cancelled' : status === 'failed' ? 'error' : 'done')
+      status === 'interrupted' ? 'cancelled' : status === 'failed' ? 'error' : 'done',
+      reason || transcript.error)
   }
 
   if (native.method === 'error') {
+    if (event.visibility === 'internal_sanitized' || native.params.willRetry === true ||
+        (transcript.activeTurnId && record.turn_id !== transcript.activeTurnId)) return transcript
     return {
       ...transcript,
       busy: false,
-      error: CLOUD_TASK_FAILED,
+      error: safeFailureText(failureText(native.params.error)) || CLOUD_TASK_FAILED,
     }
   }
 

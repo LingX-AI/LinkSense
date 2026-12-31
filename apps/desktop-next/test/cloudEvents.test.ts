@@ -1182,3 +1182,52 @@ test('cloud native plan snapshots stay one latest checklist across live updates 
     total: 1,
   })
 })
+
+test('a failed cloud reply keeps its own reason with or without partial text, even after a refresh', () => {
+  const detail = runningDetail()
+  const reason = 'No remaining credits for this workspace'
+  const turns = [{ ...detail.turns[0], status: 'failed' as const, error_message: reason }]
+  const partial = { ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant' as const, content_text: 'Partial' }
+  for (const messages of [detail.messages, [...detail.messages, partial]]) {
+    const view = transcriptFromCloud({ ...detail, turns, messages })
+    const reply = view.messages.at(-1)!
+    assert.equal(reply.status, 'error')
+    assert.equal(reply.role, 'assistant')
+    assert.deepEqual(reply.parts.at(-1), { type: 'error', message: reason })
+    assert.equal(reply.parts.filter(part => part.type === 'error').length, 1)
+  }
+})
+
+test('only public terminal cloud errors are shown, and a pending retry is not terminal', () => {
+  const view = transcriptFromCloud(runningDetail())
+  const error = { message: 'Model project is suspended', codexErrorInfo: null }
+  const event = nativeConversationEventSchema.parse({
+    ...eventBase, event_type: 'error',
+    payload: { schema_version: 2, source: 'codex_app_server', method: 'error',
+      params: { turnId: 'turn-1', threadId: 'thread-1', willRetry: false, error } },
+  })
+  const failed = applyCloudEvent(view, event)
+  assert.equal(failed.error, error.message)
+  const terminal: ConversationEvent = {
+    ...eventBase, event_type: 'conversation.error',
+    payload: { schema_version: 1, error_code: 'TURN_FAILED', message_key: 'errors.turn' },
+  }
+  assert.equal(applyCloudEvent(failed, terminal).error, error.message)
+  const nextTurnId = '00000000-0000-4000-8000-000000000019'
+  const next = applyCloudEvent(failed, {
+    ...eventBase, event_type: 'conversation.status.changed', turn_id: nextTurnId,
+    payload: { schema_version: 1, turn_id: nextTurnId, turn_status: 'running', conversation_execution_status: 'running' },
+  })
+  assert.equal(next.error, null)
+  assert.equal(applyCloudEvent(next, event), next)
+  assert.equal(applyCloudEvent(view, { ...event, visibility: 'internal_sanitized' }).error, null)
+  const retry = nativeConversationEventSchema.parse({ ...event, payload: { ...event.payload,
+    params: { ...event.payload.params, willRetry: true } } })
+  assert.equal(applyCloudEvent(view, retry).busy, true)
+  const end = nativeConversationEventSchema.parse({
+    ...eventBase, event_type: 'turn/completed',
+    payload: { schema_version: 2, source: 'codex_app_server', method: 'turn/completed',
+      params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'failed', error } } },
+  })
+  assert.deepEqual(applyCloudEvent(view, end).messages.at(-1)?.parts.at(-1), { type: 'error', message: error.message })
+})

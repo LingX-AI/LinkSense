@@ -9,7 +9,7 @@ export const sideChatTimeoutCode = 'SIDE_CHAT_TIMEOUT'
 export type SideChatResult =
   | { state: 'done'; reply: string }
   | { state: 'stopped' }
-  | { state: 'failed'; errorCode?: typeof sideChatTimeoutCode }
+  | { state: 'failed'; errorCode?: typeof sideChatTimeoutCode; message?: string }
 export const sideChatReplyLimit = 24_000
 export const sideChatMainMessageLimit = 12_000
 const question = z.string().max(12_000)

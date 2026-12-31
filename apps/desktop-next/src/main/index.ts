@@ -1233,7 +1233,7 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown): Promise<SideChatR
     if (signal.aborted && signal.reason === controller.signal.reason) return { state: 'stopped' }
     if (signal.reason?.name === 'TimeoutError' || (error instanceof Error && error.name === 'TimeoutError'))
       return { state: 'failed', errorCode: sideChatTimeoutCode }
-    return { state: 'failed' }
+    return { state: 'failed', message: describeFailureCause(error) }
   } finally {
     sideChatRuns.delete(input.requestId)
   }
@@ -2411,7 +2411,7 @@ ipcMain.handle('linksense:cloud:start-events', async (event, conversationId: unk
     win?.webContents.send('linksense:cloud-stream-state', {
       conversationId,
       state,
-      error,
+      error: error && describeFailureCause(error),
     })
   }
   void linkSenseCloud.stream(

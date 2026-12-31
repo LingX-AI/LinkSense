@@ -388,6 +388,13 @@ try {
   assert.equal(await question.innerText(), 'Another question')
   assert.equal(await attached.count(), 0, 'A timeout must not add the previous attachment to a new draft')
 
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('side-chat:ask')
+    ipcMain.handle('side-chat:ask', () => ({ state: 'failed', message: 'HARNESS_TURN_FAILED\nUnexpected response from test region.' }))
+  })
+  await question.press('Enter')
+  await side.getByText('Unexpected response from test region.', { exact: true }).waitFor()
+
   const filename = 'report-' + 'x'.repeat(100) + '.ts'
   await writeFile(join(cwd, filename), 'export const sideChatPreview = true')
   await app.evaluate(({ ipcMain }, name) => {

@@ -5,6 +5,7 @@ import {
   type SideChatLocalRequest,
   type SideChatReference,
 } from '../shared/side-chat.ts'
+import { describeFailureCause } from '../shared/failure-message.ts'
 import { sideChatPrompt } from '../shared/side-chat-context.ts'
 import type { SharedModelConfig } from './model-providers.ts'
 import { JsonRpcProcess } from './runtime/json-rpc.ts'
@@ -38,7 +39,7 @@ export async function runLocalSideChat(
         void resolveModel().then(result => {
           if (!signal.aborted) opened.send({ id: message.id, result })
         }).catch(error => {
-          if (!signal.aborted) opened.send({ id: message.id, result: { error: error instanceof Error ? error.message : 'MODEL_PROVIDER_KEY_UNAVAILABLE' } })
+          if (!signal.aborted) opened.send({ id: message.id, result: { error: describeFailureCause(error) || 'MODEL_PROVIDER_KEY_UNAVAILABLE' } })
         })
       } else if (message.method === 'permission.request' || message.method === 'elicitation.request') {
         opened.send({ id: message.id, result: { action: 'cancel', option_id: null } })

@@ -886,7 +886,9 @@ test('cloud side chat submits a reference to the child thread and reads only its
       })
       return envelope({
         ...snapshot, conversation: { ...snapshot.conversation, id: child },
-        turns: snapshot.turns.map(turn => ({ ...turn, conversation_id: child })),
+        turns: snapshot.turns.map(turn => ({ ...turn, conversation_id: child,
+          ...(snapshots > 2 ? { status: 'failed', error_message: 'Budget exhausted on workspace 7' } : {}),
+        })),
         messages: snapshot.messages.map(message => ({ ...message, conversation_id: child })),
       })
     },
@@ -906,6 +908,10 @@ test('cloud side chat submits a reference to the child thread and reads only its
     `/api/v1/conversations/${child}/events?last_event_id=${encodeURIComponent(child + ':8')}`,
     `/api/v1/conversations/${child}`,
   ])
+  await assert.rejects(new LinkSenseCloudClient(auth).askSideChat({
+    location: 'cloud', taskId: conversationId, requestId: fileId, accountScope: 'active',
+    source: { messageId, text: 'The source excerpt' }, question: 'Explain this',
+  }, signal, () => {}), /Budget exhausted on workspace 7/)
 })
 
 test('opening a completed cloud task acknowledges only its read flag on the active account', async () => {
@@ -948,4 +954,23 @@ test('renaming a cloud chat patches only its title within the current account sc
   await assert.rejects(client.rename(conversationId, 'Project review', ''))
   await assert.rejects(client.rename(conversationId, 'Project review', 'different-response'))
   assert.deepEqual(calls, ['active', 'different-response'])
+})
+
+test('the cloud client keeps nested provider reasons while excluding headers and secrets', async () => {
+  const client = new LinkSenseCloudClient({
+    authorizedRequest: async () => Response.json({ error: { message: 'Project disabled. Bearer example-value', debug: 'not public' } },
+      { status: 403 }),
+  } as unknown as LinkSenseAuthClient)
+  await assert.rejects(client.send(conversationId, 'Follow up'), { message: 'Project disabled. Bearer [redacted]' })
+})
+
+test('cloud requests and stopped event streams keep safe error text even without a JSON envelope', async () => {
+  const client = new LinkSenseCloudClient({
+    authorizedRequest: async () => new Response('Workspace disabled', { status: 403 }),
+  } as unknown as LinkSenseAuthClient)
+  await assert.rejects(client.send(conversationId, 'Follow up'), { message: 'Workspace disabled' })
+  const states: unknown[] = []
+  await client.stream(conversationId, null, new AbortController().signal, () => assert.fail(),
+    (state, error) => states.push({ state, error }))
+  assert.deepEqual(states, [{ state: 'stopped', error: 'Workspace disabled' }])
 })

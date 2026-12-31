@@ -44,6 +44,7 @@ import { cloudAccount, type CloudHistory } from './useCloudHistory'
 import { combineDraftText, draftKey, readDraft, saveDraft, type MentionSpan } from './taskDrafts'
 import { useCloudModelPreference } from './useCloudModelPreference'
 import { useDraftStorage } from './useDraftStorage'
+import { userErrorMessage } from './errorPresentation'
 import {
   cloudDraftFingerprint, consumeCloudSubmissionDraft, readableCloudError as readableError, submitCloudDraft,
   readCloudAnnotationUploads, saveCloudAnnotationUploads, type CloudAnnotationUpload,
@@ -690,7 +691,9 @@ export function CloudWorkspace({
       queueEventRef.current(message)
     })
     const offState = window.linksense.onLinkSenseCloudStreamState(state => {
-      if (state.conversationId === selectedRef.current) setStreamState(state)
+      if (state.conversationId !== selectedRef.current) return
+      setStreamState(state)
+      if (state.state === 'stopped' && state.error) setError(readableError(state.error))
     })
     return () => {
       offEvent()
@@ -985,9 +988,9 @@ export function CloudWorkspace({
         })
       }
       return true
-    } catch {
+    } catch (error) {
       if (conversationId === selectedRef.current && previousScope.current === connectionScope) {
-        setError(t('cloud.resources.steerFailed'))
+        setError(userErrorMessage(error, t, t('cloud.resources.steerFailed')))
       }
       return false
     } finally {
@@ -1242,8 +1245,11 @@ export function CloudWorkspace({
         if (conversationId) scheduleAttentionRefresh(conversationId)
       } else if (message === 'CLOUD_ANNOTATION_STAGED') setError(t('cloud.errors.annotationStaged'))
       else if (message === 'CLOUD_ATTACHMENT_REQUIRED') setError(t('cloud.errors.chooseLocalFile'))
-      else setError(attemptedDelivery === 'queue' ? t(message.startsWith('PENDING_REQUEST_LIMIT_REACHED:')
-        ? 'runningMessages.queueFull' : queuing ? 'runningMessages.queueFailed' : 'runningMessages.queueUncertain') : message)
+      else if (attemptedDelivery === 'queue') {
+        const hint = message.startsWith('PENDING_REQUEST_LIMIT_REACHED:')
+          ? 'runningMessages.queueFull' : queuing ? 'runningMessages.queueFailed' : 'runningMessages.queueUncertain'
+        setError(userErrorMessage(error, t, t(hint)))
+      } else setError(message)
       if ((queuing || attemptedDelivery === 'queue') && conversationId) scheduleAttentionRefresh(conversationId)
       return false
     } finally {

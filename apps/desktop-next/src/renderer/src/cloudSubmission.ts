@@ -4,6 +4,8 @@ import type { BrowserAnnotationDraft } from '../../shared/in-app-browser.ts'
 import type { LinkSenseCloudDetail, LinkSenseCloudSendInput, LinkSenseCloudSendReceipt } from '../../shared/linksense.ts'
 import type { LinkSenseApi } from '../../shared/protocol.ts'
 import { stagedCloudAttachments, type CloudAttachmentDraft } from './cloudAttachments.ts'
+import { describeFailureCause } from '../../shared/failure-message.ts'
+import { cleanErrorMessage } from './errorPresentation.ts'
 import { cloudExecutionBusy } from './cloudEvents.ts'
 import { readDraft, saveDraft } from './taskDrafts.ts'
 
@@ -86,10 +88,7 @@ export async function consumeCloudSubmissionDraft(
 }
 
 export function readableCloudError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error)
-  return raw
-    .replace(/^(?:Error:\s*)?Error invoking remote method '[^']+':\s*/i, '')
-    .replace(/^Error:\s*/i, '')
+  return cleanErrorMessage(describeFailureCause(error))
 }
 
 export type CloudSubmissionFile = { attachment: CloudAttachmentDraft; annotation?: BrowserAnnotationDraft }

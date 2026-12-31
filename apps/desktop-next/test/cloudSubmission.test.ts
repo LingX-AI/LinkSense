@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { CONVERSATION_TURN_ACTIVE } from '@linksense/shared'
 import type { LinkSenseCloudDetail, LinkSenseCloudSendInput } from '../src/shared/linksense.ts'
-import { submitCloudDraft, type CloudSubmission } from '../src/renderer/src/cloudSubmission.ts'
+import { readableCloudError, submitCloudDraft, type CloudSubmission } from '../src/renderer/src/cloudSubmission.ts'
 
 const input: LinkSenseCloudSendInput = {
   conversationId: '00000000-0000-4000-8000-000000000501',
@@ -104,4 +104,9 @@ test('an ambiguous queue response after switching delivery reconciles an accepte
     assert.deepEqual(result.confirmed?.acceptedSubmissionKeys, [saved[0].id])
   })
   assert.equal(queued.length, 1)
+})
+
+test('cloud submission keeps the rejection prefix and original reason without credentials', () => {
+  assert.equal(readableCloudError(new Error("Error invoking remote method 'cloud': Error: CONFLICT: Busy. Bearer fixture-value")),
+    'CONFLICT: Busy. Bearer [redacted]')
 })

@@ -496,6 +496,7 @@ test('explicit cloud queue retry keeps its request key and uploaded image until 
     await send.click()
     await page.waitForFunction(count => window.submissions.length === count, count)
     await input.getByText('Compare this screenshot', { exact: true }).waitFor()
+    await page.getByRole('alert').getByText(/Network response lost/).waitFor({ timeout: 5000 })
   }
   const keys = () => page.evaluate(() => window.submissions.map(item => item.idempotencyKey))
   const [first, retry] = await keys()

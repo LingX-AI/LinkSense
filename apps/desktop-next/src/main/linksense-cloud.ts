@@ -30,6 +30,8 @@ import { openAsBlob } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
+import { failureText, safeFailureText } from '../shared/failure-message.ts'
+import { readProviderError } from './model-providers.ts'
 import { contextBreakdownSchema } from '../shared/context-usage.ts'
 import { sideChatReplyLimit, type SideChatRequest } from '../shared/side-chat.ts'
 
@@ -258,23 +260,15 @@ const activeTurnConflictSchema = z.object({
 })
 
 function errorMessage(status: number, payload: unknown): string {
-  if (payload && typeof payload === 'object') {
-    const record = payload as Record<string, unknown>
-    const code = typeof record.error_code === 'string' ? record.error_code : null
-    const message =
-      typeof record.message === 'string'
-        ? record.message
-        : typeof record.error === 'string'
-          ? record.error
-          : null
-    if (code) return `${code}: ${message ?? `HTTP ${status}`}`
-    if (message) return message
-  }
-  return `LinkSense request failed (HTTP ${status})`
+  const code = payload && typeof payload === 'object' && 'error_code' in payload && typeof payload.error_code === 'string'
+    ? safeFailureText(payload.error_code) : ''
+  const message = safeFailureText(failureText(payload))
+  if (code) return code + ': ' + (message && message !== code ? message : 'HTTP ' + status)
+  return message || 'LinkSense request failed (HTTP ' + status + ')'
 }
 
 async function readError(response: Response): Promise<unknown> {
-  return readJson(response).catch(() => null)
+  return readProviderError(response, AbortSignal.timeout(CLOUD_TURN_OPERATION_TIMEOUT_MS))
 }
 
 export function parseFrame(frame: string): {
@@ -551,7 +545,7 @@ export class LinkSenseCloudClient {
     const opened = await this.auth.authorizedRequest(`/api/v1/conversations/${taskId}/side-chat`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(selection), signal,
     }, accountScope)
-    if (!opened.ok) throw new Error('SIDE_CHAT_UNAVAILABLE')
+    if (!opened.ok) throw new Error(errorMessage(opened.status, await readError(opened)))
     const side = sideChatSchema.parse(envelopeSchema.parse(await readJson(opened)).data)
     if (side.parent_conversation_id !== taskId || side.reference.source_conversation_id !== taskId ||
         side.reference.source_message_id !== source.messageId ||
@@ -602,7 +596,7 @@ export class LinkSenseCloudClient {
           message_display: { kind: 'conversation_reference', reference_id: side.reference.id, request: requestText },
         }),
       }, accountScope)
-      if (submitted.status !== 202) throw new Error('SIDE_CHAT_SEND_FAILED')
+      if (submitted.status !== 202) throw new Error(errorMessage(submitted.status, await readError(submitted)))
       const { turn_id: turnId } = sendReceiptSchema.parse(envelopeSchema.parse(await readJson(submitted)).data)
       acceptedTurnId = turnId
       const reply = (detail: LinkSenseCloudDetail) => detail.messages.filter(message => message.turn_id === turnId && message.role === 'assistant')
@@ -635,7 +629,8 @@ export class LinkSenseCloudClient {
         signal.throwIfAborted()
         detail = await this.get(childId, accountScope, signal)
       }
-      if (terminal(detail)?.status !== 'completed') throw new Error('SIDE_CHAT_REPLY_FAILED')
+      const outcome = terminal(detail)
+      if (outcome?.status !== 'completed') throw new Error(outcome?.error_message || outcome?.error_code || 'SIDE_CHAT_REPLY_FAILED')
       const text = reply(detail).trim()
       if (!text) throw new Error('SIDE_CHAT_EMPTY_REPLY')
       return text
@@ -931,12 +926,8 @@ export class LinkSenseCloudClient {
           `/api/v1/conversations/${id}/events${query}`,
           { headers, signal }, scope,
         )
-        if (response.status === 401 || response.status === 403) {
-          onState('stopped', 'LinkSense session expired')
-          return
-        }
-        if (response.status === 404) {
-          onState('stopped', 'Conversation not found')
+        if ([401, 403, 404].includes(response.status)) {
+          onState('stopped', errorMessage(response.status, await readError(response)))
           return
         }
         if (!response.ok || !response.body) {

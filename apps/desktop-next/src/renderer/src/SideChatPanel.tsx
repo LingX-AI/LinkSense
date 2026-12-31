@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { cleanErrorMessage } from './errorPresentation'
+import { describeFailureCause } from '../../shared/failure-message'
 import { useTranslation } from 'react-i18next'
 import { ArrowUp, Forward, MessagesSquare, Square, X } from 'lucide-react'
 import {
@@ -226,8 +228,8 @@ export function SideChatPanel({
       }
       result = await window.linksense.askSideChat(request.location === 'local'
         ? { ...request, question, mentions, history } : request)
-    } catch {
-      result = { state: 'failed' }
+    } catch (error) {
+      result = { state: 'failed', message: cleanErrorMessage(describeFailureCause(error)) }
     }
     if (running.current !== requestId) return
     running.current = null
@@ -271,7 +273,10 @@ export function SideChatPanel({
             parts: turn.reply ? [{ type: 'text', text: turn.reply }] : [],
             duration_ms: turn.duration_ms ?? null,
           }
-          if (turn.state === 'failed' && turn.errorCode) assistantMessage.parts.push({ type: 'error', message: turn.errorCode })
+          if (turn.state === 'failed') {
+            const message = turn.message || turn.errorCode
+            if (message) assistantMessage.parts.push({ type: 'error', message })
+          }
           const extraActions = turn.reply.trim() && turn.state !== 'running' && onBringToMain ? (
             <Button bare type="button" className="msg-action msg-action-wide"
               onClick={() => onBringToMain(turn.reply.trim())}>
