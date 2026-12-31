@@ -7,6 +7,11 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./core-mcp-tools": {
+      "development": "./src/core-mcp-tools.ts",
+      "types": "./dist/core-mcp-tools.d.ts",
+      "import": "./dist/core-mcp-tools.js"
+    },
     "./harness-events": {
       "development": "./src/harness-events.ts",
       "types": "./dist/harness-events.d.ts",
@@ -27,6 +32,11 @@
       "types": "./dist/codex-session.d.ts",
       "import": "./dist/codex-session.js"
     },
+    "./ai-sdk-gateway": {
+      "development": "./src/ai-sdk-gateway.ts",
+      "types": "./dist/ai-sdk-gateway.d.ts",
+      "import": "./dist/ai-sdk-gateway.js"
+    },
     "./durable-agent": {
       "development": "./src/durable-agent.ts",
       "types": "./dist/durable-agent.d.ts",
@@ -46,6 +56,16 @@
       "development": "./src/versions.ts",
       "types": "./dist/versions.d.ts",
       "import": "./dist/versions.js"
+    },
+    "./next-step-suggestion": {
+      "development": "./src/next-step-suggestion.ts",
+      "types": "./dist/next-step-suggestion.d.ts",
+      "import": "./dist/next-step-suggestion.js"
+    },
+    "./desktop-skills": {
+      "development": "./src/desktop-skills.ts",
+      "types": "./dist/desktop-skills.d.ts",
+      "import": "./dist/desktop-skills.js"
     },
     "./workspace-sandbox": {
       "development": "./src/workspace-sandbox.ts",
@@ -80,6 +100,7 @@
     "@linksense/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.3",
     "ai": "7.1.16",
+    "yaml": "2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

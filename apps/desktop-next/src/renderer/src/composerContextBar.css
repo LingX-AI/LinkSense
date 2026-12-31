@@ -1,0 +1,66 @@
+.composer-context-bar {
+  display: flex;
+  min-width: 0;
+  min-height: 28px;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px 8px;
+  padding-inline: 2px;
+}
+.composer-context-bar .composer-location {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 2px 5px;
+  overflow: hidden;
+  padding: 0;
+}
+.composer-context-agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 24px;
+}
+.composer-context-agent img {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+.composer-context-agent img[data-agent='pi'] {
+  width: 14px;
+  height: 14px;
+}
+.composer-context-options {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-start: auto;
+  gap: 2px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+.composer-context-label {
+  display: inline-flex;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.composer-context-label svg { flex: none; }
+.composer-context-label bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

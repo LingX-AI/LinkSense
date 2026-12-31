@@ -2,6 +2,7 @@ import { APICallError } from "@ai-sdk/provider";
 import {
   browserUseToolName,
   coreMcpServerKey,
+  harnessToolActivityKind,
   modelGatewayErrorMessages,
   modelGatewayFailureCode,
   modelGatewayFailureCodeSchema,
@@ -22,7 +23,6 @@ export function isCodexReasoningSummary(metadata: unknown): boolean {
 }
 
 const toolActivityKinds = new Map<string, HarnessToolActivity>([
-  ["shell", "command"],
   ["shell_command", "command"],
   ["exec_command", "command"],
   ["command", "command"],
@@ -32,8 +32,6 @@ const toolActivityKinds = new Map<string, HarnessToolActivity>([
   ["write_file", "write"],
   ["file_edit", "write"],
   ["web_search", "search"],
-  ["WebSearch", "search"],
-  ["webSearch", "search"],
   ["search", "search"],
   ["search_web", "search"],
   ["search_knowledge_base", "knowledge"],
@@ -43,37 +41,17 @@ const toolActivityKinds = new Map<string, HarnessToolActivity>([
   ["register_artifact", "artifact"],
   ["generate_image", "image"],
   [browserUseToolName, "browser"],
-  ["bash", "command"],
-  ["Bash", "command"],
   ["view_image", "read"],
-  ["read", "read"],
-  ["Read", "read"],
-  ["readFile", "read"],
-  ["write", "write"],
-  ["Write", "write"],
-  ["writeFile", "write"],
-  ["edit", "write"],
-  ["Edit", "write"],
-  ["editFile", "write"],
-  ["apply_patch", "write"],
-  ["patchFiles", "write"],
-  ["deleteFile", "write"],
-  ["grep", "search"],
-  ["Grep", "search"],
-  ["glob", "search"],
-  ["Glob", "search"],
-  ["find", "search"],
-  ["ls", "read"],
-  ["listDirectory", "read"],
 ]);
 
-/** Use exact built-in and core tool names. Never forward arguments or paths. */
-export function toolActivityKind(toolName: string): HarnessToolActivity {
+/** Use builtin metadata and known tool names. Never forward arguments or paths. */
+export function toolActivityKind(toolName: string, canonicalKind?: string): HarnessToolActivity {
   const prefix = `mcp__${coreMcpServerKey}__`;
   const sdkPrefix = `mcp_${coreMcpServerKey}__`;
   const name = toolName.startsWith(prefix) ? toolName.slice(prefix.length)
     : toolName.startsWith(sdkPrefix) ? toolName.slice(sdkPrefix.length) : toolName;
-  return toolActivityKinds.get(name) ?? "other";
+  const kind = harnessToolActivityKind(name, canonicalKind);
+  return kind === "other" ? toolActivityKinds.get(name) ?? kind : kind;
 }
 
 const toolErrorEnvelope = z.object({

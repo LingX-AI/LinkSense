@@ -92,6 +92,8 @@ export const settingsMessages = {
     unsavedChangesTitle: "¿Descartar los cambios sin guardar?",
     unsavedChangesDescription:
       "Si sales de esta página, perderás las instrucciones personalizadas que no hayas guardado.",
+    unsavedFormDescription:
+      "Si sales de esta página, perderás los cambios sin guardar.",
     stayOnPage: "Permanecer en la página",
     discardChanges: "Descartar cambios",
     memory: "Memoria personal",

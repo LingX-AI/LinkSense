@@ -13,10 +13,12 @@ const server = new Server(
   { capabilities: { tools: {} } }
 )
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
+server.setRequestHandler(ListToolsRequestSchema, async ({ params }) => ({
+  ...(process.argv[2] === "cycle" || (process.argv[2] === "paged" && !params?.cursor)
+    ? { nextCursor: "next" } : {}),
   tools: [
     {
-      name: "echo",
+      name: params?.cursor === "next" ? "second" : "echo",
       description: "Echo one value",
       inputSchema: {
         type: "object",

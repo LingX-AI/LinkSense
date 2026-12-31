@@ -106,16 +106,17 @@ journal uses the new working directory and retains the native events.
 
 ### Live input and compaction
 
-Codex, Pi, and AI SDK expose `HarnessAgent.steer` for a running ordinary turn. The
-Runner binds each operation to its exact owner, conversation and turn, then
-waits for a native acknowledgement. Neither a delivery retry nor a lost
-acknowledgement starts a replacement turn. Plan and Goal turns do not expose
-live input. Claude Agent and DeepSeek Harness do not expose running-turn
-steering.
+Codex, Claude Code, Pi, and AI SDK expose `HarnessAgent.steer` for ordinary
+running turns. The Runner binds each operation to its owner, conversation and
+turn, then waits for a native acknowledgement. A delivery retry or lost
+acknowledgement never starts a replacement turn. DeepSeek Harness, Plan and
+Goal turns accept queued follow-ups only.
 
-None of the Vercel Harness V2 adapters exposes manual context compaction in
-this package. Pi, Codex, DeepSeek Harness, Claude Agent, and AI SDK still
-accept queued follow-up turns.
+Manual compaction is unavailable. When the context window is known, AI SDK
+can summarize older history at 85% usage. The summary uses the session's
+model and credentials and stays in the private checkpoint. See the
+[adapter notes](../../docs/research/codex-app-server-adapter-workarounds-2026-12-14.md)
+for the upstream patch and regression tests.
 
 The design borrows ordered stream events from AG-UI and explicit approval
 boundaries from CopilotKit. It does not add either SDK or expose an AG-UI

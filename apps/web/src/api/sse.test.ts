@@ -45,6 +45,7 @@ describe("conversation SSE", () => {
         `/conversations/${CONVERSATION_ID}/events`
       )
       expect(request?.[1]?.credentials).toBe("include")
+      expect(String(request?.[0])).not.toContain("execution_target")
       expect(new Headers(request?.[1]?.headers).get("authorization")).toBe(
         "Bearer access-token"
       )

@@ -436,12 +436,13 @@ async function main() {
       throw new Error(`unexpected tool-error: ${JSON.stringify(part)}`);
     }
   }
-  const [, competingDriveOutcome] = await drives;
+  const driveOutcomes = await drives;
   const finalText = await stream.text;
   assert.equal(finalText, "Supervisor read the restricted file, called mcp:test-ok, and streamed this answer.");
   assert.equal(deltas.join(""), finalText);
   assert.ok((partTypes["tool-result"] ?? 0) >= 2, `expected two tool-result parts, got ${JSON.stringify(partTypes)}`);
-  assert.equal(competingDriveOutcome, "skipped");
+  assert.ok(driveOutcomes.includes("skipped"), "at most one concurrent drive may run");
+  assert.equal(await supervisor.drive(sessionId), "skipped", "a finished submission must not run again");
   assert.equal(upstreamRequests.length, 3);
   assert.match(upstreamRequests[1]!.raw, new RegExp(evidenceMarker, "u"));
   assert.match(upstreamRequests[1]!.raw, /function_call_output|call_read_evidence/u);

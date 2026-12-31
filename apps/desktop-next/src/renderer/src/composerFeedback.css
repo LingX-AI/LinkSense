@@ -1,0 +1,184 @@
+.composer-area .composer-hint.image-input-warning {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-composer));
+  color: var(--text);
+}
+.composer-area .image-input-warning svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--warn);
+}
+:is(.composer-area, .side-chat-composer) .attachment-notice {
+  overflow-wrap: anywhere;
+}
+:is(.composer-area, .side-chat-composer) .attachment-notice > svg {
+  flex: none;
+}
+:is(.composer-area, .side-chat-composer) .attachments,
+.cloud-composer .cloud-composer-attachments {
+  max-height: min(22vh, 164px);
+  padding: 2px;
+  margin: -2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 6px;
+}
+:is(.composer-area, .side-chat-composer) .attach-file,
+.cloud-composer .cloud-composer-attachment {
+  padding: 4px 5px 4px 9px;
+  max-width: min(100%, 268px);
+  color: var(--text);
+  background: var(--bg-elevated);
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 20px;
+}
+:is(.composer-area, .side-chat-composer) .attach-file {
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+:is(.composer-area, .side-chat-composer) .attach-file > svg,
+.cloud-composer .cloud-composer-attachment > svg {
+  color: var(--text-secondary);
+  flex: none;
+}
+:is(.composer-area, .side-chat-composer) .attach-image {
+  border-radius: var(--r-sm);
+}
+:is(.composer-area, .side-chat-composer) .attach-remove,
+.cloud-composer .cloud-composer-attachment-remove {
+  position: static;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  background: transparent;
+  box-shadow: none;
+  flex: none;
+}
+:is(.composer-area, .side-chat-composer) .attach-remove:is(:hover, :focus-visible),
+.cloud-composer .cloud-composer-attachment-remove:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+:is(.composer-area, .side-chat-composer) .attach-image .attach-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 16%);
+}
+.cloud-composer .cloud-composer-attachment-size {
+  font-size: 11px;
+}
+.cloud-composer .cloud-composer-attachment:is(.state-uploading, .state-error) .cloud-composer-attachment-size {
+  color: inherit;
+}
+.cloud-composer .cloud-composer-attachment.state-uploading { color: var(--brand); }
+.cloud-composer .cloud-composer-attachment.state-error { color: var(--danger); }
+
+:is(.composer-area, .side-chat-composer) .send.stop,
+.cloud-composer .cloud-stop {
+  width: 32px;
+  height: 32px;
+  background: var(--text);
+  color: var(--bg);
+  border: 0;
+}
+.cloud-composer .cloud-stop:hover:not(:disabled) {
+  background: var(--text);
+  color: var(--bg);
+  opacity: .85;
+}
+.composer-area .send.stop:disabled,
+.cloud-composer .cloud-stop:disabled {
+  opacity: .6;
+}
+.composer-area .send:not(.stop):disabled,
+.cloud-composer .cloud-send:disabled {
+  background: color-mix(in srgb, var(--text) 8%, var(--bg-elevated));
+  color: var(--text-secondary);
+}
+
+.running-message-trigger {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 30px;
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+}
+.running-message-trigger:is(:hover, [data-popup-open]):not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.running-message-trigger:disabled { opacity: .55; }
+.queued-messages {
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--desktop-divider);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.queued-messages-heading {
+  padding: 3px 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.queued-messages ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(132px, 23vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 3px;
+}
+.queued-message {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 2px 5px;
+}
+.queued-message + .queued-message { border-top: 1px solid var(--desktop-divider); }
+.queued-message > svg { flex: none; }
+.queued-message-copy {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+.queued-message-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+}
+.queued-message-meta {
+  flex: none;
+  font-size: 11px;
+}
+
+.composer-command-input {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.composer, .cloud-composer) .cloud-spinner { animation: none; }
+}
+.queued-message-toggle { display: flex; align-items: center; gap: 6px; text-align: start; }
+.queued-message-toggle[aria-expanded=false] svg { transform: rotate(-90deg); }

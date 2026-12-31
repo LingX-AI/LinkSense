@@ -1,0 +1,90 @@
+name: Windows desktop
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/desktop-next/**'
+      - 'apps/web/src/styles/linksense-tokens.css'
+      - 'packages/shared/**'
+      - 'packages/ai-adapter/**'
+      - 'patches/@ai-sdk__harness-*.patch'
+      - '.github/workflows/desktop-windows.yml'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    name: Install and exercise Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install desktop dependencies
+        run: pnpm --filter link-sense --filter "@linksense/desktop-next..." install --frozen-lockfile
+      - name: Verify the desktop build environment
+        working-directory: apps/desktop-next
+        run: |
+          cargo --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node -e "console.log(require('electron'))"
+      - name: Package the application without agent CLIs
+        env:
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
+        run: pnpm desktop-next:package:win
+      - name: Check platform-specific behavior
+        working-directory: apps/desktop-next
+        run: |
+          pnpm typecheck
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test test/browserControl.test.ts test/claudeBinary.test.ts test/desktopFonts.test.ts test/computerStatus.test.ts test/computerGuide.test.ts test/quit.test.ts test/windowsSandbox.test.ts test/i18n.test.ts test/runtimeDiscovery.test.ts test/runtimeManager.test.ts
+      - name: Install, run a local task, resume after restart and uninstall
+        working-directory: apps/desktop-next
+        timeout-minutes: 14
+        run: |
+          $setup = @(Get-ChildItem dist/LinkSense-*-x64.exe)
+          if ($setup.Count -ne 1) { throw 'Expected one Windows installer' }
+          $install = Start-Process -FilePath $setup[0].FullName -ArgumentList '/S' -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "NSIS install failed ($($install.ExitCode))" }
+          $scheme = 'HKCU:\Software\Classes\linksense-desktop\shell\open\command'
+          $command = (Get-Item -LiteralPath $scheme).GetValue('')
+          if ($command -notmatch '^"([^"]+\\LinkSense\.exe)" -- "%1"$') { throw 'Missing quoted sign-in handler' }
+          $exe = $Matches[1]
+          $dir = Split-Path -Parent $exe
+          $resources = Join-Path $dir 'resources'
+          $bin = Join-Path $resources 'app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
+          if (Test-Path $bin) { throw 'Codex must be installed on demand' }
+          if (!(Test-Path "$resources/linksense-core.exe")) { throw 'Missing LinkSense core' }
+          & "$resources/computer/bin/agent-desktop.exe" --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/packaged-smoke.mjs "$exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $uninstall = Start-Process -FilePath "$dir/Uninstall LinkSense.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path $exe) -or (Test-Path $scheme)) { throw 'NSIS uninstall failed' }
+          Get-FileHash $setup[0].FullName -Algorithm SHA256
+      - name: Save the verified per-user installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linksense-windows-x64-${{ github.event.pull_request.head.sha || github.sha }}
+          path: apps/desktop-next/dist/LinkSense-*-x64.exe
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

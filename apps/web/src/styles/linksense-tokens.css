@@ -1,0 +1,36 @@
+/* Surfaces and text shared by LinkSense Web and the Electron workbench. */
+[data-ls-palette='web'],
+:root {
+  --ls-canvas: #ffffff;
+  --ls-card: #ffffff;
+  --ls-sidebar: #f7f8fa;
+  --ls-text: #1c2238;
+  --ls-heading: #171b40;
+  --ls-muted: #626e86;
+  --ls-border: #e5e8f0;
+  --ls-divider: #e7eaf1;
+  --ls-primary: #0874ff;
+  --ls-primary-action: #0070f5;
+  --ls-primary-foreground: #ffffff;
+  --ls-selection: #e9f1ff;
+  --ls-selection-border: #c9dbf5;
+  --ls-card-radius: 12px;
+}
+
+.dark,
+:root[data-theme='dark'] [data-ls-palette='web'],
+:root[data-theme='dark'] {
+  --ls-canvas: #141414;
+  --ls-card: #202020;
+  --ls-sidebar: #202020;
+  --ls-text: #d8d8d8;
+  --ls-heading: #eef1f8;
+  --ls-muted: #adb6c8;
+  --ls-border: #383e4b;
+  --ls-divider: #383e4b;
+  --ls-primary: #8bb6ff;
+  --ls-primary-action: var(--ls-primary);
+  --ls-primary-foreground: #142447;
+  --ls-selection: #293347;
+  --ls-selection-border: #435a7e;
+}

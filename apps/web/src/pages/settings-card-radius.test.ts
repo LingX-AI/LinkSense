@@ -4,6 +4,7 @@ import { compile } from "tailwindcss"
 import { describe, expect, it } from "vitest"
 
 import appStyles from "@/index.css?raw"
+import sharedTokens from "@/styles/linksense-tokens.css?raw"
 import tableSource from "@/components/ui/table.tsx?raw"
 import adminKnowledgeSource from "@/pages/admin-knowledge-base-page.tsx?raw"
 
@@ -59,8 +60,13 @@ describe("settings card radius", () => {
 
   it("generates card utilities that follow one configurable token without a fixed cap", async () => {
     expect(appStyles.match(/--app-card-radius:\s*[^;]+;/gu)).toHaveLength(1)
-    expect(appStyles.match(/:root\s*\{[^}]*\}/u)?.[0]).toMatch(
-      /--app-card-radius:\s*\d+(?:\.\d+)?(?:px|rem);/u
+    expect(appStyles).toContain('@import "./styles/linksense-tokens.css"')
+    expect(appStyles.match(/:root\s*\{[^}]*\}/u)?.[0]).toContain(
+      "--app-card-radius: var(--ls-card-radius);"
+    )
+    expect(sharedTokens.match(/--ls-card-radius:\s*[^;]+;/gu)).toHaveLength(1)
+    expect(sharedTokens.match(/:root\s*\{[^}]*\}/u)?.[0]).toMatch(
+      /--ls-card-radius:\s*\d+(?:\.\d+)?(?:px|rem);/u
     )
     const theme = appStyles.match(/@theme inline\s*\{[^}]*\}/u)?.[0]
     expect(theme).toBeDefined()

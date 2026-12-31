@@ -1,11 +1,18 @@
-import { harnessLimitReasonSchema, type HarnessFinishReason } from "@linksense/shared";
 import { createWriteStream } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import { harnessModelFailure, toolActivityKind } from "@linksense/ai-adapter/harness-events";
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { coreMcpServerKey, maxHarnessToolEvents, type HarnessToolActivity, type HarnessToolOutcome } from "@linksense/shared";
+import {
+  aiHarnessCapabilities,
+  coreMcpServerKey,
+  harnessLimitReasonSchema,
+  maxHarnessToolEvents,
+  type HarnessFinishReason,
+  type HarnessToolActivity,
+  type HarnessToolOutcome,
+} from "@linksense/shared";
 
 import { harnessPlan } from "./timeline.js";
 import { harnessArtifactReference, harnessToolPreview } from "./tool-preview.js";
@@ -62,7 +69,7 @@ try {
       if (
         message.type !== "steer" ||
         !started ||
-        (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") ||
+        aiHarnessCapabilities(harness).steer !== "native" ||
         collaborationMode === "plan" ||
         goal
       ) {
@@ -238,20 +245,27 @@ try {
             (part.finishReason === "stop" || part.finishReason === "length" ||
               (part.finishReason === "error" && outputLimited) ? part.finishReason : undefined);
         } else if (part.type === "tool-call") {
-          const context = { workspace: configuration.workspace, codexHome: configuration.runtimeHome };
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName), {
-            preview: harnessToolPreview(part, context),
-            plan: harnessPlan(part, context),
-            artifactRef: harnessArtifactReference(configuration.sessionId, part, context),
+          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName, part.canonicalKind), {
+            preview: part.preview, plan: part.plan, artifactRef: part.artifactRef,
           });
         } else if (part.type === "tool-result") {
-          reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName), { artifactFailure: part.artifactFailure, imageFileId: part.imageFileId });
+          reportTool(part.toolCallId, part.outcome, toolActivityKind(part.toolName, part.canonicalKind), {
+            artifactFailure: part.artifactFailure, imageFileId: part.imageFileId,
+          });
         }
       };
       if (command.type === "compact") throw new Error("Harness compaction is not supported");
       submitSteer = session.steer;
       try {
-        await session.stream({ prompt: command.text, emit, isOutputLimited: () => outputLimited });
+        const context = { workspace: configuration.workspace, codexHome: configuration.runtimeHome };
+        await session.stream({
+          prompt: command.text,
+          emit,
+          isOutputLimited: () => outputLimited,
+          projectToolPreview: (part) => harnessToolPreview(part, context),
+          projectToolPlan: (part) => harnessPlan(part, context),
+          projectArtifactRef: (part) => harnessArtifactReference(configuration.sessionId, part, context),
+        });
       } finally {
         streaming = false;
         promptEnded = true;

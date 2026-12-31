@@ -880,6 +880,9 @@ describe("word preview", () => {
       ".docx-editor__scroll-container"
     )
     if (!viewport) throw new Error("Missing Word viewport")
+    await waitFor(() =>
+      expect(viewport).toHaveAttribute("data-office-annotation-scope", "true")
+    )
     vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
       new DOMRect(100, 100, 600, 700)
     )

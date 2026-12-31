@@ -40,12 +40,28 @@ const capabilities: Record<AiHarnessKind, AiHarnessCapabilities> = {
   },
   pi: { tasks: workspaceTasks, nativeAppServer: false, plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
   dsh: { tasks: workspaceTasks, nativeAppServer: false, plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
-  claude: { tasks: workspaceTasks, nativeAppServer: false, plan: "managed", goal: "managed", steer: "unsupported", compact: "unsupported" },
+  claude: { tasks: workspaceTasks, nativeAppServer: false, plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
   "ai-sdk": { tasks: workspaceTasks, nativeAppServer: false, plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
 };
 
 export function aiHarnessCapabilities(harness: AiHarnessKind): AiHarnessCapabilities {
   return capabilities[harness];
+}
+
+/** Sanitized activity category; never derived from tool arguments or results. */
+export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
+export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
+
+/** Accept canonical kinds and names from tools without metadata, including DSH. */
+export function harnessToolActivityKind(toolName: string, canonicalKind?: string): HarnessToolActivityKind {
+  switch ((canonicalKind ?? toolName).toLowerCase()) {
+    case "shell": case "bash": return "command";
+    case "read": case "readfile": case "ls": case "listdirectory": case "webfetch": return "read";
+    case "write": case "writefile": case "edit": case "editfile":
+    case "apply_patch": case "patchfiles": case "deletefile": return "write";
+    case "grep": case "glob": case "find": case "websearch": return "search";
+    default: return canonicalKind ? harnessToolActivityKind(toolName) : "other";
+  }
 }
 
 export const harnessGoalOutcomeSchema = z.enum(["continue", "complete", "blocked"]);

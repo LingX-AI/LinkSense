@@ -1,0 +1,5 @@
+extends: ./electron-builder.yml
+
+# The Windows target must download Windows Electron instead of packing the
+# Electron binary installed for the host platform.
+electronDist: null

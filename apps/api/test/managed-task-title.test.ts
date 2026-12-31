@@ -1,45 +1,43 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { generateText } from "ai"
+import { MockLanguageModelV4 } from "ai/test"
+import { describe, expect, it, vi } from "vitest"
 
-const { createTaskLanguageModel, generateText } = vi.hoisted(() => ({
-  createTaskLanguageModel: vi.fn(() => ({ modelId: "title-model" })),
-  generateText: vi.fn(),
-}))
-
-vi.mock("ai", () => ({ generateText }))
-vi.mock("../src/adapters/task-language-model.js", () => ({
-  createTaskLanguageModel,
-}))
-
+import { createTaskLanguageModel } from "../src/adapters/task-language-model.js"
 import {
   ManagedTaskTitleGenerator,
   sanitizeTitle,
   type TaskTitleModelCall,
 } from "../src/adapters/dashscope-title.js"
 
-describe("ManagedTaskTitleGenerator", () => {
-  beforeEach(() => {
-    createTaskLanguageModel.mockClear()
-    generateText.mockReset()
-  })
+vi.mock("ai", { spy: true })
+vi.mock("../src/adapters/task-language-model.js", () => ({ createTaskLanguageModel: vi.fn() }))
 
+describe("ManagedTaskTitleGenerator", () => {
   it("calls the selected channel through the task protocol adapter", async () => {
-    generateText.mockResolvedValue({
-      text: "Managed title",
-      usage: {
-        totalTokens: 8,
-        inputTokens: 6,
-        outputTokens: 2,
-        inputTokenDetails: { cacheReadTokens: 1 },
-        outputTokenDetails: { reasoningTokens: 0 },
+    const model = new MockLanguageModelV4({
+      modelId: "title-model",
+      doGenerate: {
+        content: [{ type: "text", text: "Managed title" }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 6, noCache: 5, cacheRead: 1, cacheWrite: 0 },
+          outputTokens: { total: 2, text: 2, reasoning: 0 },
+        },
+        warnings: [],
       },
     })
+    vi.mocked(createTaskLanguageModel).mockReturnValueOnce(model)
     const generator = new ManagedTaskTitleGenerator({
       resolveTaskTitleModel: vi.fn(async () => runtime()),
     })
 
     await expect(
       generator.generate([{ role: "user", content: "name this task" }]),
-    ).resolves.toMatchObject({ title: "Managed title", model: "title-model" })
+    ).resolves.toMatchObject({
+      title: "Managed title",
+      model: "title-model",
+      usage: { totalTokens: 8, inputTokens: 6, cachedInputTokens: 1, outputTokens: 2, measurementMethod: "provider" },
+    })
 
     expect(createTaskLanguageModel).toHaveBeenCalledWith({
       model: "title-model",
@@ -49,13 +47,13 @@ describe("ManagedTaskTitleGenerator", () => {
     })
     expect(generateText).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: { modelId: "title-model" },
+        model,
         maxRetries: 0,
         timeout: { totalMs: 20_000 },
       }),
     )
-    expect(generateText.mock.calls[0]?.[0]).not.toHaveProperty("maxOutputTokens")
-    expect(generateText.mock.calls[0]?.[0]).not.toHaveProperty("temperature")
+    expect(vi.mocked(generateText).mock.calls[0]?.[0]).not.toHaveProperty("maxOutputTokens")
+    expect(vi.mocked(generateText).mock.calls[0]?.[0]).not.toHaveProperty("temperature")
   })
 
   it("uses the administrator-selected chat model and preserves provider usage", async () => {

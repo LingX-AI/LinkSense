@@ -36,10 +36,18 @@ for (const size of [16, 32, 48, 128]) {
 // The extension consumes the app's actual semantic colors without shipping its React/CSS runtime.
 const tokens = new Set(["--background", "--foreground", "--muted", "--muted-foreground", "--primary", "--primary-foreground", "--border", "--destructive", "--success", "--ring"]);
 const appCss = postcss.parse(await readFile(`${webRoot}/src/index.css`, "utf8"));
+const paletteCss = postcss.parse(await readFile(`${webRoot}/src/styles/linksense-tokens.css`, "utf8"));
 const theme = (selector) => {
   const rule = appCss.nodes.find(node => node.type === "rule" && node.selector === selector);
-  if (!rule) throw new Error(`Missing LinkSense theme ${selector}`);
-  const declarations = rule.nodes.filter(node => node.type === "decl" && tokens.has(node.prop));
+  const palette = paletteCss.nodes.find(node => node.type === "rule" && node.selectors.includes(selector));
+  if (!rule || !palette) throw new Error(`Missing LinkSense theme ${selector}`);
+  // Resolve aliases at build time so the popup and shadow root are independent of the host page.
+  const colors = new Map(palette.nodes.filter(node => node.type === "decl").map(node => [`var(${node.prop})`, node.value]));
+  const declarations = rule.nodes.filter(node => node.type === "decl" && tokens.has(node.prop)).map(node => {
+    const value = colors.get(node.value) ?? node.value;
+    if (value.includes("var(")) throw new Error(`Unresolved extension theme color ${selector} ${node.prop}`);
+    return node.clone({ value });
+  });
   const primary = declarations.find(node => node.prop === "--primary");
   if (!primary) throw new Error(`Missing LinkSense primary color ${selector}`);
   return { css: declarations.map(node => node.toString()).join(";"), primary: primary.value };

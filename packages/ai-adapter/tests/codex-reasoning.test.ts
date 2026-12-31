@@ -58,8 +58,9 @@ it("streams Codex text parts independently from summaries and retains completion
       reasoningEffort: "medium", gatewayBaseUrl: "http://127.0.0.1:9/v1",
       gatewayToken: randomBytes(32).toString("base64url"), signal: AbortSignal.timeout(8_000),
     });
+    const projectToolPreview = vi.fn((_tool: unknown) => undefined);
     try {
-      await session.stream({ prompt: "Test", emit: event => events.push(event) });
+      await session.stream({ prompt: "Test", emit: event => events.push(event), projectToolPreview });
     } finally {
       await session.close();
     }
@@ -73,9 +74,13 @@ it("streams Codex text parts independently from summaries and retains completion
     ]);
     expect(events.filter(event => event.type === "text-delta")).toEqual([{ type: "text-delta", id: "m", delta: "Done" }]);
     expect(JSON.stringify(events)).not.toContain("never-emit");
-    expect(events.filter(event => event.type === "tool-call")).toMatchObject([
+    expect(projectToolPreview.mock.calls.map(args => args[0])).toMatchObject([
       { toolCallId: "preview", input: { path: "plot.png" } },
       { toolCallId: "form", input: {} },
+    ]);
+    expect(events.filter(event => event.type === "tool-call")).toEqual([
+      { type: "tool-call", toolCallId: "preview", toolName: "mcp_linksense_core__view_image" },
+      { type: "tool-call", toolCallId: "form", toolName: "mcp_linksense_core__request_user_form" },
     ]);
     expect(events.filter(event => event.type === "tool-result")).toEqual([
       { type: "tool-result", toolCallId: "preview", toolName: "mcp_linksense_core__view_image", outcome: "completed", imageFileId: "249f308d-3d4e-4ee3-85df-063e972160e9" },

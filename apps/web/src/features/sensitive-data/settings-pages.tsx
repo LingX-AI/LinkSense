@@ -24,6 +24,7 @@ import { useAuth } from "@/app/auth-state"
 import { notify } from "@/components/feedback/notification"
 import { ErrorState, LoadingState } from "@/components/feedback/page-state"
 import { PasswordInput } from "@/components/forms/password-input"
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog"
 import { PageLayout } from "@/components/shell/page-layout"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -482,7 +483,11 @@ function adminDraft(
   }
 }
 
-export function PersonalSensitiveDataPage() {
+export function PersonalSensitiveDataPage({
+  rulesOnly = false,
+}: {
+  rulesOnly?: boolean
+}) {
   const { t } = useTranslation()
   const { user } = useAuth()
   const settings = useQuery({
@@ -517,10 +522,12 @@ export function PersonalSensitiveDataPage() {
             <ProtectionTabs
               showRules={showRules}
               preferences={
-                <PersonalSensitiveDataForm
-                  settings={settings.data}
-                  ownerId={user?.id}
-                />
+                !rulesOnly && (
+                  <PersonalSensitiveDataForm
+                    settings={settings.data}
+                    ownerId={user?.id}
+                  />
+                )
               }
             />
           )}
@@ -573,6 +580,14 @@ function PersonalSensitiveDataForm({
         if (!mutation.isPending) mutation.mutate(draft)
       }}
     >
+      <SettingsLeaveDialog
+        dirty={
+          draft.selection !== settings.preference.selection ||
+          draft.default_model_id !== settings.preference.default_model_id ||
+          draft.detection_prompt !== settings.preference.detection_prompt
+        }
+        pending={mutation.isPending}
+      />
       <FieldGroup>
         <Field>
           <FieldLabel htmlFor={`${id}-default`}>

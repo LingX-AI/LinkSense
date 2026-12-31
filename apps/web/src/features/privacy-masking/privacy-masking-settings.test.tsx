@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   defaultPrivacyMaskingSettings,
   updatePrivacyMaskingSettingsSchema,
 } from "@linksense/shared"
 
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog"
 import i18n from "@/i18n"
 import { ProtectionTabs } from "@/features/privacy-masking/privacy-masking-settings"
 import { privacyMaskingRuleMessages } from "@/features/privacy-masking/rule-messages"
@@ -49,6 +50,118 @@ function renderPage() {
     </QueryClientProvider>
   )
 }
+
+describe("desktop protection drafts", () => {
+  let url: string
+  const decisions: boolean[] = []
+  const recordDecision = (event: Event) => {
+    if (event instanceof CustomEvent && typeof event.detail === "boolean") {
+      decisions.push(event.detail)
+    }
+  }
+  const leave = () =>
+    window.dispatchEvent(
+      new Event("linksense:settings:leave", { cancelable: true })
+    )
+
+  beforeEach(async () => {
+    url = window.location.href
+    window.history.replaceState(null, "", "/settings/sensitive-data")
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    window.addEventListener("linksense:settings:decision", recordDecision)
+    await i18n.changeLanguage("zh-CN")
+  })
+
+  afterEach(() => {
+    window.removeEventListener("linksense:settings:decision", recordDecision)
+    window.sessionStorage.removeItem("linksense.desktopEditor")
+    window.history.replaceState(null, "", url)
+    decisions.length = 0
+  })
+
+  it("keeps a desktop masking draft on Escape and stops prompting after save", async () => {
+    window.history.replaceState(null, "", "/settings/mask")
+    const interaction = userEvent.setup()
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isActivityRequest(input)) return emptyActivity()
+      if (init?.method === "PUT") {
+        const { settings } = updatePrivacyMaskingSettingsSchema.parse(
+          JSON.parse(String(init.body))
+        )
+        return envelope({ revision: 1, settings })
+      }
+      return envelope({ revision: 0, settings: defaultPrivacyMaskingSettings })
+    })
+    vi.stubGlobal("fetch", request)
+    renderPage()
+    const toggle = await screen.findByRole("switch", {
+      name: i18n.t("settings.privacyMaskingEnabled"),
+    })
+    const save = screen.getByRole("button", { name: i18n.t("settings.privacyMaskingSave") })
+    expect(leave()).toBe(true)
+    await interaction.click(toggle)
+    await interaction.click(
+      screen.getByRole("tab", {
+        name: i18n.t("settings.privacyMaskingSectionActivity"),
+      })
+    )
+    await act(async () => expect(leave()).toBe(false))
+    expect(await screen.findByRole("alertdialog")).toBeVisible()
+    await interaction.keyboard("{Escape}")
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    await interaction.click(
+      screen.getByRole("tab", {
+        name: i18n.t("settings.privacyMaskingSectionSettings"),
+      })
+    )
+    expect(toggle).toBeChecked()
+    expect(save).toBeEnabled()
+    await interaction.click(save)
+    await waitFor(() => expect(save).toBeDisabled())
+    await waitFor(() => expect(leave()).toBe(true))
+    expect(request.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1)
+    expect(decisions).toEqual([false])
+  })
+
+  it.each(["escape", "discard"] as const)(
+    "answers once when two protection drafts are dirty and the user chooses %s",
+    async (choice) => {
+      render(
+        <>
+          <SettingsLeaveDialog dirty pending={false} />
+          <SettingsLeaveDialog dirty pending={false} />
+        </>
+      )
+
+      await act(async () => expect(leave()).toBe(false))
+      expect(screen.getAllByRole("alertdialog", { hidden: true })).toHaveLength(1)
+      const user = userEvent.setup()
+      if (choice === "escape") await user.keyboard("{Escape}")
+      else {
+        await user.click(
+          screen.getByRole("button", { name: i18n.t("settings.discardChanges") })
+        )
+      }
+      expect(decisions).toEqual([choice === "discard"])
+    }
+  )
+
+  it.each([true, false])(
+    "blocks leaving while a protection save is pending (pending form mounts first: %s)",
+    async (pendingFirst) => {
+      render(
+        <>
+          <SettingsLeaveDialog dirty pending={pendingFirst} />
+          <SettingsLeaveDialog dirty pending={!pendingFirst} />
+        </>
+      )
+
+      await act(async () => expect(leave()).toBe(false))
+      expect(decisions).toEqual([false])
+      expect(screen.queryByRole("alertdialog", { hidden: true })).toBeNull()
+    }
+  )
+})
 
 describe("privacy masking settings page", () => {
   it.each(["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"] as const)(

@@ -264,6 +264,12 @@ export const conversationRoutes: FastifyPluginAsync<{
     );
   });
 
+  app.get("/:id/session-stats", async (request, reply) => {
+    const user = (request as AuthenticatedRequest).authUser;
+    const { id } = uuidParamsSchema.parse(request.params);
+    return reply.send(ok(await services.conversations.sessionStats(user.id, id), request.id));
+  });
+
   app.get("/:id/interactive-task-state", async (request, reply) => {
     const user = (request as AuthenticatedRequest).authUser;
     const { id } = uuidParamsSchema.parse(request.params);

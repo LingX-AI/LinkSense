@@ -328,6 +328,20 @@ describe("default AI harness settings", () => {
     await expect(restarted.resolveDefaultAiHarness()).resolves.toBe("claude")
   })
 
+  it("keeps the saved Claude selection when a previous runtime is active and refuses unverified packages", async () => {
+    const state = fixture({ system_initialized: true, default_ai_harness: "pi" })
+    const service = state.service()
+    await expect(service.selectAiHarness(actorId, "claude", {})).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" })
+    expect(state.systemSetting.upsert).not.toHaveBeenCalled()
+    state.health.mockResolvedValueOnce({ ...state.runnerHealth, available_ai_harnesses: ["pi", "claude"] })
+    await expect(service.selectAiHarness(actorId, "claude", {})).resolves.toMatchObject({ selected: "claude", effective: "claude" })
+    expect(sanitizeAuditMetadata("default_ai_harness_selected", { harness: "claude", extra: "other" })).toEqual({ harness: "claude" })
+    const restarted = state.service()
+    await expect(restarted.bootstrap()).resolves.toMatchObject({ ai_harness: "claude" })
+    await expect(restarted.getAiHarnessSettings()).resolves.toMatchObject({ selected: "claude", effective: "claude", available: state.available })
+    await expect(restarted.resolveDefaultAiHarness()).resolves.toBe("claude")
+  })
+
   it("serializes concurrent changes and lets the administrator switch again", async () => {
     const initial = { system_initialized: true, organization_display_name: "Example", default_ai_harness: "dsh" }
     const { service, auditLog, systemSetting, acquireLock, health, runnerHealth, available } = fixture(initial)

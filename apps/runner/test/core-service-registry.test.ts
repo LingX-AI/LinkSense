@@ -171,6 +171,41 @@ describe("Core MCP module registry", () => {
     }
   })
 
+  it.each([false, true])("offers forms only for interactive default turns (automation=%s)", async automation => {
+    const client = new Client({ name: "core-form-fixture", version: "1" })
+    const environment = coreToolEnvironment({
+      conversationId,
+      collaborationMode: "default",
+      organizationMemoryEnabled: true,
+      endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
+      tokens: issueCoreToolTokens(),
+      knowledgeSearchTimeoutMs: 1_000,
+    })
+    try {
+      await client.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: ["--import", import.meta.resolve("tsx"), "--conditions=development",
+          fileURLToPath(new URL("../src/mcp/core-service-server.ts", import.meta.url))],
+        env: {
+          ...environment,
+          LINKSENSE_CORE_TOOL_PROFILE: "harness",
+          ...(automation ? { LINKSENSE_AUTOMATION_EXECUTION: "true" } : {}),
+          LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+        },
+      }))
+      const { tools } = await client.listTools()
+      expect(tools.map(tool => tool.name).sort()).toEqual(
+        coreMcpToolNamesFor("default").filter(name => !automation || name !== "request_user_form").sort(),
+      )
+      if (automation) {
+        await expect(client.callTool({ name: "request_user_form", arguments: {} }))
+          .rejects.toThrow("Core MCP tool is unavailable: request_user_form")
+      }
+    } finally {
+      await client.close()
+    }
+  })
+
   it("does not mount write or unrestricted modules with read-only harness credentials", async () => {
     const registry = createCoreMcpRegistry({
       environment: {

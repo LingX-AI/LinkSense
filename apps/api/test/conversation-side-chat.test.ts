@@ -90,9 +90,45 @@ describe("side chat context", () => {
     expect(context.userInput).not.toContain(reference.selection_text);
     expect(context.officeSelectionContext).toContain(reference.selection_text);
     expect(inspectOfficeAnnotationPrompt(prepared.inputText).display).toEqual(prepared.display);
-    expect(prepared.context).toEqual({ selection_text: reference.selection_text, recent_messages: [] });
+    expect(prepared.context).toEqual({
+      selection_text: reference.selection_text,
+      recent_messages: [],
+      main_chat_messages: [{ role: "assistant", text: "a".repeat(1_500) }],
+    });
     expect(conversationReferenceContextFromPersistedPrompt(prepared.inputText, prepared.display)).toEqual(prepared.context);
-    expect(db.conversation.findFirst).toHaveBeenCalledWith({ where: { id: parentId, ownerId: "owner" }, select: { id: true } });
+    expect(db.conversation.findFirst).toHaveBeenCalledWith({ where: { id: parentId, ownerId: "owner" }, select: { id: true, codexThreadId: true } });
+  });
+
+  it.each([null, "parent-thread"])("refreshes the latest visible main-chat messages for branch %s", async (codexThreadId) => {
+    const db = fixture();
+    db.conversation.findFirst.mockResolvedValue({ id: parentId, codexThreadId } as never);
+    db.conversationMessage.findMany.mockResolvedValueOnce([
+      { role: "assistant", contentText: "newest main answer" },
+      { role: "user", contentText: "latest main question" },
+    ] as never);
+    const input = { kind: "conversation_reference" as const, reference_id: reference.id, request: "Explain" };
+    const first = await prepareConversationReference(db as never, childId, input, "a".repeat(64));
+    expect(first.context.main_chat_messages).toEqual([
+      { role: "user", text: "latest main question" },
+      { role: "assistant", text: "newest main answer" },
+    ]);
+    const projected = { codexThreadId: null, codexTurnId: null, submittedBy: parent.ownerId };
+    expect(db.conversationTurn.findMany).toHaveBeenCalledWith({
+      where: {
+        conversationId: parentId,
+        ...(codexThreadId ? { OR: [{ codexThreadId }, projected] } : projected),
+      },
+      select: { id: true },
+    });
+    expect(conversationReferenceContextFromPersistedPrompt(first.inputText, first.display)?.main_chat_messages)
+      .toEqual(first.context.main_chat_messages);
+
+    db.conversationMessage.findMany.mockResolvedValueOnce([
+      { role: "assistant", contentText: "even newer main answer" },
+      { role: "user", contentText: "latest main question" },
+    ] as never);
+    const second = await prepareConversationReference(db as never, childId, input, "b".repeat(64));
+    expect(second.context.main_chat_messages?.at(-1)).toEqual({ role: "assistant", text: "even newer main answer" });
   });
 
   it("preserves bounded Unicode selection bytes in the device quote context", async () => {

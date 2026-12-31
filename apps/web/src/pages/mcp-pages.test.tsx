@@ -7,6 +7,7 @@ import {
   supportedLocales,
 } from "@linksense/shared"
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -36,6 +37,34 @@ afterEach(() => {
 })
 
 describe("McpManagementPage", () => {
+  it("protects a changed desktop server name but skips a pristine or restored form", async () => {
+    const url = window.location.href
+    window.history.replaceState(null, "", "/settings/mcp")
+    window.sessionStorage.setItem("linksense.desktopEditor", "1")
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => envelope({ items: [] })))
+      const interaction = userEvent.setup()
+      renderPage()
+      await interaction.click(
+        (await screen.findAllByRole("button", { name: "添加服务器" }))[0]!
+      )
+      const field = screen.getByLabelText(/^名称\s*\*?$/)
+      const leave = () => window.dispatchEvent(
+        new Event("linksense:settings:leave", { cancelable: true })
+      )
+      expect(leave()).toBe(true)
+      await interaction.type(field, "draft")
+      await act(async () => expect(leave()).toBe(false))
+      await interaction.click(await screen.findByRole("button", { name: "留在此页" }))
+      expect(field).toHaveValue("draft")
+      await interaction.clear(field)
+      expect(leave()).toBe(true)
+    } finally {
+      window.history.replaceState(null, "", url)
+      window.sessionStorage.removeItem("linksense.desktopEditor")
+    }
+  })
+
   it.each([0, 1, 3])(
     "groups %i MCP servers in one rounded card with separators only between rows",
     async (count) => {

@@ -4,6 +4,7 @@ import { compile } from "tailwindcss"
 import { describe, expect, it } from "vitest"
 
 import appStyles from "@/index.css?raw"
+import { expectThemeColor } from "@/test/theme-color"
 import feedbackSource from "@/pages/my-feedback-page.tsx?raw"
 import modelTableSource from "@/features/admin/model-settings-table.tsx?raw"
 
@@ -16,10 +17,10 @@ function rule(selector: string) {
 
 describe("card and form surfaces", () => {
   it("uses the reference gray for every dark card variant while preserving light surfaces", () => {
-    expect(rule(".dark")).toContain("--card: #202020;")
+    expectThemeColor("dark", "--card", "--ls-card", "#202020")
     expect(rule(".dark")).toContain("--card-soft: var(--card);")
     expect(rule(".dark")).toContain("--card-subtle: var(--card);")
-    expect(rule(":root")).toContain("--card: #ffffff;")
+    expectThemeColor("light", "--card", "--ls-card", "#ffffff")
     expect(rule(":root")).toContain(
       "--card-soft: color-mix(in oklab, var(--muted) 40%, transparent);"
     )

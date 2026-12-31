@@ -1,0 +1,127 @@
+appId: org.linksense.desktop
+productName: LinkSense
+copyright: Copyright © 2026 LinkSense
+electronDist: node_modules/electron/dist
+# Chromium resource packs for the languages available in LinkSense.
+electronLanguages: [en, zh-CN, es, pt-BR, fr, ja]
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - out/**/*
+  - package.json
+  # Use the Node DOCX converter without its Web build.
+  - "!node_modules/mammoth/mammoth.browser*.js"
+  - "!node_modules/**/*.{ts,cts,mts,map}"
+  - "!node_modules/libphonenumber-js{,/**}"
+  - "!node_modules/@types{,/**}"
+
+asar: true
+# The worker runs under Electron's Node runtime. Harness and DSH load ESM and native assets from disk.
+extraResources:
+  - from: resources/harness
+    to: harness
+    filter:
+      - package.json
+      - dist/**/*
+      - runtime-worker.mjs
+  - from: resources/harness/node_modules
+    to: harness/node_modules
+    filter:
+      - "**/*"
+      - "!@anthropic-ai/claude-agent-sdk-*{,/**}"
+      - "!**/.bin{,/**}"
+      - "!**/*.{ts,cts,mts,map}"
+  - from: resources/dsh
+    to: dsh
+    filter:
+      - package.json
+      - '*.mjs'
+      - LICENSE
+  - from: resources/dsh/node_modules
+    to: dsh/node_modules
+    filter:
+      - "**/*"
+      - "!**/.bin{,/**}"
+      - "!**/*.{ts,cts,mts,map}"
+
+protocols:
+  - name: LinkSense Desktop
+    schemes:
+      - linksense-desktop
+
+mac:
+  category: public.app-category.productivity
+  icon: src/main/assets/macos-icon-1024.png
+  identity: "-"
+  minimumSystemVersion: "13.0"
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  extendInfo:
+    NSAppleEventsUsageDescription: LinkSense uses Automation only when a task is allowed to operate another app.
+  entitlements: native/entitlements.mac.plist
+  entitlementsInherit: native/entitlements.mac.plist
+  target:
+    - target: dmg
+    - target: zip
+  extraResources:
+    - from: resources/dsh/bin/node
+      to: dsh/bin/node
+    - from: core/target/release/linksense-core
+      to: linksense-core
+    - from: resources/permission-guide
+      to: permission-guide
+      filter:
+        - bin/**
+        - LICENSE
+    - from: resources/computer
+      to: computer
+      filter:
+        - bin/agent-desktop
+        - bin/agent-desktop-macos-helper
+        - LICENSE
+        - NOTICE.txt
+    - from: src/main/assets/tray-template.png
+      to: tray-template.png
+    - from: src/main/assets/tray-template@2x.png
+      to: tray-template@2x.png
+
+win:
+  icon: src/main/assets/linksense.png
+  target:
+    - target: nsis
+      arch: [x64]
+  extraResources:
+    - from: resources/dsh/node.exe
+      to: dsh/node.exe
+    - from: core/target/release/linksense-core.exe
+      to: linksense-core.exe
+    - from: resources/computer
+      to: computer
+      filter:
+        - bin/agent-desktop.exe
+        - LICENSE
+        - NOTICE.txt
+    - from: src/main/assets/linksense.png
+      to: tray.png
+
+nsis:
+  oneClick: true
+  perMachine: false
+  include: scripts/windows-installer.nsh
+  deleteAppDataOnUninstall: false
+
+dmg:
+  artifactName: LinkSense-${version}-${arch}.${ext}
+  title: ${productName} ${version}
+  contents:
+    - x: 140
+      y: 220
+    - x: 420
+      y: 220
+      type: link
+      path: /Applications
+
+artifactName: LinkSense-${version}-${arch}.${ext}

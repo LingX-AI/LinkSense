@@ -12,7 +12,12 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
 import { toolActivityKind } from "@linksense/ai-adapter/harness-events";
-import type { AiHarnessKind, RunnerHarnessTurnEvent } from "@linksense/shared";
+import {
+  conversationFormRequestedSchema,
+  type AiHarnessKind,
+  type RunnerHarnessTurnEvent,
+  type RuntimeMcpServer,
+} from "@linksense/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import pino from "pino";
@@ -22,6 +27,7 @@ import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
 import * as codexVersion from "../src/codex/runtime-version.js";
 import {
+  harnessChildInputSchema,
   harnessChildOutputSchema,
   maxHarnessDeltaCharacters,
   maxHarnessTextCharacters,
@@ -440,7 +446,7 @@ it("preserves the previous completed checkpoint after rejecting a Pi compact", a
   );
 });
 
-it.each(["pi", "ai-sdk"] as const)("delivers %s steering once, guards identities, and settles the durable receipt only on a live child acknowledgement", async (harness) => {
+it.each(["pi", "ai-sdk", "claude"] as const)("delivers %s steering once, guards identities, and settles the durable receipt only on a live child acknowledgement", async (harness) => {
   const { input, runtime, children, createRuntime, workspaceManager } = await fixture({ harness });
   const operationId = randomUUID();
   const steer = { ...input, text: "private steering message", operationId };
@@ -486,8 +492,8 @@ it.each(["pi", "ai-sdk"] as const)("delivers %s steering once, guards identities
   expect(children).toHaveLength(1);
 });
 
-it("can interrupt a Pi turn while a steering write is stalled without replaying or acknowledging it", async () => {
-  const { input, runtime, children } = await fixture();
+it.each(["pi", "claude"] as const)("can interrupt a %s turn while a steering write is stalled without replaying or acknowledging it", async (harness) => {
+  const { input, runtime, children } = await fixture({ harness });
   const operationId = randomUUID();
   const blocked = deferred<void>();
   await runtime.beginStartOperation(input);
@@ -518,6 +524,8 @@ it.each([
   { harness: "pi", mode: { goal: { objective: "finish" } } },
   { harness: "ai-sdk", mode: { collaborationMode: "plan" } },
   { harness: "ai-sdk", mode: { goal: { objective: "finish" } } },
+  { harness: "claude", mode: { collaborationMode: "plan" } },
+  { harness: "claude", mode: { goal: { objective: "finish" } } },
   { harness: "dsh", mode: {} },
 ] as const)("does not steer $harness in an unsupported turn $mode", async ({ harness, mode }) => {
   const { input, runtime, children } = await fixture({ harness });
@@ -679,10 +687,21 @@ it.each([
   ["edit", "write"],
   ["grep", "search"],
   ["glob", "search"],
+  ["webSearch", "search"],
+  ["webFetch", "read"],
+  ["Bash", "command"],
+  ["listDirectory", "read"],
+  ["mcp__private__Read", "other"],
   ["unknown", "other"],
   ["constructor", "other"],
 ] as const)("classifies native %s calls as %s without exposing tool arguments", (tool, kind) => {
   expect(toolActivityKind(tool)).toBe(kind);
+});
+
+it("prefers a known canonical tool kind and falls back to the native name", () => {
+  expect(toolActivityKind("Read", "shell")).toBe("command");
+  expect(toolActivityKind("file_read", "shell")).toBe("command");
+  expect(toolActivityKind("Read", "unknown")).toBe("read");
 });
 
 it("keeps a single active Codex prompt alive past three minutes until native completion", async () => {
@@ -950,6 +969,37 @@ it("reports harness tool calls as sanitized activity events and completes the tu
     .toBe(true);
 });
 
+it("keeps the MCP user form available for Codex default turns but not Plan", async () => {
+  const envFor = (conversationId: string, tokens: CoreToolTokens) => ({
+    LINKSENSE_CONVERSATION_ID: conversationId,
+    LINKSENSE_FORM_SERVICE_TOKEN: tokens.interactiveForm,
+  });
+  const options = {
+    harness: "codex" as const,
+    coreMcpServer: { command: "/usr/bin/node", args: ["/opt/linksense/core-server.js"] },
+    coreToolEnvironmentFor: envFor,
+  };
+  const first = await fixture(options);
+  await first.runtime.beginStartOperation(first.input);
+  const defaultChild = await childAt(first.children, 0);
+  const defaultOpen = defaultChild.messages[0];
+  if (defaultOpen?.type !== "open" || !defaultOpen.coreMcpServer) throw new Error("missing core MCP configuration");
+  const defaultToken = defaultOpen.coreMcpServer.env.LINKSENSE_FORM_SERVICE_TOKEN;
+  if (!defaultToken) throw new Error("missing form credential");
+  expect(first.runtime.authorizeCoreToolTurn(first.input.conversationId, "interactiveForm", defaultToken)).toMatchObject({
+    collaborationMode: "default",
+  });
+
+  const second = await fixture(options);
+  await second.runtime.beginStartOperation({ ...second.input, collaborationMode: "plan" });
+  const planChild = await childAt(second.children, 0);
+  const planOpen = planChild.messages[0];
+  if (planOpen?.type !== "open" || !planOpen.coreMcpServer) throw new Error("missing core MCP configuration");
+  const planToken = planOpen.coreMcpServer.env.LINKSENSE_FORM_SERVICE_TOKEN;
+  if (!planToken) throw new Error("missing catalog credential");
+  expect(second.runtime.authorizeCoreToolTurn(second.input.conversationId, "interactiveForm", planToken)).toBeNull();
+});
+
 it("launches the core MCP server with per-turn tokens and authorizes its requests only while the turn runs", async () => {
   let siteToken = "";
   const { input, runtime, children } = await fixture({
@@ -972,6 +1022,7 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(open.coreMcpServer.args).toEqual(["/opt/linksense/core-server.js"]);
   expect(open.coreMcpServer.env.LINKSENSE_CONVERSATION_ID).toBe(input.conversationId);
   expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_PROFILE).toBe("harness");
+  expect(open.coreMcpServer.env.LINKSENSE_AUTOMATION_EXECUTION).toBeUndefined();
   expect(open.coreMcpServer.env).not.toHaveProperty("LINKSENSE_WEB_SITE_TOKEN");
   expect(siteToken).toBeTruthy();
   expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", siteToken)).toBeNull();
@@ -1415,6 +1466,146 @@ it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before
   });
   expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
 });
+
+it("blocks interactive form requests in automated turns even with a valid service token", async () => {
+  const { input, runtime, children } = await fixture({
+    harness: "codex",
+    coreMcpServer: { command: "node", args: [] },
+    coreToolEnvironmentFor: (_, tokens) => ({ LINKSENSE_FORM_SERVICE_TOKEN: tokens.interactiveForm }),
+  });
+  await runtime.beginStartOperation({ ...input, automationExecution: true });
+  const child = await childAt(children, 0);
+  const open = child.messages[0];
+  if (open?.type !== "open" || !open.coreMcpServer) throw new Error("missing core MCP configuration");
+  expect(open.coreMcpServer.env.LINKSENSE_AUTOMATION_EXECUTION).toBe("true");
+  const token = open.coreMcpServer.env.LINKSENSE_FORM_SERVICE_TOKEN;
+  if (!token) throw new Error("missing form credential");
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  await expect(runtime.requestUserForm(input.conversationId, token, {
+    message: "Choose scope",
+    requestedSchema: conversationFormRequestedSchema.parse({
+      type: "object", properties: { scope: { type: "string", enum: ["small", "full"] } }, required: ["scope"],
+    }),
+    uiHints: {},
+    responseSemantics: { kind: "input" },
+    waitingPolicy: { kind: "required" },
+  }, AbortSignal.timeout(1_000))).rejects.toMatchObject({ code: "INTERACTIVE_FORM_FORBIDDEN" });
+});
+
+it("bridges request_user_form through the projected Harness V2 turn", async () => {
+  let tokens: CoreToolTokens | undefined;
+  const { input, runtime, children, outbox } = await fixture({
+    harness: "codex",
+    coreMcpServer: { command: "node", args: [] },
+    coreToolEnvironmentFor: (_conversationId, issued) => {
+      tokens = issued;
+      return {
+        LINKSENSE_FORM_SERVICE_ENDPOINT: "http://127.0.0.1/mcp-interactive-form/request",
+        LINKSENSE_FORM_SERVICE_TOKEN: issued.interactiveForm,
+      };
+    },
+  });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  await vi.waitFor(() => expect(tokens).toBeDefined());
+  const requestedSchema = conversationFormRequestedSchema.parse({
+    type: "object",
+    properties: { scope: { type: "string", enum: ["small", "full"] } },
+    required: ["scope"],
+  });
+  const form = {
+    message: "Choose scope",
+    requestedSchema,
+    uiHints: {},
+    responseSemantics: { kind: "input" as const },
+    waitingPolicy: { kind: "required" as const },
+  };
+  await expect(runtime.requestUserForm(input.conversationId, "invalid-token", form))
+    .rejects.toMatchObject({ code: "INTERACTIVE_FORM_FORBIDDEN" });
+  const pending = runtime.requestUserForm(input.conversationId, tokens!.interactiveForm, form);
+  let formEvent: Extract<RunnerHarnessTurnEvent, { eventType: "linksense/form/request" }> | undefined;
+  await vi.waitFor(async () => {
+    const events = (await outbox.list(input.conversationId)).map(({ event }) => event);
+    formEvent = events.find(
+      (event): event is Extract<RunnerHarnessTurnEvent, { eventType: "linksense/form/request" }> =>
+        "harness" in event && event.eventType === "linksense/form/request",
+    );
+    expect(formEvent).toBeDefined();
+  });
+  expect(formEvent).toMatchObject({
+    harness: "codex",
+    turnId: input.projectionTurnId,
+    runtimeGeneration: input.expectedRuntimeGeneration,
+    visibility: "user_visible",
+    payload: {
+      serverName: "linksense_core",
+      message: "Choose scope",
+      requestedSchema,
+      waitingPolicy: { kind: "required" },
+      autoResolutionMs: null,
+    },
+  });
+  await expect(runtime.respondUserInputRequest({
+    conversationId: input.conversationId,
+    ownerId: input.ownerId,
+    requestId: formEvent!.payload.requestId,
+    turnId: input.projectionTurnId,
+    itemId: formEvent!.payload.itemId,
+    response: { action: "accept", content: { scope: "full" } },
+  })).resolves.toEqual({ accepted: true });
+  await expect(pending).resolves.toEqual({ action: "accept", content: { scope: "full" } });
+  await expect(runtime.respondUserInputRequest({
+    conversationId: input.conversationId,
+    ownerId: input.ownerId,
+    requestId: formEvent!.payload.requestId,
+    turnId: input.projectionTurnId,
+    itemId: formEvent!.payload.itemId,
+    response: { action: "accept", content: { scope: "full" } },
+  })).rejects.toMatchObject({ name: "UserInputRequestUnavailableError" });
+});
+
+it.each(["stdio", "streamable_http"] as const)(
+  "ignores pre-catalog personal %s MCP inputs without exposing credentials to the harness child",
+  async (transport) => {
+    const { input, runtime, children } = await fixture({
+      coreMcpServer: { command: "node", args: [] },
+      coreToolEnvironmentFor: () => ({ LINKSENSE_CURRENT_USER_ENDPOINT: "http://127.0.0.1:4010/" }),
+    });
+    const source = (transport === "stdio" ? "LINKSENSE_MCP_STDIO_" : "LINKSENSE_MCP_CREDENTIAL_") + "A".repeat(32);
+    const id = randomUUID();
+    const server: RuntimeMcpServer = {
+      id,
+      serverKey: "user_" + id.replaceAll("-", ""),
+      name: "Old personal MCP server",
+      revision: "1",
+      startupTimeoutSeconds: 5,
+      toolTimeoutSeconds: 10,
+      ...(transport === "stdio"
+        ? { transport, command: "node", args: [], environmentVariables: [{ name: "SMOKE_TOKEN", source }] }
+        : { transport, url: "https://mcp.example.test/mcp", credential: { type: "bearer", source } }),
+    };
+    const legacyInput = { ...input, mcpServers: [server], environment: { [source]: "synthetic-mcp-secret" } };
+
+    await runtime.beginStartOperation(legacyInput);
+
+    const child = await childAt(children, 0);
+    const open = child.messages[0];
+    expect(open).toMatchObject({ type: "open", coreMcpServer: { command: "node" } });
+    expect(open).not.toHaveProperty("mcpServers");
+    expect(open).not.toHaveProperty("coreMcpServer.env.LINKSENSE_CAPABILITY_TOKEN");
+    const openFrame = { ...open, gatewayToken: "a".repeat(43) };
+    expect(harnessChildInputSchema.safeParse(openFrame).success).toBe(true);
+    expect(harnessChildInputSchema.safeParse({ ...openFrame, mcpServers: {} }).success).toBe(false);
+    child.emit({ type: "ready" });
+    await vi.waitFor(() => expect(child.messages.at(-1)).toMatchObject({ type: "prompt", text: input.text }));
+    expect(JSON.stringify(child.messages)).not.toMatch(/synthetic-mcp-secret|Old personal MCP server|mcp\.example\.test/);
+    child.close(0);
+    await vi.waitFor(() => expect(runtime.size).toBe(0));
+  },
+);
 
 it("revalidates durable attachments under the Worker home when preparing and recovering a turn", async () => {
   const workspacePath = join("projects", randomUUID());

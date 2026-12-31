@@ -1,0 +1,106 @@
+/* The desktop renderer and the isolated LinkSense editor use separate documents. */
+:root[data-desktop-os='mac'] {
+  --desktop-ui-font: system-ui, -apple-system, Inter, sans-serif;
+  --desktop-code-font: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
+}
+:root[data-desktop-os='mac']:lang(zh-CN) {
+  --desktop-ui-font: system-ui, 'PingFang SC', -apple-system, Inter, sans-serif;
+}
+:root[data-desktop-os='windows'] {
+  --desktop-ui-font: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+}
+:root[data-desktop-os='windows']:lang(zh-CN) {
+  --desktop-ui-font: 'LinkSense OPPO Sans', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+:root {
+  /* Use tint to group content, a quieter rule between rows, and a distinct
+     edge on controls. Translucent rules also work over the grouped surface. */
+  --desktop-group: color-mix(in srgb, var(--ls-sidebar) 85%, var(--ls-canvas));
+  --desktop-group-edge: transparent;
+  --desktop-divider: color-mix(in srgb, var(--ls-text) 6%, transparent);
+  --desktop-edge: color-mix(in srgb, var(--ls-text) 8%, transparent);
+  --desktop-field-edge: color-mix(in srgb, var(--ls-text) 11%, transparent);
+  --desktop-button: var(--ls-card);
+  --desktop-switch-track: color-mix(in srgb, var(--ls-muted) 36%, var(--ls-card));
+  --desktop-page-title: 18px;
+  --desktop-section-title: 14px;
+  --desktop-ui-size: 13px;
+  --desktop-settings-width: 880px;
+  --desktop-section-gap: 20px;
+  --desktop-section-header-gap: 8px;
+  --desktop-card-inset: 12px;
+}
+
+:root:where(.dark, [data-theme='dark']) {
+  --desktop-group: var(--ls-card);
+  --desktop-divider: color-mix(in srgb, var(--ls-text) 7%, transparent);
+  --desktop-button: color-mix(in srgb, var(--ls-text) 6%, var(--ls-card));
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --desktop-group-edge: var(--ls-muted);
+    --desktop-divider: var(--ls-muted);
+    --desktop-edge: var(--ls-muted);
+    --desktop-field-edge: var(--ls-muted);
+  }
+}
+
+:is(.desktop-settings, .capabilities-page) > .settings-content,
+.settings-shell-desktop-editor .settings-content :is(.settings-page, .management-page),
+.app-main :is(.management-page, .knowledge-library-page) {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: 16px clamp(16px, 2.2cqi, 20px) 32px;
+  overflow-wrap: anywhere;
+}
+.desktop-settings > .settings-content,
+.settings-shell-desktop-editor .settings-content .settings-page {
+  max-width: var(--desktop-settings-width);
+}
+:is(.desktop-settings, .capabilities-page, .settings-shell-desktop-editor) .settings-page-header,
+:is(.app-main, .settings-shell-desktop-editor) .management-header {
+  margin: 0 0 16px;
+}
+:is(.desktop-settings, .capabilities-page, .settings-shell-desktop-editor) .settings-page-header h1,
+:is(.app-main, .settings-shell-desktop-editor) :is(.management-header, .capability-library-header, .knowledge-library-header) h1 {
+  margin: 0;
+  font-size: var(--desktop-page-title);
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+:is(.desktop-settings, .capabilities-page, .settings-shell-desktop-editor) .settings-page-header p,
+:is(.app-main, .settings-shell-desktop-editor) :is(.management-header, .capability-library-header) p {
+  margin: 4px 0 0;
+  max-width: 76ch;
+  font-size: var(--desktop-ui-size);
+  line-height: 20px;
+  text-wrap: pretty;
+}
+
+@media (max-width: 767px) {
+  :is(.settings-shell-desktop-editor, .app-main) .management-header {
+    align-items: stretch;
+    gap: 8px;
+  }
+}
+
+.settings-section-label h2,
+.settings-shell-desktop-editor [data-slot="settings-card"] [data-slot="settings-section-header"] h2 {
+  margin: 0;
+  font-size: var(--desktop-section-title);
+  font-weight: 600;
+  line-height: 20px;
+}
+.settings-section-label p,
+.settings-shell-desktop-editor [data-slot="settings-card"] [data-slot="settings-section-header"] .form-hint {
+  margin: 2px 0 0;
+  max-inline-size: 76ch;
+  color: var(--ls-muted);
+  font-size: var(--desktop-ui-size);
+  line-height: 19px;
+  text-wrap: pretty;
+}

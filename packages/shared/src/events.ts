@@ -618,6 +618,19 @@ const runnerHarnessTurnEventBaseSchema = z.strictObject({
 export const runnerHarnessUsageSchema = runnerUsageMeasurementSchema;
 export type RunnerHarnessUsage = z.infer<typeof runnerHarnessUsageSchema>;
 
+export const LINKSENSE_HARNESS_FORM_THREAD_ID = "linksense-harness";
+
+const runnerLinkSenseFormRequestFieldsSchema = z.strictObject({
+  itemId: z.string().min(1).max(240),
+  requestId: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  serverName: z.string().min(1).max(240),
+  message: z.string().min(1).max(4_000),
+  requestedSchema: conversationFormRequestedSchema,
+  uiHints: conversationFormUiHintsSchema,
+  responseSemantics: conversationFormResponseSemanticsSchema,
+  waitingPolicy: conversationFormWaitingPolicySchema.default({ kind: "required" }),
+  autoResolutionMs: z.number().int().positive().nullable(),
+});
 export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.capability.used"),
@@ -663,6 +676,11 @@ export const runnerHarnessTurnEventSchema = z.discriminatedUnion("eventType", [
     }).refine(payload => !payload.image_file_id || (payload.activity === "read" && payload.outcome === "completed"))
       .refine(payload => !payload.artifact_failure ||
       ((payload.activity === "artifact" || payload.activity === "image") && payload.outcome === "failed")),
+  }),
+  runnerHarnessTurnEventBaseSchema.extend({
+    eventType: z.literal("linksense/form/request"),
+    visibility: z.literal("user_visible"),
+    payload: runnerLinkSenseFormRequestFieldsSchema,
   }),
   runnerHarnessTurnEventBaseSchema.extend({
     eventType: z.literal("conversation.status.changed"),
@@ -1786,18 +1804,9 @@ const runnerCodexUserInputRequestParamsSchema = z.strictObject({
     .max(240_000)
     .nullable(),
 });
-const runnerLinkSenseFormRequestParamsSchema = z.strictObject({
+const runnerLinkSenseFormRequestParamsSchema = runnerLinkSenseFormRequestFieldsSchema.extend({
   threadId: runnerNativeIdSchema,
   turnId: runnerNativeIdSchema,
-  itemId: runnerNativeIdSchema,
-  requestId: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  serverName: z.string().min(1).max(240),
-  message: z.string().min(1).max(4_000),
-  requestedSchema: conversationFormRequestedSchema,
-  uiHints: conversationFormUiHintsSchema,
-  responseSemantics: conversationFormResponseSemanticsSchema,
-  waitingPolicy: conversationFormWaitingPolicySchema.default({ kind: "required" }),
-  autoResolutionMs: z.number().int().positive().nullable(),
 });
 export const runnerInteractiveApplicationCustomEventParamsSchema =
   z.strictObject({

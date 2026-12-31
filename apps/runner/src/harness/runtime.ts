@@ -1,6 +1,6 @@
 import { childModelObserver, failedHarnessLimit, harnessTurnResult, reusableTurn, type HarnessTurnResult } from "./turn-result.js";
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   chown,
   lstat,
@@ -23,11 +23,21 @@ import {
   aiHarnessCapabilities,
   harnessToolItemPrefix,
   completedHarnessGoal,
+  conversationFormRecommendationDelayMs,
+  conversationFormResponseMatchesSchema,
+  conversationFormResponseSemanticsMatchesSchema,
+  conversationFormWaitingPolicyMatchesSchema,
+  coreMcpServerKey,
   RUNNER_EVENT_BATCH_TARGET_BYTES,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
   type AiHarnessKind,
   type BrowserPanelRequest,
   type BrowserPanelState,
+  type ConversationFormRequestedSchema,
+  type ConversationFormResponseSemantics,
+  type ConversationFormUiHint,
+  type ConversationFormWaitingPolicy,
+  type ConversationUserInputResponse,
   type HarnessGoalOutcome,
   type ModelGatewayFailureCode,
   type RunnerKnowledgeBaseSelection,
@@ -38,6 +48,7 @@ import {
 } from "@linksense/shared";
 import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
 import type { Logger } from "pino";
+
 import { z } from "zod";
 
 import { HARNESS_DISCOVERY_TTL_MS } from "../agent-package-mount.js";
@@ -61,6 +72,7 @@ import {
   type CoreToolTurnAuthorizer,
 } from "../core-tool-authorization.js";
 import type { HttpRunnerEventSink } from "../event-sink.js";
+import { InteractiveFormRequestError } from "../interactive-form-error.js";
 import type { ModelGatewayRuntime } from "../model-gateway/model-gateway.js";
 import { OrderedBatchQueue } from "../ordered-batch-queue.js";
 import {
@@ -68,6 +80,7 @@ import {
   StartOperationIdempotencyConflictError,
   StartOperationRuntimeGenerationMismatchError,
   SteerOperationIdempotencyConflictError,
+  UserInputRequestUnavailableError,
   type SealStartOperationInput,
   type StartTurnInput,
   type SteerTurnInput,
@@ -300,6 +313,14 @@ async function validateHarnessAttachments(home: string, attachmentPaths: readonl
   }
 }
 
+type PendingHarnessForm = {
+  requestId: number;
+  itemId: string;
+  requestedSchema: ConversationFormRequestedSchema;
+  resolve: (response: ConversationUserInputResponse) => void;
+  removeAbortListener: () => void;
+};
+
 type DurableTurnInput = SealStartOperationInput & Pick<HarnessStartInput, "collaborationMode" | "appServerProcessLimit" | "organizationMemoryEnabled" | "capabilityRuntime">;
 
 type DurableTurnWorkspace = {
@@ -337,6 +358,9 @@ type ActiveTurn = HarnessTurnGrant & {
   releaseProcessSlot: () => Promise<void>;
   /** Per-service credentials for LinkSense's core MCP tools, live for this turn only. */
   coreToolTokens: CoreToolTokens | null;
+  queue?: OrderedBatchQueue<RunnerHarnessTurnEvent>;
+  allowUserForm: boolean;
+  pendingForms: Map<number, PendingHarnessForm>;
   steering?: {
     send: HarnessChild["send"];
     signal: AbortSignal;
@@ -688,6 +712,135 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     });
   }
 
+  hasActiveConversation(conversationId: string): boolean {
+    const run = this.active.get(conversationId);
+    return !!run && !run.finishing && !run.cancellation.signal.aborted;
+  }
+
+  async requestUserForm(
+    conversationId: string,
+    token: string,
+    input: {
+      message: string;
+      requestedSchema: ConversationFormRequestedSchema;
+      uiHints: Record<string, ConversationFormUiHint>;
+      responseSemantics: ConversationFormResponseSemantics;
+      waitingPolicy: ConversationFormWaitingPolicy;
+    },
+    signal?: AbortSignal,
+  ): Promise<ConversationUserInputResponse> {
+    const run = this.active.get(conversationId);
+    if (!run || !run.coreToolTokens || !run.queue || run.finishing || run.cancellation.signal.aborted) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_TURN_INACTIVE", false, 409);
+    }
+    if (!run.allowUserForm || !coreToolTokenMatches(run.coreToolTokens.interactiveForm, token)) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_FORBIDDEN", false, 403);
+    }
+    if (
+      !conversationFormResponseSemanticsMatchesSchema(input.responseSemantics, input.requestedSchema) ||
+      !conversationFormWaitingPolicyMatchesSchema(input.waitingPolicy, input.requestedSchema, input.responseSemantics)
+    ) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_INVALID", false, 400);
+    }
+    let requestId: number | undefined;
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      const candidate = randomInt(1, 2 ** 48 - 1);
+      if (!run.pendingForms.has(candidate)) {
+        requestId = candidate;
+        break;
+      }
+    }
+    if (requestId === undefined) {
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_UNAVAILABLE", true, 503);
+    }
+    const itemId = `linksense-form-${requestId}`;
+    let pending: PendingHarnessForm | undefined;
+    const response = new Promise<ConversationUserInputResponse>((resolve) => {
+      const created: PendingHarnessForm = {
+        requestId: requestId!,
+        itemId,
+        requestedSchema: input.requestedSchema,
+        resolve: (result) => {
+          if (run.pendingForms.get(created.requestId) !== created) return;
+          run.pendingForms.delete(created.requestId);
+          created.removeAbortListener();
+          resolve(result);
+        },
+        removeAbortListener: () => undefined,
+      };
+      pending = created;
+      run.pendingForms.set(created.requestId, created);
+    });
+    const abortRequest = () => {
+      pending?.resolve({ action: "cancel" });
+    };
+    const abortListener = () => abortRequest();
+    if (signal?.aborted) {
+      abortRequest();
+      return response;
+    }
+    signal?.addEventListener("abort", abortListener, { once: true });
+    run.cancellation.signal.addEventListener("abort", abortListener, { once: true });
+    pending!.removeAbortListener = () => {
+      signal?.removeEventListener("abort", abortListener);
+      run.cancellation.signal.removeEventListener("abort", abortListener);
+    };
+    try {
+      await run.queue.enqueue({
+        harness: this.options.harness,
+        turnId: run.turnId,
+        runtimeGeneration: run.runtimeGeneration,
+        eventType: "linksense/form/request",
+        visibility: "user_visible",
+        payload: {
+          itemId,
+          requestId,
+          serverName: coreMcpServerKey,
+          message: input.message,
+          requestedSchema: input.requestedSchema,
+          uiHints: input.uiHints,
+          responseSemantics: input.responseSemantics,
+          waitingPolicy: input.waitingPolicy,
+          autoResolutionMs: input.waitingPolicy.kind === "optional" ? conversationFormRecommendationDelayMs : null,
+        },
+      }, null, 0);
+    } catch {
+      abortRequest();
+      throw new InteractiveFormRequestError("INTERACTIVE_FORM_UNAVAILABLE", true, 503);
+    }
+    return response;
+  }
+
+  respondUserInputRequest(input: {
+    conversationId: string;
+    ownerId: string;
+    requestId: number;
+    turnId: string;
+    itemId: string;
+    response: ConversationUserInputResponse;
+  }): Promise<{ accepted: true }> {
+    return this.withLock(input.conversationId, async () => {
+      if (this.options.workspaceManager.ownerFor(input.conversationId) !== input.ownerId) {
+        throw new UserInputRequestUnavailableError();
+      }
+      const run = this.active.get(input.conversationId);
+      const pending = run?.turnId === input.turnId && !run.finishing && !run.cancellation.signal.aborted
+        ? run.pendingForms.get(input.requestId)
+        : undefined;
+      if (!pending || pending.itemId !== input.itemId) {
+        throw new UserInputRequestUnavailableError();
+      }
+      if (
+        input.response.action === "accept" &&
+        !conversationFormResponseMatchesSchema(pending.requestedSchema, input.response.content)
+      ) {
+        throw new UserInputRequestUnavailableError("form response does not match requested schema");
+      }
+      pending.resolve(input.response);
+      return { accepted: true as const };
+    });
+  }
+
   async browserPanel(
     conversationId: string,
     ownerId: string,
@@ -775,6 +928,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         finishing: false,
         done,
         coreToolTokens: compact ? null : issueCoreToolTokens(),
+        allowUserForm: !input.automationExecution && input.collaborationMode !== "plan",
+        pendingForms: new Map(),
         releaseProcessSlot: () => {
           if (releaseReservation) {
             release = releaseReservation();
@@ -830,7 +985,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     const { conversationId, projectionTurnId, operationId, ownerId, text } = input;
     return this.withLock(conversationId, async () => {
       const harness = this.options.harness;
-      if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+      if (aiHarnessCapabilities(harness).steer !== "native") {
         throw new SteerOperationIdempotencyConflictError();
       }
       this.assertOwner(input);
@@ -891,7 +1046,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     operationId: string,
   ): Promise<AlternativeSteerOperationState | null> {
     const harness = this.options.harness;
-    if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+    if (aiHarnessCapabilities(harness).steer !== "native") {
       throw new SteerOperationIdempotencyConflictError();
     }
     const state = await this.steers.readAlternative(conversationId, operationId);
@@ -1041,6 +1196,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       { maxCount: RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT, maxBytes: RUNNER_EVENT_BATCH_TARGET_BYTES },
       combinePendingText,
     );
+    run.queue = queue;
     let accepted = false;
     let live = true;
     let notified: Promise<void> | undefined;
@@ -1346,6 +1502,11 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       clearTimeout(childTimer);
       run.finishing = true;
       delete run.steering;
+      for (const pending of [...run.pendingForms.values()]) {
+        pending.resolve({ action: "cancel" });
+      }
+      run.pendingForms.clear();
+      delete run.queue;
       runtime.abort();
       release?.();
       try {

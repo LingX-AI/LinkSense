@@ -57,7 +57,7 @@ export function useLanguageSelection({
         })
       }
       if (request.signal.aborted) return
-      await setAppLanguage(next)
+      await setAppLanguage(next, { userInitiated: true })
       if (auth?.status === "authenticated" && !request.signal.aborted) {
         // The language is already saved. A profile refresh failure must not roll it back.
         try {

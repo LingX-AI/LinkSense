@@ -1,4 +1,4 @@
-import { supportedLocales } from "@linksense/shared"
+import { supportedLocales, voiceTranscriptionProviderDefinitions } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -20,6 +20,20 @@ const wave = Buffer.from("normalized audio")
 afterEach(() => vi.useRealTimers())
 
 describe("voice transcription runtime", () => {
+  it.each(voiceTranscriptionProviderDefinitions.filter(({ key }) =>
+    key !== "dashscope" && key !== "openai_compatible",
+  ))("sends $key audio only to the configured gateway and stops on 401", async ({ key, default_model }) => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }))
+    const runner = createVoiceTranscriptionRunner(fetchMock, async () => wave)
+    await expect(runner({ ...runtime, provider: key, model: default_model }, input))
+      .rejects.toMatchObject({ reason: "upstream", message: "voice_transcription_upstream" })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url).startsWith(runtime.baseUrl)).toBe(true)
+    const credentials = [...new Headers(init?.headers).values()]
+    expect(credentials).toContainEqual(expect.stringContaining(runtime.apiKey))
+  })
+
   it.each(["Qwen3-ASR-1.7B", "whisper-1"])("uses JSON without timestamps for %s and preserves the configured gateway", async (model) => {
     const normalize = vi.fn(async () => wave)
     const fetchMock = vi.fn(async (...request: [string | URL | Request, RequestInit?]) => {

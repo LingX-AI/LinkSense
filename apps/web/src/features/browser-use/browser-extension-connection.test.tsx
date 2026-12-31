@@ -41,6 +41,7 @@ it("pairs and resumes from an HTTP network origin", async () => {
     expect(browserExtensionRequest).toHaveBeenCalledWith("pair", pairing, {
       owner_id: auth.user.id,
       automatic: true,
+      signal: expect.any(AbortSignal),
     })
   )
   window.dispatchEvent(new Event("focus"))
@@ -48,6 +49,7 @@ it("pairs and resumes from an HTTP network origin", async () => {
     expect(browserExtensionRequest).toHaveBeenCalledWith("detect", undefined, {
       owner_id: auth.user.id,
       resume: true,
+      signal: expect.any(AbortSignal),
     })
   )
 })
@@ -105,6 +107,7 @@ it.each(["automatic", "confirmation"] as const)(
       expect(browserExtensionRequest).toHaveBeenCalledWith("pair", pairing, {
         owner_id: auth.user.id,
         automatic: true,
+        signal: expect.any(AbortSignal),
       })
     )
     expect(apiRequest).toHaveBeenCalledExactlyOnceWith(

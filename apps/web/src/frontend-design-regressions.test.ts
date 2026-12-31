@@ -11,6 +11,7 @@ import knowledgeBaseSource from "@/pages/knowledge-base-pages.tsx?raw"
 import productLogoSource from "@/components/brand/product-logo.tsx?raw"
 import sheetSource from "@/components/ui/sheet.tsx?raw"
 import appStyles from "@/index.css?raw"
+import { expectThemeColor } from "@/test/theme-color"
 import { describe, expect, it } from "vitest"
 
 import { enUS } from "@/i18n/en-US"
@@ -82,12 +83,10 @@ describe("frontend design regressions", () => {
   it("matches the documented shell dimensions and semantic theme tokens", () => {
     expect(appStyles).toContain("--app-sidebar-width: 272px")
     expect(appStyles).toContain("--conversation-top-bar-height: 66px")
-    expect(appStyles).toMatch(
-      /:root\s*\{[\s\S]*?--sidebar:\s*#f7f8fa;[\s\S]*?--app-sidebar:\s*#f7f8fa;/u
-    )
-    expect(appStyles).toMatch(
-      /\.dark\s*\{[\s\S]*?--app-canvas:\s*#141414;[\s\S]*?--app-sidebar:\s*#202020;/u
-    )
+    expect(appStyles).toMatch(/:root\s*\{[^}]*--sidebar:\s*#f7f8fa;/u)
+    expectThemeColor("light", "--app-sidebar", "--ls-sidebar", "#f7f8fa")
+    expectThemeColor("dark", "--app-canvas", "--ls-canvas", "#141414")
+    expectThemeColor("dark", "--app-sidebar", "--ls-sidebar", "#202020")
   })
 
   it("uses a real ellipsis in progress copy", () => {

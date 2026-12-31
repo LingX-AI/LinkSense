@@ -61,6 +61,7 @@ it("runs Vercel Claude Code with host tools, resumes, and keeps the gateway cred
   const requests: z.infer<typeof requestSchema>[] = [];
   const responses: (string | { tool: string; input: Record<string, unknown> })[] = [
     "first-answer",
+    "steered-answer",
     { tool: mcpToolName, input: { query: "hello" } },
     "second-answer",
     "second-answer",
@@ -76,6 +77,7 @@ it("runs Vercel Claude Code with host tools, resumes, and keeps the gateway cred
       expect(body).not.toContain(token);
       const parsed = requestSchema.parse(JSON.parse(body));
       const index = requests.push(parsed) - 1;
+      if (index === 0) await session?.steer?.("steering-marker");
       const next = responses[index];
       if (next === undefined) throw new Error("Unexpected Claude request");
       respond(response, typeof next === "string" ? next : next.tool, typeof next === "string" ? undefined : next.input);
@@ -117,7 +119,10 @@ it("runs Vercel Claude Code with host tools, resumes, and keeps the gateway cred
       emit: (part: HarnessTurnEvent) => parts.push(part),
     });
     session = (await openClaudeSession(options)).session;
+    expect(session.steer).toBeDefined();
     await session.stream(turn("first prompt"));
+    expect(JSON.stringify(requests[1]?.messages).split("steering-marker")).toHaveLength(2);
+    await expect(session.steer?.("late")).rejects.toThrow("No active turn");
     expect(requests[0]?.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining([
       "Read",
       "Write",
@@ -127,7 +132,7 @@ it("runs Vercel Claude Code with host tools, resumes, and keeps the gateway cred
       mcpToolName,
     ]));
     expect(parts.filter((part) => part.type === "text-delta")
-      .map((part) => part.delta).join("")).toBe("first-answer");
+      .map((part) => part.delta).join("")).toBe("first-answersteered-answer");
     const resumeFrom = await session.exportCheckpoint();
     expect(resumeFrom).toMatchObject({
       type: "resume-session",
@@ -142,14 +147,16 @@ it("runs Vercel Claude Code with host tools, resumes, and keeps the gateway cred
       collaborationMode: "plan",
     })).session;
     expect(session.isResume).toBe(true);
+    expect(session.steer).toBeUndefined();
     parts.length = 0;
     await session.stream(turn("second prompt"));
-    expect(requests[1]?.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining([
+    expect(requests[2]?.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining([
       "Read",
       mcpToolName,
     ]));
-    expect(requests[1]?.tools?.map(({ name }) => name)).toEqual(["Read", mcpToolName]);
-    expect(JSON.stringify(requests[2]?.messages)).toContain(marker);
+    expect(requests[2]?.tools?.map(({ name }) => name)).toEqual(["Read", mcpToolName]);
+    expect(JSON.stringify(requests[3]?.messages)).toContain(marker);
+    expect(JSON.stringify(requests[3]?.messages).split("steering-marker")).toHaveLength(2);
     expect(parts.filter((part) => part.type === "text-delta")
       .map((part) => part.delta).join("")).toBe("second-answer");
     expect(errors).toEqual([]);

@@ -16,9 +16,11 @@ async function start(settings) {
     fs: { resolve: async (path) => ({ targetKey: path }) },
     on: (name, listener) => hooks.set(name, listener),
     goals: { get: () => goal, complete: vi.fn(), block: vi.fn(), pause: vi.fn() },
+    systemPrompt: { section: vi.fn(), getSectionOrder: () => 0 },
     provide: vi.fn(),
   };
   await apply(ctx, { settings: Buffer.from(JSON.stringify({ workspace: "/work", attachments: [], ...settings })).toString("base64url") });
+  expect(ctx.systemPrompt.section).toHaveBeenCalledWith(expect.objectContaining({ name: "linksense:shell-guidance" }));
   expect(ctx.provide).toHaveBeenCalledWith("linksenseModes", { ready: true });
   return { ctx, hooks, goal, loadShared };
 }

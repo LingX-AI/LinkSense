@@ -23,6 +23,7 @@ import {
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
+  mergeHarnessInstructions,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -275,7 +276,7 @@ export function createDurableCodexAgent(options: {
         ...rest,
         model: context.model,
         reasoning: context.reasoningEffort,
-        ...(context.instructions === undefined ? {} : { instructions: context.instructions }),
+        instructions: mergeHarnessInstructions(context.instructions),
         activeTools: activeTools as never,
         toolsContext: {
           readFile: {
@@ -332,6 +333,7 @@ export async function openCodexSession(
         ? {}
         : {
             processEnvironment: {
+              ...input.host?.environment,
               HOME: configuration.runtimeHome,
             },
           }),
@@ -342,6 +344,8 @@ export async function openCodexSession(
               configuration.inheritProcessEnvironment,
           }),
       modelGatewayBaseUrl: gatewayBaseUrl,
+      bashPath: input.host?.bashPath,
+      ...(input.host?.devServer ? { devServer: input.host.devServer } : {}),
       ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
     },
   );
@@ -361,11 +365,17 @@ export async function openCodexSession(
   const { contextWindow, modelAutoCompactTokenLimit } = configuration;
   const limit = modelAutoCompactTokenLimit ??
     (contextWindow === undefined ? undefined : modelAutoCompactTokenLimitFor(contextWindow));
-  const core = input.resumeFrom !== undefined && !configuration.disableBuiltinTools && configuration.mcpServers?.[coreMcpServerKey];
+  const server = configuration.mcpServers?.[coreMcpServerKey];
+  const core = input.resumeFrom !== undefined && !configuration.disableBuiltinTools &&
+    !input.host && server && "command" in server && server;
   const codexSettings: CodexHarnessSettings = {
     webSearch: false,
-    ...(contextWindow === undefined && limit === undefined && !core ? {} : {
+    ...(contextWindow === undefined && limit === undefined && !configuration.disableBuiltinTools && !core ? {} : {
       codexConfig: {
+        ...(configuration.disableBuiltinTools && {
+          "features.shell_tool": false,
+          "features.shell_snapshot": false,
+        }),
         ...(core ? codexResumeTools({ ...core, cwd: workspace }, configuration.collaborationMode === "plan",
           core.env.LINKSENSE_ORGANIZATION_MEMORY_ENABLED === "true") : {}),
         ...(contextWindow === undefined ? {} : { model_context_window: contextWindow }),
@@ -408,12 +418,13 @@ export async function openCodexSession(
           },
         },
         getSandboxSession: async () => sandbox,
-        ...(configuration.instructions && { instructions: configuration.instructions }),
+        instructions: mergeHarnessInstructions(configuration.instructions),
         model,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         tools: { ...mcpTools, ...readTools },
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

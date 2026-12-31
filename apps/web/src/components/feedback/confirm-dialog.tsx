@@ -24,6 +24,7 @@ type ConfirmDialogProps = {
   pendingLabel?: string
   destructive?: boolean
   destructiveNotice?: string
+  confirmDisabled?: boolean
   children?: ReactNode
   pending?: boolean
   onConfirm: () => void
@@ -39,6 +40,7 @@ export function ConfirmDialog({
   pendingLabel,
   destructive,
   destructiveNotice,
+  confirmDisabled,
   children,
   pending,
   onConfirm,
@@ -73,7 +75,7 @@ export function ConfirmDialog({
           <Button
             type="button"
             variant={destructive ? "destructive" : "default"}
-            disabled={pending}
+            disabled={pending || confirmDisabled}
             aria-busy={pending || undefined}
             onClick={onConfirm}
           >

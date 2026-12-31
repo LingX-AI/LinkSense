@@ -26,7 +26,9 @@ export function AppProviders({ children }: { children: ReactNode }) {
               count < 1 &&
               !(
                 error instanceof ApiError &&
-                error.errorCode === "CLIENT_UPDATE_REQUIRED"
+                ["CLIENT_UPDATE_REQUIRED", "DESKTOP_UPDATE_REQUIRED"].includes(
+                  error.errorCode
+                )
               ),
           },
           mutations: { retry: false },

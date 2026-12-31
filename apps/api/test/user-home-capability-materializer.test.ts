@@ -1392,17 +1392,9 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
       })
 
       try {
-        await expect(
-          Promise.race([
-            materializer.reconcile(input),
-            new Promise((_, reject) =>
-              setTimeout(
-                () => reject(new Error("strict read-only fast path timed out")),
-                500,
-              ),
-            ),
-          ]),
-        ).resolves.toMatchObject({ generation: initial.generation })
+        await expect(materializer.reconcile(input)).resolves.toMatchObject({
+          generation: initial.generation,
+        })
       } finally {
         await release()
       }

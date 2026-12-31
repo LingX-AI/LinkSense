@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ConversationThreadNavigation } from "@/features/conversations/conversation-message-list"
 
 import {
   CONVERSATION_SCROLL_BUTTON_HIDE_THRESHOLD_PX,
@@ -82,11 +83,13 @@ function ScrollHarness({
   preservePositionOnConversationChange = false,
   followBehavior = "smooth",
   initialPosition = "bottom",
+  navigation,
 }: {
   conversationId: string
   preservePositionOnConversationChange?: boolean
   followBehavior?: ScrollBehavior
   initialPosition?: "top" | "bottom"
+  navigation?: ConversationThreadNavigation
 }) {
   const {
     scrollContainerRef,
@@ -100,6 +103,7 @@ function ScrollHarness({
     preservePositionOnConversationChange,
     followBehavior,
     initialPosition,
+    navigationRef: navigation ? { current: navigation } : undefined,
   })
 
   return (
@@ -852,9 +856,17 @@ describe("conversation scroll behavior", () => {
         dispatchEvent: vi.fn(),
       } satisfies MediaQueryList),
     })
-    render(<ScrollHarness conversationId="conversation-1" />)
+    const navigation = {
+      scrollToLatest: vi.fn().mockReturnValue(false),
+      scrollToMessage: vi.fn().mockReturnValue(false),
+      cancelScroll: vi.fn(),
+    }
+    render(
+      <ScrollHarness conversationId="conversation-1" navigation={navigation} />
+    )
     const container = screen.getByTestId("scroll-container")
     scrollToMock.mockClear()
+    navigation.scrollToLatest.mockReturnValue(true)
 
     layout.scrollHeight = 2_300
     triggerContentResize()

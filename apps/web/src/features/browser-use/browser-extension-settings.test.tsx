@@ -90,7 +90,11 @@ it("explains optional local capability without requesting a connection on mount"
   ).toBeVisible()
   expect(screen.getByRole("button", { name: "连接此浏览器" })).toBeDisabled()
   expect(screen.getByText(/云端浏览器无需安装/u)).toBeVisible()
-  expect(browserExtensionRequest).toHaveBeenCalledExactlyOnceWith("detect")
+  expect(browserExtensionRequest).toHaveBeenCalledExactlyOnceWith(
+    "detect",
+    undefined,
+    { signal: expect.any(AbortSignal) }
+  )
   expect(apiRequest).not.toHaveBeenCalledWith(
     "/browser-use/pairing",
     expect.anything()
@@ -128,7 +132,8 @@ it("authors all six translations with matching keys and interpolation", () => {
   for (const messages of Object.values(browserUseMessages)) {
     expect(Object.keys(messages).sort()).toEqual(keys)
     for (const value of Object.values(messages))
-      if (typeof value === "string") expect(value.trim().length).toBeGreaterThan(0)
+      if (typeof value === "string")
+        expect(value.trim().length).toBeGreaterThan(0)
     expect(messages.connected.match(/{{\w+}}/g)).toEqual(["{{browser}}"])
     expect(messages.cloudName.match(/{{\w+}}/g)).toEqual(["{{productName}}"])
     expect(messages.localName.match(/{{\w+}}/g)).toEqual(["{{productName}}"])

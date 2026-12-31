@@ -82,6 +82,10 @@ jobs:
           DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
       - name: Build shared and Agent adapter packages
         run: pnpm --filter '@linksense/ai-adapter...' build
+      - name: Verify historical desktop usage upgrades
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          pnpm --filter @linksense/api exec tsx test/integration/desktop-local-model-usage-postgres.ts
       - name: Verify native DSH continuation
         run: |
           dsh_runtime=$(mktemp -d "${RUNNER_TEMP}/linksense-dsh-smoke.XXXXXXXX")
