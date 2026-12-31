@@ -43,7 +43,7 @@
     "sharp": "^0.35.6",
     "smol-toml": "1.9.1",
     "undici": "8.14.1",
-    "ws": "8.23.3",
+    "ws": "8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
