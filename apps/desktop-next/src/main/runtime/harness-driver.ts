@@ -21,7 +21,7 @@ import { contextBreakdownSchema, contextUsageEvent } from '../../shared/context-
 import { toolOutputText } from '../../shared/tool-output.ts'
 import { localToolKind, turnSteeringEvent, turnPermissionModeEvent, type LocalPermissionMode, type Part, type PermissionDetails } from '../../shared/protocol.ts'
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
-import { describeFailureCause, failureWithDetail } from '../../shared/failure-message.ts'
+import { describeFailureCause, failureWithDetail, providerFailureCode } from '../../shared/failure-message.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
 import { loadWorkspaceSkills } from '../skill-commands.ts'
@@ -169,7 +169,31 @@ export async function openDesktopHarness(agent: Agent, options: SessionInput, ar
   }
 }
 
+const turnFailure = z.strictObject({ status: z.number().optional(), message: z.string().optional() })
+
+export async function openProviderTurn(provider: SharedModelConfig, signal: AbortSignal) {
+  const exchange = async (body: object, timeout: AbortSignal): Promise<unknown> => {
+    const response = await fetch(provider.baseUrl + '/turn', {
+      method: 'POST', redirect: 'error', signal: timeout,
+      headers: { authorization: 'Bearer ' + provider.apiKey, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error('Local model gateway: HTTP ' + response.status)
+    return response.json()
+  }
+  const { token } = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/u) }).parse(
+    await exchange({}, AbortSignal.any([signal, AbortSignal.timeout(5000)])))
+  return {
+    token,
+    async release() {
+      const result = await exchange({ release: token }, AbortSignal.timeout(2000))
+      return turnFailure.parse(result)
+    },
+  }
+}
+
 type DriverOptions = {
+  openProviderTurn?: typeof openProviderTurn
   dataDir: string
   sources?: { home: string; codex: string; claude: string }
   bootstrapDir?: string
@@ -281,6 +305,7 @@ export class HarnessDriver implements NativeDriver {
     let runtimeHome: string | undefined
     let mcp: Awaited<ReturnType<typeof openSessionMcp>> | undefined
     let providerSecret: string | undefined
+    let grant: Awaited<ReturnType<typeof openProviderTurn>> | undefined
     try {
       this.setActiveMode(mode)
       // A signed-out or revoked route must be checked again by Electron before every turn.
@@ -288,6 +313,8 @@ export class HarnessDriver implements NativeDriver {
       providerSecret = provider.apiKey
       if (this.catalog.providerId !== provider.providerId) throw new Error('MODEL_PROVIDER_SELECTION_REQUIRED')
       this.applyProvider(provider)
+      grant = await this.options.openProviderTurn?.(provider, signal)
+      const gatewayToken = grant?.token ?? provider.apiKey
       const model = provider.models.find(item => item.id === provider.defaultModel)
       const imageInput = this.agent !== 'dsh' && model?.supportsImageInput !== false
       const rawPrompt = userPrompt(input, imageInput)
@@ -299,7 +326,7 @@ export class HarnessDriver implements NativeDriver {
 
       const approve = (tool: HarnessToolApproval, approvalSignal: AbortSignal) => {
         const input = z.json().safeParse(tool.input ?? {})
-        if (!input.success || JSON.stringify(input.data).includes(provider.apiKey)) return Promise.resolve(false)
+        if (!input.success || JSON.stringify(input.data).includes(gatewayToken)) return Promise.resolve(false)
         return this.approve(tool, params.cwd, approvalSignal)
       }
       const servers = await sessionMcpSources({ ...this.options.mcp, params, restrict: readOnly })
@@ -317,7 +344,7 @@ export class HarnessDriver implements NativeDriver {
       const attachments = rawPrompt.attachments
       const turn = await this.openTurn(this.agent, {
         sessionId: this.sessionId, workspace: params.cwd, runtimeHome, nativeHistoryPath,
-        gatewayBaseUrl: provider.baseUrl, gatewayToken: provider.apiKey,
+        gatewayBaseUrl: provider.baseUrl, gatewayToken,
         model: provider.defaultModel, contextWindow: model?.contextWindow, maxOutputTokens: model?.maxOutputTokens,
         reasoningEffort: this.effort(), signal, readableAttachmentPaths: attachments,
         collaborationMode: readOnly ? 'plan' : 'default',
@@ -393,7 +420,7 @@ export class HarnessDriver implements NativeDriver {
               ...(hasCacheWriteTokens ? { cacheWriteTokens } : {}),
             })
           }
-        } else this.emitPart(parts, sensitiveEditIds, event, provider.apiKey)
+        } else this.emitPart(parts, sensitiveEditIds, event, gatewayToken)
       } })
       signal.throwIfAborted()
       if (finishReason !== 'stop' && finishReason !== 'length')
@@ -414,17 +441,20 @@ export class HarnessDriver implements NativeDriver {
       return { stopReason }
     } catch (error) {
       if (signal.aborted) return { stopReason: 'cancelled' }
-      const detail = describeFailureCause(error)
-        .replaceAll(providerSecret || '\u0000', '[redacted]')
-      if (/^(?:MODEL_PROVIDER|MAGPIE|HARNESS)_[A-Z_]+(?:\n|:|$)/.test(detail)) throw error
-      // Gateways report throttling and exhausted quotas as HTTP 429 or a provider-specific phrase.
-      // Keep that recovery distinct from the generic runtime failure and keep the provider's text
-      // so the failure card can show the user what actually happened.
-      if (/\b429\b|rate[ _-]?limit|too many requests|usage limit|quota|overloaded/iu.test(detail))
-        throw new Error(failureWithDetail('MODEL_PROVIDER_RATE_LIMITED', detail))
-      throw new Error(failureWithDetail('HARNESS_TURN_FAILED', detail))
+      const token = grant?.token
+      // An SDK can replace even an explicit upstream rejection with a generic exception.
+      const upstream = await grant?.release().catch(() => undefined)
+      grant = undefined
+      if (signal.aborted) return { stopReason: 'cancelled' }
+      if (upstream?.message) {
+        const code = providerFailureCode(upstream.message, upstream.status)
+        throw new Error(failureWithDetail(code ?? 'HARNESS_TURN_FAILED', upstream.message))
+      }
+      const detail = describeFailureCause(error, providerSecret ?? '', token ?? '')
+      if (/^(?:MODEL_PROVIDER|MAGPIE|HARNESS)_[A-Z_]+(?:\n|:|$)/.test(detail)) throw new Error(detail)
+      throw new Error(failureWithDetail(providerFailureCode(detail) ?? 'HARNESS_TURN_FAILED', detail))
     } finally {
-      await Promise.allSettled([this.turn?.close(), mcp?.close()])
+      await Promise.allSettled([this.turn?.close(), mcp?.close(), grant?.release()])
       if (runtimeHome) await rm(runtimeHome, { recursive: true, force: true }).catch(() => undefined)
       this.turn = undefined
       this.activeMode = undefined

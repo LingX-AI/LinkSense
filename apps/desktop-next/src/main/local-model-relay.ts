@@ -3,6 +3,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import type { AddressInfo } from 'node:net'
+import { z } from 'zod'
+import { readProviderError } from './model-providers.ts'
+import { failureText, safeFailureText } from '../shared/failure-message.ts'
 
 const maxRequestBody = 16 * 1024 * 1024
 const requestTimeoutMs = 15 * 60_000
@@ -33,7 +36,7 @@ interface GrantEnvelope {
 
 type GrantResult =
   | { token: string }
-  | { status: number; code: string }
+  | { status: number; code: string; message?: string }
 
 function bearerToken(request: IncomingMessage): string | null {
   const value = request.headers.authorization
@@ -48,7 +51,7 @@ function sameToken(actual: string | null, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-function sendError(response: ServerResponse, status: number, code: string): void {
+function sendError(response: ServerResponse, status: number, code: string, message = code): void {
   if (response.headersSent) {
     response.destroy()
     return
@@ -56,7 +59,7 @@ function sendError(response: ServerResponse, status: number, code: string): void
   response.statusCode = status
   response.setHeader('content-type', 'application/json')
   response.setHeader('cache-control', 'no-store')
-  response.end(JSON.stringify({ error: { code, message: code } }))
+  response.end(JSON.stringify({ error: { code, message } }))
 }
 
 async function readBody(request: IncomingMessage): Promise<Buffer | null> {
@@ -70,6 +73,8 @@ async function readBody(request: IncomingMessage): Promise<Buffer | null> {
   }
   return Buffer.concat(chunks)
 }
+
+const grantFailure = z.object({ error: z.object({ code: z.string().regex(/^[A-Za-z][\w.-]{0,119}$/u) }) })
 
 async function grantToken(
   auth: LocalModelRelayAuth,
@@ -85,16 +90,12 @@ async function grantToken(
     signal,
   }, scope)
   if (!response.ok) {
-    let code = 'DESKTOP_CODEX_REQUEST_FAILED'
-    try {
-      const body = (await response.json()) as { error?: { code?: unknown } }
-      if (typeof body.error?.code === 'string' && body.error.code) code = body.error.code
-    } catch {
-      // Keep the stable relay fallback.
-    }
+    const body = await readProviderError(response, signal)
+    const result = grantFailure.safeParse(body)
     return {
       status: response.status >= 400 && response.status <= 599 ? response.status : 502,
-      code,
+      code: result.success ? result.data.error.code : 'DESKTOP_CODEX_REQUEST_FAILED',
+      message: safeFailureText(failureText(body)) || undefined,
     }
   }
   const envelope = (await response.json()) as GrantEnvelope
@@ -184,7 +185,7 @@ async function proxy(
       return
     }
     if ('status' in grant) {
-      sendError(response, grant.status, grant.code)
+      sendError(response, grant.status, grant.code, grant.message)
       return
     }
     const upstream = await auth.requestWithBearer(

@@ -120,6 +120,8 @@ test('revalidates the selected authority and fails closed for unavailable or sig
       f.route({ error })
       await assert.rejects(driver().open(f), new RegExp(error))
     }
+    f.route({ error: 'Unlisted provider failure: access revoked. Bearer fixture-value' })
+    await assert.rejects(driver().open(f), { message: 'Unlisted provider failure: access revoked. Bearer [redacted]' })
     f.route(server)
     const signedIn = driver()
     await signedIn.open(f)
@@ -1165,6 +1167,14 @@ test('separates upstream rate limits from opaque turn failures', async () => {
       assert.match((error as Error).message, /^MODEL_PROVIDER_RATE_LIMITED\ninsufficient_quota/u)
       return true
     })
+
+    const denied = failing('API Error: 401 Incorrect API key provided')
+    await denied.open(f)
+    await assert.rejects(denied.prompt(input), { message: 'MODEL_PROVIDER_AUTHENTICATION_FAILED\nAPI Error: 401 Incorrect API key provided' })
+
+    const structured = failing('HARNESS_TURN_FAILED\nrequest rejected ' + local.apiKey)
+    await structured.open(f)
+    await assert.rejects(structured.prompt(input), { message: 'HARNESS_TURN_FAILED\nrequest rejected [redacted]' })
 
     const generic = failing('socket hang up')
     await generic.open(f)

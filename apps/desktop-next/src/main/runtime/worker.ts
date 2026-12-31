@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { aiHarnessKindSchema } from '@linksense/shared'
-import { HarnessDriver } from './harness-driver'
+import { HarnessDriver, openProviderTurn } from './harness-driver'
 import { mcpConfigForSession } from '../local-mcp'
 import {
   array,
@@ -91,7 +91,7 @@ const sink: RuntimeSink = {
     }),
 }
 const driver = new HarnessDriver(provider, sink, {
-  dataDir, environment, sideChat, bashPath, sources,
+  dataDir, environment, sideChat, bashPath, sources, openProviderTurn,
   bootstrapDir: process.env.LINKSENSE_DSH_BOOTSTRAP_DIR,
   mcp: { linked, sideChatUrl: sideChat ? process.env.LINKSENSE_SIDE_CHAT_MCP_URL : undefined },
 })

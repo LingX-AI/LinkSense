@@ -25,7 +25,8 @@ import {
   modelImageOmittedPlaceholder, nativeProviderFailureCode, omitUnsupportedModelImages,
 } from '@linksense/shared'
 import type { ModelProviderConfig, ModelProviderModel, ProviderProtocol } from '../shared/model-providers.ts'
-import { anthropicBaseUrl, providerHeaders } from './model-providers.ts'
+import { describeFailureCause, failureText, safeFailureText } from '../shared/failure-message.ts'
+import { anthropicBaseUrl, providerHeaders, readProviderError } from './model-providers.ts'
 
 const maxRequestBody = 64 * 1024 * 1024
 const requestTimeoutMs = 15 * 60_000
@@ -37,12 +38,24 @@ const gatewayRequestSchema = z.looseObject({ model: z.string().min(1), stream: z
 type InboundProtocol = 'responses' | 'anthropic-messages'
 type UpstreamPath = ProviderProtocol | 'count-tokens'
 
+const turnRequest = z.strictObject({ release: z.string().regex(/^[\w-]{43}$/u).optional() })
+interface ProviderTurn {
+  owner: string
+  latestRequest?: string
+  expiry: NodeJS.Timeout
+  failure?: { message: string; status?: number }
+}
+
 class GatewayHttpError extends Error {
+  readonly detail?: string
+  readonly upstreamStatus?: number
   readonly status: number
   readonly code: string
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, detail?: string, upstreamStatus?: number) {
     super(code)
+    this.detail = detail
+    this.upstreamStatus = upstreamStatus
     this.name = 'GatewayHttpError'
     this.status = status
     this.code = code
@@ -303,6 +316,7 @@ async function writeSse(
 async function* parseSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  protocol: ProviderProtocol,
 ): AsyncGenerator<EventSourceMessage> {
   const pending: EventSourceMessage[] = []
   const parser = createParser({
@@ -315,7 +329,14 @@ async function* parseSse(
   })
   for await (const text of readUpstream(body, signal)) {
     parser.feed(text)
-    yield* pending
+    for (const event of pending) {
+      // The translation bridges intentionally discard private provider error messages.
+      if (protocol !== 'responses' && (event.event === 'error' || event.data.includes('"error"'))) {
+        const data: unknown = JSON.parse(event.data)
+        if (isRecord(data)) checkProviderResult(data, event.event)
+      }
+      yield event
+    }
     pending.length = 0
   }
 }
@@ -324,7 +345,7 @@ function checkProviderResult(data: Record<string, unknown>, event?: string): voi
   const response = isRecord(data.response) ? data.response : data
   if (event === 'error' || event === 'response.failed' || data.type === 'error' ||
       data.type === 'response.failed' || data.error != null || response.error != null || response.status === 'failed') {
-    throw new GatewayHttpError(502, nativeProviderFailureCode(data) ?? 'model_provider_error')
+    throw new GatewayHttpError(502, nativeProviderFailureCode(data) ?? 'model_provider_error', failureText(data))
   }
 }
 
@@ -766,6 +787,7 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
   private readonly options: LocalProviderGatewayOptions
   private readonly server: Server
   private readonly fetchImpl: typeof fetch
+  private readonly turns = new Map<string, ProviderTurn>()
   private readonly tokensByProvider = new Map<string, string>()
   private readonly providersByToken = new Map<string, { providerId: string; revoked: AbortController }>()
   private readonly sockets = new Set<import('node:net').Socket>()
@@ -826,7 +848,32 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
     const grant = this.providersByToken.get(token)
     this.tokensByProvider.delete(providerId)
     this.providersByToken.delete(token)
+    for (const [key, turn] of this.turns) if (turn.owner === token) this.releaseTurn(key)
     grant?.revoked.abort()
+  }
+
+  private releaseTurn(token: string) {
+    clearTimeout(this.turns.get(token)?.expiry)
+    this.turns.delete(token)
+  }
+
+  // The worker keeps the owner token private. Each SDK gets a separate, short-lived
+  // grant so its wire error stays generic and simultaneous chats never share a reason.
+  private exchangeTurn(owner: string, body: unknown, response: ServerResponse) {
+    const request = turnRequest.safeParse(body)
+    if (!request.success) throw new GatewayHttpError(400, 'model_provider_invalid_request')
+    const { release } = request.data
+    if (release) {
+      const turn = this.turns.get(release)
+      if (!turn || !sameToken(owner, turn.owner)) throw new GatewayHttpError(403, 'model_not_authorized')
+      this.releaseTurn(release)
+      return sendJson(response, 200, turn.failure ?? {})
+    }
+    const token = randomBytes(32).toString('base64url')
+    // Reap abandoned grants if a worker crashes before releasing its turn.
+    const expiry = setTimeout(() => this.releaseTurn(token), 24 * 60 * 60_000).unref()
+    this.turns.set(token, { owner, expiry })
+    sendJson(response, 200, { token })
   }
 
   async close(): Promise<void> {
@@ -869,25 +916,19 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
         signal,
         redirect: 'error',
       })
-    } catch {
+    } catch (error) {
       if (signal.aborted) throw new GatewayHttpError(504, 'model_provider_timeout')
-      throw new GatewayHttpError(502, 'model_provider_unavailable')
+      throw new GatewayHttpError(502, 'model_provider_unavailable', describeFailureCause(error, provider.apiKey))
     }
     if (!upstream.ok) {
-      let payload: unknown
-      if (upstream.body) {
-        try {
-          payload = await readUpstreamJson(upstream.body, 64 * 1024, signal)
-        } catch {
-          signal.throwIfAborted()
-        }
-      }
+      const payload = await readProviderError(upstream, signal)
+      const detail = failureText(payload) || 'HTTP ' + upstream.status + ' ' + upstream.statusText
       if (isContextLengthExceededError(payload, upstream.status)) {
-        throw new GatewayHttpError(400, 'context_length_exceeded')
+        throw new GatewayHttpError(400, 'context_length_exceeded', detail, upstream.status)
       }
       throw new GatewayHttpError(
         upstreamStatusForInbound(upstream.status, inbound),
-        modelGatewayFailureCode(upstream.status),
+        modelGatewayFailureCode(upstream.status), detail, upstream.status,
       )
     }
     return upstream
@@ -900,9 +941,10 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
   ): Promise<void> {
     const requestUrl = new URL(request.url ?? '/', 'http://127.0.0.1')
     const pathname = requestUrl.pathname
+    const exchange = pathname === '/v1/turn'
     const aiSdk = pathname === '/v1/v4/ai/language-model' || pathname === '/v4/ai/language-model'
     const inbound: InboundProtocol | null =
-      aiSdk || pathname === '/v1/responses' || pathname === '/responses'
+      exchange || aiSdk || pathname === '/v1/responses' || pathname === '/responses'
         ? 'responses'
         : pathname === '/v1/messages' ||
             pathname === '/messages' ||
@@ -937,12 +979,15 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
       return
     }
     const token = requestToken(request)
-    const grant = token ? this.providersByToken.get(token) : undefined
-    if (!token || !grant || !sameToken(token, this.tokensByProvider.get(grant.providerId) ?? '')) {
+    const turn = token ? this.turns.get(token) : undefined
+    const owner = turn?.owner ?? token
+    const grant = owner ? this.providersByToken.get(owner) : undefined
+    if (!token || !grant || !sameToken(owner, this.tokensByProvider.get(grant.providerId) ?? '')) {
       sendProtocolError(response, inbound, 401, 'invalid_gateway_token', requestId)
       return
     }
-    const body = await readBody(request, this.options.requestBodyLimit ?? maxRequestBody)
+    if (exchange && turn) return sendProtocolError(response, inbound, 403, 'model_not_authorized', requestId)
+    const body = await readBody(request, exchange ? 256 : this.options.requestBodyLimit ?? maxRequestBody)
     if (body === null) {
       sendProtocolError(response, inbound, 413, 'request_body_too_large', requestId)
       return
@@ -966,7 +1011,14 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
     ])
     const abort = () => controller.abort()
     response.once('close', abort)
+    if (turn && !countOnly && !aiSdk) {
+      turn.expiry.refresh()
+      turn.latestRequest = requestId
+      delete turn.failure
+    }
+    let providerKey = ''
     try {
+      if (exchange) return this.exchangeTurn(token, json, response)
       if (aiSdk) {
         // The inner /responses request enforces the provider, model and image policy once.
         const result = await streamAiSdkGateway({
@@ -986,9 +1038,10 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
       if (!payload.success) throw new GatewayHttpError(400, 'model_provider_invalid_request')
       const parsed = payload.data
       const provider = await this.options.resolveProvider(grant.providerId)
-        .catch(() => { throw new GatewayHttpError(503, 'model_provider_unavailable') })
+        .catch(error => { throw new GatewayHttpError(503, 'model_provider_unavailable', describeFailureCause(error)) })
       signal.throwIfAborted()
       if (!provider || provider.id !== grant.providerId) throw new GatewayHttpError(403, 'model_not_authorized')
+      providerKey = provider.apiKey
       const requested = parsed.model
       const model = providerModel(provider, requested) ??
         (inbound === 'anthropic-messages' && requested.endsWith('[1m]') ? providerModel(provider, requested.slice(0, -4)) : undefined)
@@ -1018,7 +1071,7 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
       if (!upstream.body) throw new ModelProtocolError('invalid_response')
       if (streaming && isEventStream(contentType)) {
         beginSse(response)
-        const events = parseSse(upstream.body, signal)
+        const events = parseSse(upstream.body, signal, protocol)
         for await (const event of translateStream(events, protocol, inbound, model.id, thinkingSignature)) {
           signal.throwIfAborted()
           const data = context ? rewriteResponsesPayload(event.data, context) : event.data
@@ -1055,6 +1108,10 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
           ? new GatewayHttpError(error.code === 'invalid_response' ? 502 : 400, protocolFailureCode(error))
           : new GatewayHttpError(502, 'model_provider_error')
       const { status, code } = failure
+      if (turn?.latestRequest === requestId && !signal.aborted && failure.detail) {
+        const message = safeFailureText(failure.detail, providerKey, token, turn.owner)
+        turn.failure = { message, ...(failure.upstreamStatus && { status: failure.upstreamStatus }) }
+      }
       if (response.headersSent) {
         if (aiSdk) {
           await writeSse(response, 'message', { type: 'error', error: publicMessage(code) }).catch(() => undefined)

@@ -27,6 +27,7 @@ import {
   sideChatActionSchema, sideChatActionResultSchema, sideChatRequestSchema, sideChatTimeoutCode,
   type SideChatRequest, type SideChatResult,
 } from '../shared/side-chat'
+import { describeFailureCause } from '../shared/failure-message'
 import { waitWithSignal } from './wait-with-signal'
 import { pastedImageExtension, pastedImageLimit } from '../shared/linksense'
 import { localAgentIdSchema, requiresCli, type AgentId, type RuntimeSummary } from '../shared/local-agents'
@@ -134,7 +135,7 @@ import {
   createSystemPowerLifecycle,
   type PowerLifecycle,
 } from './power'
-import { runtimeModelFailureSchema, sharedModelSelectionSchema, type LinkSenseServerModel } from '../shared/model-providers'
+import { sharedModelSelectionSchema, type LinkSenseServerModel } from '../shared/model-providers'
 import type {
   LinkSenseCapabilityListInput,
   LinkSenseMarketplaceListInput,
@@ -773,8 +774,7 @@ function startCore(bash: string | null): CoreClient {
           .then(result => { if (generation === coreGeneration) client.respond(id, result) })
           .catch(error => {
             if (generation !== coreGeneration) return
-            const failure = runtimeModelFailureSchema.safeParse(error instanceof Error ? error.message : '')
-            client.respond(id, { error: failure.success ? failure.data : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+            client.respond(id, { error: describeFailureCause(error) || 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
           })
         return
       }

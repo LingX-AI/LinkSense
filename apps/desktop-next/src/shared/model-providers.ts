@@ -1,5 +1,6 @@
 import { modelContextWindowSchema, type CodexModelReasoningCatalog, type ReasoningEffort } from '@linksense/shared'
 import { z } from 'zod'
+import { FAILURE_DETAIL_LIMIT, safeFailureText } from './failure-message.ts'
 
 export const providerProtocolSchema = z.enum(['responses', 'chat-completions', 'anthropic-messages'])
 export type ProviderProtocol = z.infer<typeof providerProtocolSchema>
@@ -23,16 +24,8 @@ export const sharedModelSelectionSchema = z.strictObject({
 })
 
 export const magpieFailureSchema = z.enum(['MAGPIE_UNAVAILABLE', 'MAGPIE_MODEL_MISSING'])
-export const runtimeModelFailureSchema = z.enum([
-  ...magpieFailureSchema.options,
-  'MODEL_PROVIDER_REQUIRED',
-  'MODEL_PROVIDER_SELECTION_REQUIRED',
-  'MODEL_PROVIDER_INCOMPATIBLE',
-  'MODEL_PROVIDER_MODEL_MISSING',
-  'MODEL_PROVIDER_SETTINGS_UNREADABLE',
-  'MODEL_PROVIDER_SAVE_FAILED',
-  'MODEL_PROVIDER_KEY_UNAVAILABLE',
-])
+export const runtimeModelFailureSchema = z.string().max(FAILURE_DETAIL_LIMIT)
+  .transform(message => safeFailureText(message)).pipe(z.string().min(1))
 
 // Native Codex accepts provider-advertised effort identifiers, including
 // "none" and "persistent", outside the LinkSense server's own preference enum.

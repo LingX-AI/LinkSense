@@ -237,7 +237,7 @@ test('relay preserves a bounded grant failure instead of turning it into auth', 
     })
     assert.equal(response.status, 429)
     assert.deepEqual(await response.json(), {
-      error: { code: 'RUNNER_UNAVAILABLE', message: 'RUNNER_UNAVAILABLE' },
+      error: { code: 'RUNNER_UNAVAILABLE', message: 'busy' },
     })
   } finally {
     await relay.close()

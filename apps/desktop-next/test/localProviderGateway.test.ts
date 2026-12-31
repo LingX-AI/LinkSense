@@ -1388,3 +1388,97 @@ test('native JSON errors hidden behind HTTP 200 cannot expose non-object errors 
     assert.doesNotMatch(await result.text(), /private detail/)
   }
 })
+
+test('only the owning turn can recover the upstream error, without exposing credentials to the SDK or other chats', async t => {
+  const { gateway, token, responsesUrl } = await startGateway(t, provider(), async (_url, init) => {
+    const { input } = JSON.parse(String(init?.body))
+    if (input === 'denied') return Response.json({
+      error: { message: 'Unknown deployment provider-secret', credentials: 'private' },
+    }, { status: 403 })
+    if (input === 'balance') return new Response('Credit balance is empty', { status: 402 })
+    if (input === 'ok') return Response.json({ id: 'x', status: 'completed', output: [] })
+    return new Response('event: response.failed\ndata: {"response":{"error":{"message":"Unseen error in stream"}}}\n\n',
+      { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const route = gateway.url + '/turn'
+  const exchange = (body: object, secret = token) => fetch(route, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer(secret) }, body: JSON.stringify(body),
+  })
+  const open = async () => (await (await exchange({})).json() as { token: string }).token
+  const close = async (release: string) => (await exchange({ release })).json()
+  assert.equal((await exchange({}, 'wrong')).status, 401)
+  const [a, b, c] = await Promise.all([open(), open(), open()])
+  assert.notEqual(a, b)
+  const response = await post(responsesUrl, a, { input: 'denied' })
+  assert.equal(response.status, 403)
+  assert.doesNotMatch(await response.text(), /Unknown deployment|private|provider-secret/)
+  await post(responsesUrl, b, { input: 'balance' })
+  await post(responsesUrl, c, { input: 'denied' })
+  await post(responsesUrl, c, { input: 'ok' })
+  assert.equal((await exchange({ release: a }, b)).status, 403)
+  assert.equal((await exchange({ release: a }, gateway.issueToken('elsewhere'))).status, 403)
+  assert.deepEqual(await close(b), { message: 'Credit balance is empty', status: 402 })
+  assert.deepEqual(await close(a), { message: 'Unknown deployment [redacted]', status: 403 })
+  assert.deepEqual(await close(c), {})
+  assert.equal((await post(responsesUrl, a, { input: 'again' })).status, 401)
+  const streaming = await open()
+  await (await post(responsesUrl, streaming, { input: 'stream', stream: true })).text()
+  assert.deepEqual(await close(streaming), { message: 'Unseen error in stream' })
+  const revoked = await open()
+  gateway.revokeProvider('team')
+  assert.equal((await post(responsesUrl, revoked, { input: 'again' })).status, 401)
+})
+
+test('translated streams preserve their provider reason for the worker and keep the model wire private', async t => {
+  for (const protocol of ['chat-completions', 'anthropic-messages'] as const) {
+    const { gateway, responsesUrl, token } = await startGateway(t, provider({ protocol }), async () =>
+      new Response('event: error\ndata: {"type":"error","error":{"message":"Account blocked by organization policy"}}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } }))
+    const exchange = (body: object) => fetch(gateway.url + '/turn', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...bearer(token) }, body: JSON.stringify(body),
+    })
+    const { token: release } = await (await exchange({})).json() as { token: string }
+    const response = await post(responsesUrl, release, { input: 'x', stream: true })
+    assert.doesNotMatch(await response.text(), /Account blocked/)
+    assert.deepEqual(await (await exchange({ release })).json(), { message: 'Account blocked by organization policy' })
+  }
+})
+
+test('a slow earlier failure cannot overwrite the result of a later request from the same turn', async t => {
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const { gateway, responsesUrl, token } = await startGateway(t, provider(), async (_url, init) => {
+    if (JSON.parse(String(init?.body)).input === 'slow') {
+      started.resolve()
+      await release.promise
+      return Response.json({ error: { message: 'unrelated failure' } }, { status: 403 })
+    }
+    return Response.json({ error: { message: 'actual failure' } }, { status: 401 })
+  })
+  const exchange = (body: object) => fetch(gateway.url + '/turn', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer(token) }, body: JSON.stringify(body),
+  })
+  const { token: scoped } = await (await exchange({})).json() as { token: string }
+  const first = post(responsesUrl, scoped, { input: 'slow' })
+  await started.promise
+  try { assert.equal((await post(responsesUrl, scoped, { input: 'latest' })).status, 401) }
+  finally { release.resolve() }
+  await first
+  assert.deepEqual(await (await exchange({ release: scoped })).json(), { status: 401, message: 'actual failure' })
+})
+
+test('a failed provider lookup retains its own diagnosis without exposing the reason on the SDK endpoint', async t => {
+  const gateway = await startLocalProviderGateway({
+    resolveProvider: async () => { throw new Error('Unlisted provider error. Bearer example-value') },
+  })
+  t.after(() => gateway.close())
+  const token = gateway.issueToken('team')
+  const exchange = (body: object) => fetch(gateway.url + '/turn', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer(token) }, body: JSON.stringify(body),
+  })
+  const { token: scoped } = await (await exchange({})).json() as { token: string }
+  const response = await post(gateway.url + '/responses', scoped, { input: 'hello' })
+  assert.equal(response.status, 503)
+  assert.doesNotMatch(await response.text(), /Unlisted|example-value/)
+  assert.deepEqual(await (await exchange({ release: scoped })).json(), { message: 'Unlisted provider error. Bearer [redacted]' })
+})
