@@ -14,9 +14,15 @@ test('cleanErrorMessage strips IPC wrappers and numeric codes', () => {
 
 test('userErrorMessage localizes known failures and keeps unknown detail', () => {
   const t = (key: string) => `@${key}`
-  assert.equal(userErrorMessage(new Error('auto mode disabled by settings'), t), '@chat.autoModeDisabled')
+  assert.equal(userErrorMessage(new Error('auto mode disabled by settings'), t), 'auto mode disabled by settings')
   assert.equal(
     userErrorMessage(new Error("Error invoking remote method 'core:request': Error: boom (code 1)"), t),
     'boom',
   )
+})
+
+test('delivery guidance keeps the actual cause and masks secrets', () => {
+  const failure = new Error("Error invoking remote method 'core:request': Error: Workspace suspended. Bearer fixture-value")
+  assert.equal(userErrorMessage(failure, key => key, 'Check the queue'),
+    'Workspace suspended. Bearer [redacted]\nCheck the queue')
 })

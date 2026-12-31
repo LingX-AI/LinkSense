@@ -20,7 +20,7 @@ test('known provider failures map to their reason key and the models recovery', 
 
 test('retryable agent failures and environment setup failures get distinct recovery categories', () => {
   assert.deepEqual(diagnoseFailure('HARNESS_TURN_FAILED'), {
-    key: 'settings.localProviders.connectionInterrupted',
+    key: 'transcript.failed',
     code: 'HARNESS_TURN_FAILED',
     detail: 'HARNESS_TURN_FAILED',
     message: 'HARNESS_TURN_FAILED',
@@ -63,7 +63,7 @@ test('unknown failures keep the raw message and offer a retry hint', () => {
   const diagnosis = diagnoseFailure('Something unexpected broke')
   assert.equal(failureReason(diagnosis, key => `translated:${key}`), 'Something unexpected broke')
   assert.equal(failureReason(diagnoseFailure('HARNESS_TURN_FAILED'), key => `translated:${key}`),
-    'translated:settings.localProviders.connectionInterrupted')
+    'translated:transcript.failed')
 })
 
 test('a side-chat timeout has a specific localized reason and can be retried', () => {
@@ -78,7 +78,7 @@ test('recovery categories map to suggestion keys', () => {
   assert.equal(failureSuggestionKey('setup'), 'chat.failure.suggestionSetup')
 })
 
-test('structured failures keep their concrete upstream detail for inspection', () => {
+test('structured failures keep their concrete upstream detail as the visible reason', () => {
   const message = failureWithDetail(
     'HARNESS_TURN_FAILED',
     'API Error: Request rejected (400) · image exceeds the maximum allowed size',
@@ -86,11 +86,10 @@ test('structured failures keep their concrete upstream detail for inspection', (
   assert.equal(message,
     'HARNESS_TURN_FAILED\nAPI Error: Request rejected (400) · image exceeds the maximum allowed size')
   const diagnosis = diagnoseFailure(message)
-  assert.equal(diagnosis.key, 'settings.localProviders.connectionInterrupted')
+  assert.equal(diagnosis.key, null)
   assert.equal(diagnosis.code, 'HARNESS_TURN_FAILED')
   assert.equal(diagnosis.detail, 'API Error: Request rejected (400) · image exceeds the maximum allowed size')
-  assert.equal(failureReason(diagnosis, key => `translated:${key}`),
-    'translated:settings.localProviders.connectionInterrupted')
+  assert.equal(failureReason(diagnosis, key => key), diagnosis.detail)
 })
 
 test('failure detail helpers keep causes, redact nothing accidentally, and stay bounded', () => {
@@ -102,4 +101,55 @@ test('failure detail helpers keep causes, redact nothing accidentally, and stay 
   assert.deepEqual(splitFailureMessage('HARNESS_TURN_FAILED: legacy detail'), {
     code: 'HARNESS_TURN_FAILED', detail: 'legacy detail',
   })
+})
+
+test('a supplied reason wins for current, legacy and unknown errors, independently of recovery hints', () => {
+  for (const [message, expected, recovery] of [
+    ['HARNESS_TURN_FAILED\n401 Unauthorized: credential expired', '401 Unauthorized: credential expired', 'models'],
+    ['HARNESS_TURN_FAILED: The model provider denied access.', 'The model provider denied access.', 'models'],
+    ['MODEL_PROVIDER_RATE_LIMITED\nUsage cap ends at 12:30', 'Usage cap ends at 12:30', 'models'],
+    ['MODEL_PROVIDER_KEY_UNAVAILABLE: Credentials file malformed', 'Credentials file malformed', 'models'],
+    ['HARNESS_TURN_INCOMPLETE\nfinish_reason: safety', 'finish_reason: safety', 'retry'],
+    ['NEVER_SEEN_BEFORE\n远端未能创建索引\n分区 7', '远端未能创建索引\n分区 7', 'retry'],
+    ['response said MODEL_PROVIDER_REQUIRED while loading', 'response said MODEL_PROVIDER_REQUIRED while loading', 'models'],
+    ['socket hang up', 'socket hang up', 'retry'],
+  ] as const) {
+    const diagnosis = diagnoseFailure(message)
+    assert.equal(failureReason(diagnosis, key => key), expected)
+    assert.equal(diagnosis.recovery, recovery)
+  }
+  assert.equal(failureReason(diagnoseFailure('native runtime exited'), key => key), 'settings.localProviders.connectionInterrupted')
+})
+
+test('displayed and copied history remove secrets without losing the original diagnostic', () => {
+  const failure = diagnoseFailure('HARNESS_TURN_FAILED\nRejected. Authorization: Bearer fixture-value\nx-api-key: sample-value\n    at run (/fixture/hidden.js:1:2)')
+  assert.match(failureReason(failure, k => k), /Rejected/)
+  assert.doesNotMatch(JSON.stringify(failure), /fixture-value|sample-value|hidden\.js/)
+})
+
+test('non-Error exceptions include the message, never the request object, headers or response body', () => {
+  const cause = { response: { error: { message: 'Custom failure from a future model', inputs: ['private input'] } },
+    headers: { Authorization: 'Bearer sample' } }
+  assert.equal(describeFailureCause(cause), 'Custom failure from a future model')
+  assert.equal(describeFailureCause(new Error('stream failed', { cause })),
+    'stream failed\nCaused by: Custom failure from a future model')
+})
+
+test('a structured diagnostics envelope never displays raw request data or hides the message behind a short error tag', () => {
+  const body = JSON.stringify({ error: 'access_denied', message: 'The project has expired', request: { input: 'private question' } })
+  const result = diagnoseFailure('HARNESS_TURN_FAILED\n' + body)
+  assert.equal(failureReason(result, key => key), 'The project has expired')
+  assert.doesNotMatch(JSON.stringify(result), /private question/)
+  assert.equal(describeFailureCause(new Error(body)), 'The project has expired')
+  assert.equal(describeFailureCause(new Error(body, { cause: new Error('nested reason') })),
+    'The project has expired\nCaused by: nested reason')
+  assert.equal(failureReason(diagnoseFailure('{"request":{"input":"private"}}'), key => key), 'transcript.failed')
+  assert.equal(describeFailureCause({ error: 'access_denied', message: 'The project has expired' }), 'The project has expired')
+  assert.doesNotMatch(describeFailureCause(new Error('Bad credentials at https://user:pw@example.test?key=secret123')), /user:pw|secret123/)
+})
+
+test('partial checkpoints and missing runtimes never report a process crash', () => {
+  for (const code of ['PI_UNAVAILABLE', 'RUNTIME_CHECKPOINT_SAVE_FAILED', 'RUNTIME_CHECKPOINT_INVALID']) {
+    assert.notEqual(diagnoseFailure(code).key, 'settings.localProviders.connectionInterrupted')
+  }
 })

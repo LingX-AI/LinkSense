@@ -24,6 +24,8 @@ test('local runtime failures use translated hints', () => {
   assert.equal(localRuntimeError('CLAUDE_EFFORT_NOT_APPLIED', t), 'translated/chat.model.save')
   assert.equal(localRuntimeError('CONTEXT_COMPACTION_UNAVAILABLE', t), 'translated/contextUsage.updateFailed')
   assert.equal(localRuntimeError('An unrelated error', t), 'An unrelated error')
+  assert.equal(localRuntimeError('MODEL_PROVIDER_RATE_LIMITED\nThe daily balance is empty', t), 'The daily balance is empty')
+  assert.equal(localRuntimeError('HARNESS_TURN_FAILED: Missing permission', t), 'Missing permission')
 })
 
 const claudeModels: SelectOption = {

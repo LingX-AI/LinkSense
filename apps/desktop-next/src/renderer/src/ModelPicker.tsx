@@ -93,7 +93,7 @@ export function ModelPicker({
   const effort = findSelect(options, 'thought_level')
   const fast = options?.find(isFastOption)
   const status = !hasChat ? t('chat.model.addProject')
-    : issue ? t(issue.messageKey)
+    : issue ? issue.reason ?? t(issue.messageKey)
     : connection?.state === 'exited' ? t('settings.localProviders.connectionIdle')
     : !options ? t('chat.model.startingAgent', { name })
     : !choices.length ? t('chat.model.notAvailable') : undefined

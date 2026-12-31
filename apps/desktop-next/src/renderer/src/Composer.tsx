@@ -527,7 +527,7 @@ export function Composer({
   const missingModel = agent && status?.state === 'ready' && !model
   const idleSession = agentNotice?.kind === 'idle'
   const hint = noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName })
-    : connectionIssue ? t(connectionIssue.messageKey)
+    : connectionIssue ? connectionIssue.reason ?? t(connectionIssue.messageKey)
     : !sharedProviders.length ? t('models.required')
     : missingModel ? t('models.sharedMissing')
     : idleSession ? t('settings.localProviders.connectionIdle') : null

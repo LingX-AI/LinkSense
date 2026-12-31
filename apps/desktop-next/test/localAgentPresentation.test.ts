@@ -24,7 +24,7 @@ test('normal worker exits, absent sessions and successful sessions are not agent
   }
 })
 
-test('a genuine connection failure identifies a recovery action without displaying a raw upstream error', () => {
+test('a connection failure preserves the actual reason and identifies a recovery action', () => {
   assert.deepEqual(agentConnectionIssue(status(dsh, 'exited', 'MODEL_PROVIDER_SELECTION_REQUIRED')), {
     scope: 'conversation', messageKey: 'models.selectForHistory', actions: ['models'],
   })
@@ -44,7 +44,7 @@ test('a genuine connection failure identifies a recovery action without displayi
     scope: 'conversation', messageKey: 'settings.localProviders.connectionTimeout', actions: ['retry'],
   })
   assert.deepEqual(agentConnectionIssue(status(codex, 'exited', 'upstream fixture diagnostic')), {
-    scope: 'conversation', messageKey: 'settings.localProviders.connectionFailed', actions: ['retry'],
+    scope: 'conversation', messageKey: 'settings.localProviders.connectionFailed', reason: 'upstream fixture diagnostic', actions: ['retry'],
   })
 })
 
@@ -80,7 +80,14 @@ test('composer notices distinguish graceful disconnects from genuine failures', 
     issue: {
       scope: 'conversation',
       messageKey: 'settings.localProviders.connectionFailed',
+      reason: 'upstream fixture diagnostic',
       actions: ['retry'],
     },
   })
+})
+
+test('an old failed turn with a provider rejection points to settings and never suggests reconnecting', () => {
+  const issue = agentConnectionIssue(status(codex, 'exited', 'HARNESS_TURN_FAILED\n403 Forbidden: project not enabled'))
+  assert.equal(issue?.reason, '403 Forbidden: project not enabled')
+  assert.deepEqual(issue?.actions, ['models'])
 })

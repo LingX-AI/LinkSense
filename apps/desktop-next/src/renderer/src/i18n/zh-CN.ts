@@ -870,6 +870,7 @@ export const zhCN: Messages = {
     sharedIncompatible: "所选供应商或其上游协议当前不可用。",
     sharedDraftOnly: "请新建对话后切换模型供应商。",
     sharedMissing: "供应商或所选模型已不可用，请在模型设置中更新。",
+    authenticationFailed: "模型提供商拒绝了访问请求。",
     rateLimited: "当前模型触发了限流，或免费额度/配额已用完。请切换模型，或稍后重试。",
     apiProtocols: {
       responses: "OpenAI Responses",
@@ -1584,7 +1585,7 @@ export const zhCN: Messages = {
   chat: {
     failure: {
       suggestionModels: '请检查模型服务设置，然后重试。',
-      suggestionRetry: '这通常是临时问题。重试该消息即可，草稿和历史记录都会保留。',
+      suggestionRetry: '请根据错误信息处理后再试。草稿和历史记录都会保留。',
       suggestionSetup: '请先解决上面的问题，然后重试该消息。',
       showDetails: '查看错误详情',
       hideDetails: '收起错误详情',
@@ -1613,7 +1614,6 @@ export const zhCN: Messages = {
     hero: '想做点什么？',
     continuePrompt: '请从上次中断的地方继续。',
     imageTitle: '图片',
-    autoModeDisabled: '自动模式已在 Claude Code 设置中关闭。',
     dismiss: '关闭',
     composer: {
       unavailable: "请先安装智能体并选择模型提供商。",

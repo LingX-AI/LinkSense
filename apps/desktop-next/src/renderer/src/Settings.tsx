@@ -208,7 +208,7 @@ export function Settings({
                 const incompatible = agent.runtime?.source === 'incompatible'
                 const builtin = agent.runtime?.source === 'builtin'
                 const installed = builtin || agent.runtime?.source === 'system' || agent.runtime?.source === 'managed'
-                const issueText = issue && t(issue.messageKey)
+                const issueText = issue && (issue.reason ?? t(issue.messageKey))
                 return (
                   <div className="settings-row provider-row" key={agent.id}>
                     <div className="settings-copy">

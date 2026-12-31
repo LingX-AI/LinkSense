@@ -871,6 +871,7 @@ export const enUS = {
     sharedIncompatible: "The selected provider or its upstream protocol is unavailable.",
     sharedDraftOnly: "Start a new chat to switch model providers.",
     sharedMissing: "The provider or selected model is no longer available. Update model settings.",
+    authenticationFailed: "The model provider denied access.",
     rateLimited: "The selected model is rate limited or out of quota. Switch models or try again later.",
     apiProtocols: {
       responses: "OpenAI Responses",
@@ -1596,7 +1597,7 @@ export const enUS = {
   chat: {
     failure: {
       suggestionModels: 'Check the model provider settings, then retry.',
-      suggestionRetry: 'This is usually temporary. Retry the message; your draft and history are kept.',
+      suggestionRetry: 'Check the error before retrying. Your draft and history are kept.',
       suggestionSetup: 'Resolve the issue above, then retry the message.',
       showDetails: 'View error details',
       hideDetails: 'Hide error details',
@@ -1625,7 +1626,6 @@ export const enUS = {
     hero: 'What should we get done?',
     continuePrompt: 'Continue from where you stopped.',
     imageTitle: 'Image',
-    autoModeDisabled: 'Auto mode is disabled in Claude Code settings.',
     dismiss: 'Dismiss',
     composer: {
       unavailable: "Install an agent and select a model provider to start.",

@@ -5,7 +5,7 @@ import { diagnoseFailure, failureReason, failureSuggestionKey } from './failureD
 import { Button } from '@/components/ui/button'
 import { CodeBlock, CodeBlockContent, CodeBlockCopyButton } from '@/components/ui/code-block'
 
-/** Structured failure block: localized reason, recovery hint, and expandable technical details. */
+/** Structured failure block: localized reason fallback, recovery hint, and expandable technical details. */
 export function FailureNotice({ message, onManageModels }: {
   message?: string | null
   onManageModels?: () => void
@@ -16,7 +16,7 @@ export function FailureNotice({ message, onManageModels }: {
   const diagnosis = text ? diagnoseFailure(text) : null
   const reason = diagnosis ? failureReason(diagnosis, t) : t('transcript.failed')
   const recovery = diagnosis?.recovery ?? 'retry'
-  const hasDetails = Boolean(diagnosis && (diagnosis.key || diagnosis.code))
+  const details = diagnosis?.message !== reason ? diagnosis?.message : undefined
   return (
     <div className="msg-error failure-notice flex flex-wrap items-center gap-x-2.5 gap-y-1 p-2 px-3 rounded-[var(--r-sm)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] text-danger text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]" role="alert">
       <span className="failure-reason flex-[1_1_100%] min-w-0 font-medium">{reason}</span>
@@ -24,7 +24,7 @@ export function FailureNotice({ message, onManageModels }: {
       {recovery === 'models' && onManageModels && (
         <Button bare type="button" className="failure-action flex-none min-h-[26px] px-[9px] py-0.5 rounded-[var(--r-sm)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--danger)_20%,transparent)] text-danger font-[inherit] text-[12px] font-medium cursor-pointer" onClick={onManageModels}>{t('chat.model.manage')}</Button>
       )}
-      {hasDetails && (
+      {details && (
         <div className="failure-details flex-[1_1_100%] min-w-0 flex flex-col items-start gap-1.5">
           <div className="failure-details-head flex w-full items-center justify-between gap-2">
             <button
@@ -38,16 +38,16 @@ export function FailureNotice({ message, onManageModels }: {
             </button>
             {detailsOpen && (
               <CodeBlockCopyButton
-                value={text}
+                value={details}
                 copyLabel={t('chat.failure.copyDetails')}
                 copiedLabel={t('markdown.copied')}
                 className="failure-details-copy size-6 rounded-[var(--r-sm)] text-muted hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] hover:text-danger"
               />
             )}
           </div>
-          {detailsOpen && text && (
+          {detailsOpen && (
             <CodeBlock variant="destructive" size="sm" className="failure-details-code w-full whitespace-normal">
-              <CodeBlockContent wrap className="failure-details-content px-3 py-2.5 text-[11.5px] leading-[18px] font-mono whitespace-pre-wrap">{text}</CodeBlockContent>
+              <CodeBlockContent wrap className="failure-details-content px-3 py-2.5 text-[11.5px] leading-[18px] font-mono whitespace-pre-wrap">{details}</CodeBlockContent>
             </CodeBlock>
           )}
         </div>

@@ -35,6 +35,7 @@ import type {
   ThemePreference,
 } from '../../shared/protocol'
 import { request } from './api'
+import { splitFailureMessage } from '../../shared/failure-message'
 import { magpieFailureSchema, type ModelProviderSettingsSummary } from '../../shared/model-providers'
 import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
@@ -1399,7 +1400,7 @@ export function App() {
   const reconnectGateway = useEffectEvent(() => {
     if (!taskId || !agent || taskId !== preparedTask || cloudOpen) return
     const status = statuses[pairKey(taskId, agent)]
-    if (status?.state === 'exited' && (magpieFailureSchema.safeParse(status.detail).success ||
+    if (status?.state === 'exited' && (magpieFailureSchema.safeParse(splitFailureMessage(status.detail ?? '').code).success ||
         status.detail?.startsWith('MODEL_PROVIDER_'))) {
       request('agent.connect', { task_id: taskId, agent }).catch(fail)
     }
@@ -1800,8 +1801,8 @@ export function App() {
         await request('chat.queue', { task_id: id, agent, text, attachments })
         return true
       } catch (error) {
-        if (taskRef.current === id) setError(t(String(error).includes('QUEUE_FULL')
-          ? 'runningMessages.queueFull' : 'runningMessages.queueFailed'))
+        if (taskRef.current === id) setError(userErrorMessage(error, t, t(String(error).includes('QUEUE_FULL')
+          ? 'runningMessages.queueFull' : 'runningMessages.queueFailed')))
         return false
       }
     }
@@ -1818,8 +1819,8 @@ export function App() {
             ? applyUpdates(previous, frame, id, agent) : previous)
         }
         return true
-      } catch {
-        if (taskRef.current === id) setError(t('start.steerFailed'))
+      } catch (error) {
+        if (taskRef.current === id) setError(userErrorMessage(error, t, t('start.steerFailed')))
         return false
       }
     }
@@ -1934,8 +1935,8 @@ export function App() {
         }))
       }
       markTaskWorking(id, false)
-      if (failure === 'unknown') setError(t('start.deliveryUnknown'))
-      else if (String(err).includes('QUEUE_ADVANCING')) setError(t('start.wait'))
+      if (failure === 'unknown') setError(userErrorMessage(err, t, t('start.deliveryUnknown')))
+      else if (String(err).includes('QUEUE_ADVANCING')) setError(userErrorMessage(err, t, t('start.wait')))
       else fail(err)
       return false
     }

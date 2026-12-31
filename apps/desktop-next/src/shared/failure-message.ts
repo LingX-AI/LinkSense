@@ -26,26 +26,66 @@ export function splitFailureMessage(message: string): { code: string | null; det
   return { code: null, detail: raw }
 }
 
-/** Turn an unknown thrown value into a readable upstream detail with cause messages. */
-export function describeFailureCause(error: unknown): string {
-  const parts: string[] = []
-  const seen = new Set<unknown>()
-  let current: unknown = error
-  while (current != null && !seen.has(current) && parts.length < 4) {
-    seen.add(current)
-    if (current instanceof Error) {
-      const message = current.message?.trim()
-      if (message) parts.push(message)
-      else if (current.name) parts.push(current.name)
-      current = current.cause
-    } else if (typeof current === 'string') {
-      const text = current.trim()
-      if (text) parts.push(text)
-      break
-    } else {
-      try { parts.push(JSON.stringify(current)) } catch { parts.push(String(current)) }
-      break
+/** Keep the reason, never a serialized request, stack trace or credential. */
+export function safeFailureText(text: string, ...secrets: string[]): string {
+  // Older transcripts may contain a stringified SDK error, including its request.
+  const start = text.indexOf('{')
+  if (start >= 0 && text.trimEnd().endsWith('}')) {
+    try {
+      const payload: unknown = JSON.parse(text.slice(start))
+      text = text.slice(0, start) + failureText(payload)
+    } catch {
+      // Braces can also appear in normal diagnostic text.
     }
   }
-  return [...new Set(parts)].join('\nCaused by: ').slice(0, FAILURE_DETAIL_LIMIT)
+  for (const secret of secrets) if (secret) text = text.replaceAll(secret, '[redacted]')
+  return text
+    .replace(/\b(Bearer|Basic)[ \t]+[^\s"',;]+/giu, '$1 [redacted]')
+    .replace(/(\b(?:authorization|cookie|set-cookie)["']?[ \t]*[:=][ \t]*)[^\r\n]*/giu, '$1[redacted]')
+    .replace(/(\b(?:x-api-key|api[ _-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|signature)["']?[ \t]*[:=][ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)/giu, '$1[redacted]')
+    .replace(/([?&](?:key|sig|auth|credential)=)[^&\s]+/giu, '$1[redacted]')
+    .replace(/\bsk-[a-z0-9_-]{8,}/giu, '[redacted]')
+    .replace(/(https?:\/\/)[^/\s@]+@/giu, '$1[redacted]@')
+    .split(/\r?\n[ \t]+at[ \t]+/u, 1)[0]
+    .trim().slice(0, FAILURE_DETAIL_LIMIT)
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+/** Error envelopes are shared by native providers and SDKs. Only read diagnostic fields. */
+export function failureText(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  const top = record(value)
+  const nested = top.error ?? record(top.response).error
+  const error = record(nested)
+  for (const field of [error.message, error.detail, top.message, top.detail, top.reason, nested, error.code, top.code, top.error_code]) {
+    if (typeof field === 'string' && field.trim()) return field.trim()
+  }
+  return ''
+}
+
+/** Classify recovery separately from what the user sees, including errors in old transcripts. */
+export function providerFailureCode(detail: string, status?: number) {
+  if (status === 401 || status === 403) return 'MODEL_PROVIDER_AUTHENTICATION_FAILED'
+  if (status === 402 || status === 429) return 'MODEL_PROVIDER_RATE_LIMITED'
+  if (/\b(?:401|403|unauthorized|forbidden|authentication_error|invalid_api_key|model_provider_authentication_failed)\b|(?:invalid|incorrect) api key|the model provider denied access/iu.test(detail))
+    return 'MODEL_PROVIDER_AUTHENTICATION_FAILED'
+  if (/\b(?:402|429)\b|rate[ _-]?limit|too many requests|usage limit|quota|overloaded/iu.test(detail))
+    return 'MODEL_PROVIDER_RATE_LIMITED'
+}
+
+/** Turn an unknown thrown value into a readable upstream detail with cause messages. */
+export function describeFailureCause(error: unknown, ...secrets: string[]): string {
+  const parts = new Set<string>()
+  const seen = new Set<unknown>()
+  let current: unknown = error
+  while (current != null && !seen.has(current) && seen.size < 4) {
+    seen.add(current)
+    const message = safeFailureText(failureText(current) || (current instanceof Error ? current.name : ''), ...secrets)
+    if (message) parts.add(message)
+    current = record(current).cause
+  }
+  return [...parts].join('\nCaused by: ').slice(0, FAILURE_DETAIL_LIMIT)
 }

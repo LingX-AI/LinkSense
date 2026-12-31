@@ -1,6 +1,4 @@
-import { knownAgentFailure } from './localAgentPresentation.ts'
-import { splitFailureMessage } from '../../shared/failure-message.ts'
-import { sideChatTimeoutCode } from '../../shared/side-chat.ts'
+import { agentFailure } from './localAgentPresentation.ts'
 
 export type FailureRecovery = 'models' | 'retry' | 'setup'
 
@@ -9,7 +7,7 @@ export interface FailureDiagnosis {
   key: string | null
   /** Stable machine code when the error is structured as `CODE\\ndetail`. */
   code: string | null
-  /** Upstream technical detail, shown in the expandable error details panel. */
+  /** Concrete reason shown on the card. The copyable message also includes the code. */
   detail: string
   message: string
   recovery: FailureRecovery
@@ -17,30 +15,19 @@ export interface FailureDiagnosis {
 
 /** Maps a runtime error message to its reason and a recovery category. */
 export function diagnoseFailure(message: string): FailureDiagnosis {
-  const raw = message.trim()
-  const { code, detail } = splitFailureMessage(raw)
-  const known = code ? knownAgentFailure(code) : knownAgentFailure(raw)
-  if (known) {
-    return {
-      key: known.messageKey,
-      code,
-      detail: detail || raw,
-      message: raw,
-      recovery: known.actions.includes('models') ? 'models'
-        : known.actions.includes('retry') ? 'retry' : 'setup',
-    }
+  const { raw, code, reason, recovery } = agentFailure(message)
+  return {
+    key: reason ? null : recovery?.messageKey ?? null,
+    code,
+    detail: reason || raw,
+    message: raw,
+    recovery: recovery?.actions.includes('models') ? 'models'
+      : recovery && !recovery.actions.includes('retry') ? 'setup' : 'retry',
   }
-  if (code === sideChatTimeoutCode)
-    return { key: 'conversationActions.timeout', code, detail: detail || raw, message: raw, recovery: 'retry' }
-  if (code === 'CLAUDE_EFFORT_NOT_APPLIED')
-    return { key: 'chat.model.save', code, detail: detail || raw, message: raw, recovery: 'retry' }
-  if (code === 'CONTEXT_COMPACTION_UNAVAILABLE')
-    return { key: 'contextUsage.updateFailed', code, detail: detail || raw, message: raw, recovery: 'retry' }
-  return { key: null, code, detail: detail || raw, message: raw, recovery: 'retry' }
 }
 
 export function failureReason(diagnosis: FailureDiagnosis, t: (key: string) => string): string {
-  return diagnosis.key ? t(diagnosis.key) : diagnosis.detail || diagnosis.message
+  return diagnosis.key ? t(diagnosis.key) : diagnosis.detail || diagnosis.message || t('transcript.failed')
 }
 
 export function failureSuggestionKey(recovery: FailureRecovery): string {

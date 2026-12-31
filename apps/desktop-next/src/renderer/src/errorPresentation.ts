@@ -1,3 +1,4 @@
+import { describeFailureCause } from '../../shared/failure-message.ts'
 import { localRuntimeError } from './modelPresentation.ts'
 
 /**
@@ -11,11 +12,7 @@ export function cleanErrorMessage(raw: string): string {
     .replace(/\s*\(code -?\d+\)\s*$/, '')
 }
 
-export function userErrorMessage(err: unknown, t: (key: string) => string): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  const message = cleanErrorMessage(raw)
-  if (/auto mode disabled by settings/i.test(message)) {
-    return t('chat.autoModeDisabled')
-  }
-  return localRuntimeError(message, t)
+export function userErrorMessage(err: unknown, t: (key: string) => string, guidance?: string): string {
+  const reason = localRuntimeError(cleanErrorMessage(describeFailureCause(err)), t)
+  return guidance && guidance !== reason ? [reason, guidance].join('\n') : reason
 }

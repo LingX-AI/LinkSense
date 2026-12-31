@@ -1,15 +1,11 @@
 import type { AgentConfigOption, Attachment } from '../../shared/protocol'
-import { knownAgentFailure } from './localAgentPresentation.ts'
+import { diagnoseFailure, failureReason } from './failureDiagnosis.ts'
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 type Choice = SelectOption['options'][number]
 
 export function localRuntimeError(message: string, t: (key: string) => string): string {
-  const failure = knownAgentFailure(message)
-  if (failure) return t(failure.messageKey)
-  if (message === 'CLAUDE_EFFORT_NOT_APPLIED') return t('chat.model.save')
-  if (message === 'CONTEXT_COMPACTION_UNAVAILABLE') return t('contextUsage.updateFailed')
-  return message
+  return failureReason(diagnoseFailure(message), t)
 }
 
 export function displayedCurrentModel(option: SelectOption): Choice | undefined {
