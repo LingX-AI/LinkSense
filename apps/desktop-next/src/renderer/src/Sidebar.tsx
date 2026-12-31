@@ -1312,9 +1312,9 @@ export function Sidebar({
                   />}>
                   {recentsExpanded && visibleRecents.map(row => renderTaskRow(row, 'recents'))}
                   {recentsExpanded && (cloudHistory.failed ? (
-                    <div className="cloud-list-error grid gap-[7px] m-2 p-[9px] border border-[color-mix(in_srgb,var(--danger)_34%,var(--border))] rounded-[9px] text-danger text-[11.5px] [overflow-wrap:anywhere] [&_button]:justify-self-start [&_button]:text-ink [&_button]:underline" role="alert">
-                      {t('start.loadFailed')}
-                      <Button bare type="button" onClick={() => void cloudHistory.refresh()}>{t('cloud.list.retry')}</Button>
+                    <div className="cloud-list-error flex items-center gap-2 mx-2 my-1 px-2 py-1 rounded-lg bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] text-muted text-[11.5px] leading-5" role="alert">
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t('start.loadFailed')}</span>
+                      <Button bare type="button" className="flex-none h-6 px-2 rounded-md text-ink text-[11px] font-medium hover:bg-[color-mix(in_srgb,var(--ls-text)_6%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-muted" onClick={() => void cloudHistory.refresh()}>{t('cloud.list.retry')}</Button>
                     </div>
                   ) : (filteredRecents.length > recentLimit || cloudHistory.hasMore) ? (
                     <Button bare

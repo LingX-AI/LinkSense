@@ -548,7 +548,7 @@ export const enUS = {
     search: "Search tasks",
     needsInput: "Needs input",
     unread: "New result",
-    loadFailed: "Couldn’t load cloud tasks",
+    loadFailed: "Cloud tasks unavailable",
     localDetail: "Use files and tools on this computer",
     cloudDetail: "Use resources and tools on your LinkSense server",
     connectTitle: "Connect LinkSense to start a cloud task",

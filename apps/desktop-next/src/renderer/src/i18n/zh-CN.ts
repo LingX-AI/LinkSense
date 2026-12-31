@@ -549,7 +549,7 @@ export const zhCN: Messages = {
     search: "搜索任务",
     needsInput: "待处理",
     unread: "有新成果",
-    loadFailed: "云端任务加载失败",
+    loadFailed: "云端任务暂不可用",
     localDetail: "使用这台电脑的文件和工具",
     cloudDetail: "使用 LinkSense 服务器的资源和工具",
     connectTitle: "连接 LinkSense 后开始云端任务",
