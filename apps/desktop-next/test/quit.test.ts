@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt } from '../src/main/quit.ts'
+import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt, trayQuitItem } from '../src/main/quit.ts'
 import { supportedLocales } from '../src/main/locale.ts'
 import { CoreClient } from '../src/main/core-client.ts'
 import { closeSmokeApp } from '../scripts/close-smoke-app.mjs'
+
+test('only the Windows tray offers the localized native quit action', () => {
+  assert.deepEqual(trayQuitItem('win32', 'zh-Hans'), { role: 'quit', label: '退出 LinkSense' })
+  assert.deepEqual(trayQuitItem('win32', 'en-US'), { role: 'quit', label: 'Exit LinkSense' })
+  assert.deepEqual(trayQuitItem('win32', 'unknown'), trayQuitItem('win32', 'en-US'))
+  assert.equal(trayQuitItem('darwin', 'zh-CN'), null)
+  assert.equal(trayQuitItem('linux', 'en-US'), null)
+})
 
 test('closing the desktop window hides it and a real quit allows the final close', () => {
   const events: string[] = []

@@ -1,9 +1,10 @@
-import { app, nativeImage, Tray } from 'electron'
+import { app, Menu, nativeImage, Tray } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import appIconPath from './assets/macos-icon-1024.png?asset'
 import trayIconPath from './assets/tray-template.png?asset'
 import trayIconRetinaPath from './assets/tray-template@2x.png?asset'
+import { trayQuitItem } from './quit'
 
 /** Brand assets are bundled by electron-vite, including in development. */
 export function createDesktopShell(showWindow: () => void) {
@@ -46,6 +47,8 @@ export function createDesktopShell(showWindow: () => void) {
       tray = new Tray(trayImage)
       tray.setToolTip('LinkSense')
       tray.on('click', showWindow)
+      const quit = trayQuitItem(process.platform, app.getLocale())
+      if (quit) tray.setContextMenu(Menu.buildFromTemplate([quit]))
     },
     dispose: () => {
       tray?.destroy()

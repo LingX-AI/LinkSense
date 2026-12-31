@@ -1,4 +1,15 @@
+import type { MenuItemConstructorOptions } from 'electron'
 import { resolveLocale, type SupportedLocale } from './locale.ts'
+
+const trayQuitLabels: Record<SupportedLocale, string> = {
+  'zh-CN': '退出 LinkSense',
+  'en-US': 'Exit LinkSense',
+}
+
+export function trayQuitItem(platform: NodeJS.Platform, locale: string): MenuItemConstructorOptions | null {
+  if (platform !== 'win32') return null
+  return { role: 'quit', label: trayQuitLabels[resolveLocale(locale)] }
+}
 
 type QuitPrompt = { message: string; detail: string; cancel: string; quit: string }
 
