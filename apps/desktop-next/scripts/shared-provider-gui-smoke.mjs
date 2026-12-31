@@ -34,6 +34,7 @@ const access = 'a'.repeat(43)
 const held = new Map()
 const closed = new Set()
 let hold
+let rejection
 const expectedRoute = { responses: 'responses', 'chat-completions': 'chat', 'anthropic-messages': 'messages' }[protocol]
 assert.ok(expectedRoute)
 const calls = new Map()
@@ -45,7 +46,7 @@ let origin
 let currentAgent
 let currentFile
 
-async function completedHistory(page, taskId, count) {
+async function completedHistory(page, taskId, count, status = 'done') {
   let history
   const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
@@ -53,10 +54,10 @@ async function completedHistory(page, taskId, count) {
     if (history.length >= count && history.at(-1)?.status !== 'streaming') break
     await delay(250)
   }
-  if (history?.at(-1)?.status !== 'done') {
+  if (history?.at(-1)?.status !== status) {
     console.log('Model preparation trace:', JSON.stringify(await page.evaluate(() => window.modelTrace)))
   }
-  assert.equal(history?.at(-1)?.status, 'done', JSON.stringify(history))
+  assert.equal(history?.at(-1)?.status, status)
   assert.equal(history.length, count)
   return history
 }
@@ -180,6 +181,14 @@ const server = createServer(async (request, response) => {
   const verified = input.model === modelId && (signedIn
     ? url.pathname === '/api/v1/desktop/local-model/responses' && !authorized
     : authorized && url.pathname.startsWith('/b/'))
+  if (verified && rejection && body.includes(rejection.prompt)) {
+    assert.equal(route, expectedRoute)
+    const { status, type, reason } = rejection
+    const message = reason + (signedIn ? '\nAuthorization: Bearer ' + access : ' (' + key + ')')
+    return response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      error: { type, message },
+    }))
+  }
   if (hold && body.includes('hold-stream-' + hold)) {
     const agent = hold
     assert.ok(verified)
@@ -376,6 +385,39 @@ try {
     await assert.rejects(page.evaluate(params => window.linksense.request('agent.select_model_source', params),
       { task_id: task.id, agent, provider_id: 'other', model_id: modelId }), /MODEL_PROVIDER_DRAFT_ONLY/)
     console.log('Shared provider model and tool passed for', agent, providerName, protocol)
+    const failures = [
+      { status: 422, type: 'future_unclassified_issue', reason: 'Partition K-73 is not mounted for ' + agent },
+    ]
+    if (protocol === 'responses' && !signedIn) {
+      // Claude Code backs off for several minutes on 401. Use a terminal permission rejection there.
+      failures.push({ status: agent === 'claude' ? 403 : 401, type: 'authentication_error', reason: 'Test project access revoked for ' + agent })
+    }
+    for (const [index, failure] of failures.entries()) {
+      // A subsequent request can contain earlier rejection prompts in its history.
+      rejection = { ...failure, prompt: 'reject-fixture-' + agent + '-' + failure.status }
+      await input.fill(rejection.prompt)
+      await page.locator('.composer-area .send:enabled:not(.stop)').click()
+      const failed = (await completedHistory(page, task.id, history.length + 2 * (index + 1), 'error')).at(-1)
+      rejection = undefined
+      const reason = failure.reason + (signedIn ? '\nAuthorization: [redacted]' : ' ([redacted])')
+      assert.ok(failed.parts.some(part => part.type === 'error' && part.message.includes(reason)))
+      const notice = page.locator('[data-message-id="' + failed.id + '"] .failure-notice')
+      const visibleReason = notice.locator('.failure-reason')
+      await visibleReason.waitFor()
+      assert.equal(await visibleReason.innerText(), reason)
+      const action = notice.locator('.failure-action')
+      if (failure.type === 'authentication_error') await action.waitFor()
+      else assert.equal(await action.count(), 0)
+      await notice.locator('.failure-details-toggle').click()
+      await notice.locator('.failure-details-content').waitFor()
+      const displayed = await notice.innerText()
+      const stored = JSON.stringify(failed)
+      for (const secret of [key, access, refresh]) {
+        assert.ok(!displayed.includes(secret))
+        assert.ok(!stored.includes(secret))
+      }
+      console.log('Original provider failure passed for', agent, providerName, protocol, failure.status)
+    }
     if (checkHistory) {
       hold = agent
       await input.fill('hold-stream-' + agent)
