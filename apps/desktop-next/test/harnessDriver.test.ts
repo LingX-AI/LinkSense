@@ -1186,3 +1186,31 @@ test('separates upstream rate limits from opaque turn failures', async () => {
     await f.cleanup()
   }
 })
+
+test('a diagnostic timeout preserves the SDK error and its cause without replaying the request', async () => {
+  const f = await fixture()
+  let attempts = 0
+  const driver = new HarnessDriver('codex', f.sink, {
+    dataDir: f.dataDir, mcp: {}, environment: {},
+    openProviderTurn: async () => ({
+      token: 't'.repeat(43),
+      async release() { throw new DOMException('Timeout', 'TimeoutError') },
+    }),
+  }, async () => ({
+    async stream() {
+      attempts++
+      throw new Error('SDK rejected request', { cause: new Error('Invalid field on line 401') })
+    },
+    async exportCheckpoint() { throw new Error('Unexpected checkpoint') },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await assert.rejects(driver.prompt(input), {
+      message: 'HARNESS_TURN_FAILED\nSDK rejected request\nCaused by: Invalid field on line 401',
+    })
+    assert.equal(attempts, 1)
+  } finally {
+    await f.cleanup()
+  }
+})

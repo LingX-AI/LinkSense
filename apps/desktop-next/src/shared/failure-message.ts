@@ -74,11 +74,14 @@ export function failureText(value: unknown): string {
 
 /** Classify recovery separately from what the user sees, including errors in old transcripts. */
 export function providerFailureCode(detail: string, status?: number) {
-  if (status === 401 || status === 403) return 'MODEL_PROVIDER_AUTHENTICATION_FAILED'
-  if (status === 402 || status === 429) return 'MODEL_PROVIDER_RATE_LIMITED'
-  if (/\b(?:401|403|unauthorized|forbidden|authentication_error|invalid_api_key|model_provider_authentication_failed)\b|(?:invalid|incorrect) api key|the model provider denied access/iu.test(detail))
+  // Legacy SDK messages may only have a status in the text. Ignore record IDs and line numbers.
+  const http = status?.toString() ?? detail.match(/\b(?:HTTP(?:\/[\d.]+)?|status(?: code)?|API error|request rejected)[\s:(]+(\d{3})\b/iu)?.[1] ?? detail
+  if (http === '401' || http === '403') return 'MODEL_PROVIDER_AUTHENTICATION_FAILED'
+  if (http === '402' || http === '429') return 'MODEL_PROVIDER_RATE_LIMITED'
+  if (/^(?:401\s+unauthorized|403\s+forbidden)\b|^(?:unauthorized|forbidden)(?:$|:)/iu.test(detail)
+    || /\b(?:authentication_error|invalid_api_key|model_provider_authentication_failed)\b|(?:invalid|incorrect) api key|the model provider denied access/iu.test(detail))
     return 'MODEL_PROVIDER_AUTHENTICATION_FAILED'
-  if (/\b(?:402|429)\b|rate[ _-]?limit|too many requests|usage limit|quota|overloaded/iu.test(detail))
+  if (/rate[ _-]?limit|too many requests|usage limit|insufficient_quota|quota[ _-]exceeded|overloaded_error|server[ _-]is[ _-]overloaded/iu.test(detail))
     return 'MODEL_PROVIDER_RATE_LIMITED'
 }
 

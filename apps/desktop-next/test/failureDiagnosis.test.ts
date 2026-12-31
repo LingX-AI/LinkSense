@@ -166,6 +166,19 @@ test('an embedded or truncated JSON error never publishes its request, including
   }
 })
 
+test('unrelated numbers and field names do not trigger model recovery, while HTTP rejections do', () => {
+  for (const detail of ['Unexpected token on line 401', 'Record 429 contains invalid UTF-8', 'Unknown field: quota',
+    '401 rows did not validate', 'Forbidden character in file name', 'The overloaded function has no matching signature']) {
+    const diagnosis = diagnoseFailure('HARNESS_TURN_FAILED\n' + detail)
+    assert.equal(diagnosis.recovery, 'retry', detail)
+    assert.equal(failureReason(diagnosis, key => key), detail)
+  }
+  for (const detail of ['HTTP 403', 'HTTP/1.1 429', 'Request rejected (402)', '401 Unauthorized',
+    '403 Forbidden: project not enabled', 'API Error: 401 Incorrect API key provided', 'insufficient_quota', '429']) {
+    assert.equal(diagnoseFailure(detail).recovery, 'models', detail)
+  }
+})
+
 test('partial checkpoints and missing runtimes never report a process crash', () => {
   for (const code of ['PI_UNAVAILABLE', 'RUNTIME_CHECKPOINT_SAVE_FAILED', 'RUNTIME_CHECKPOINT_INVALID']) {
     assert.notEqual(diagnoseFailure(code).key, 'settings.localProviders.connectionInterrupted')
