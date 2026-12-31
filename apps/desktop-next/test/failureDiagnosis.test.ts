@@ -148,6 +148,24 @@ test('a structured diagnostics envelope never displays raw request data or hides
   assert.doesNotMatch(describeFailureCause(new Error('Bad credentials at https://user:pw@example.test?key=secret123')), /user:pw|secret123/)
 })
 
+test('an embedded or truncated JSON error never publishes its request, including in older messages', () => {
+  const body = JSON.stringify({ error: { message: 'Bad parameter' }, request: { input: 'private question' } })
+  const wrapped = 'API Error: ' + body + ' (attempt 1)'
+  assert.equal(describeFailureCause(new Error(wrapped)), 'API Error: Bad parameter (attempt 1)')
+  assert.equal(describeFailureCause(new Error(body + '\n    at report (fixture.js:1:1)')), 'Bad parameter')
+  assert.equal(describeFailureCause(new Error(JSON.stringify({ error: { message: wrapped } }))),
+    'API Error: Bad parameter (attempt 1)')
+  let nested = wrapped
+  for (let i = 0; i < 5; i++) nested = JSON.stringify({ message: nested })
+  assert.doesNotMatch(describeFailureCause(new Error(nested)), /private question/)
+  for (const template of ['Invalid field {column}', 'Invalid template placeholder {} in title'])
+    assert.equal(describeFailureCause(new Error(template)), template)
+  for (const message of [wrapped, body.slice(0, -1)]) {
+    const diagnosis = diagnoseFailure('HARNESS_TURN_FAILED\n' + message)
+    assert.doesNotMatch(JSON.stringify(diagnosis), /private question/)
+  }
+})
+
 test('partial checkpoints and missing runtimes never report a process crash', () => {
   for (const code of ['PI_UNAVAILABLE', 'RUNTIME_CHECKPOINT_SAVE_FAILED', 'RUNTIME_CHECKPOINT_INVALID']) {
     assert.notEqual(diagnoseFailure(code).key, 'settings.localProviders.connectionInterrupted')

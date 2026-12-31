@@ -1395,6 +1395,9 @@ test('only the owning turn can recover the upstream error, without exposing cred
     if (input === 'denied') return Response.json({
       error: { message: 'Unknown deployment provider-secret', credentials: 'private' },
     }, { status: 403 })
+    if (input === 'reason') return Response.json({
+      error: { code: 'invalid_request', reason: 'Rule deployment pending' },
+    }, { status: 422 })
     if (input === 'balance') return new Response('Credit balance is empty', { status: 402 })
     if (input === 'ok') return Response.json({ id: 'x', status: 'completed', output: [] })
     return new Response('event: response.failed\ndata: {"response":{"error":{"message":"Unseen error in stream"}}}\n\n',
@@ -1421,6 +1424,9 @@ test('only the owning turn can recover the upstream error, without exposing cred
   assert.deepEqual(await close(a), { message: 'Unknown deployment [redacted]', status: 403 })
   assert.deepEqual(await close(c), {})
   assert.equal((await post(responsesUrl, a, { input: 'again' })).status, 401)
+  const pending = await open()
+  await post(responsesUrl, pending, { input: 'reason' })
+  assert.deepEqual(await close(pending), { message: 'Rule deployment pending', status: 422 })
   const streaming = await open()
   await (await post(responsesUrl, streaming, { input: 'stream', stream: true })).text()
   assert.deepEqual(await close(streaming), { message: 'Unseen error in stream' })

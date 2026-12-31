@@ -12,6 +12,7 @@ export function failureWithDetail(code: string, detail?: unknown): string {
   return `${code}\n${text}`
 }
 
+const maxFailureDepth = 4
 const codePattern = /^[A-Z][A-Z0-9_]{2,}$/
 
 /** Split messages written as `CODE\\ndetail` (or legacy `CODE: detail`) for display and diagnosis. */
@@ -28,16 +29,21 @@ export function splitFailureMessage(message: string): { code: string | null; det
 
 /** Keep the reason, never a serialized request, stack trace or credential. */
 export function safeFailureText(text: string, ...secrets: string[]): string {
-  // Older transcripts may contain a stringified SDK error, including its request.
-  const start = text.indexOf('{')
-  if (start >= 0 && text.trimEnd().endsWith('}')) {
+  // An SDK message can itself contain another serialized error and its request.
+  const envelope = /\{\s*"/u
+  let start = text.search(envelope)
+  for (let depth = 0; start >= 0 && depth < maxFailureDepth; depth++) {
+    const end = text.lastIndexOf('}') + 1
     try {
-      const payload: unknown = JSON.parse(text.slice(start))
-      text = text.slice(0, start) + failureText(payload)
+      const payload: unknown = JSON.parse(text.slice(start, end))
+      text = text.slice(0, start) + failureText(payload) + text.slice(end)
+      start = text.search(envelope)
     } catch {
-      // Braces can also appear in normal diagnostic text.
+      break
     }
   }
+  // Never expose a truncated or excessively nested payload.
+  if (start >= 0) text = text.slice(0, start)
   for (const secret of secrets) if (secret) text = text.replaceAll(secret, '[redacted]')
   return text
     .replace(/\b(Bearer|Basic)[ \t]+[^\s"',;]+/giu, '$1 [redacted]')
@@ -60,7 +66,7 @@ export function failureText(value: unknown): string {
   const top = record(value)
   const nested = top.error ?? record(top.response).error
   const error = record(nested)
-  for (const field of [error.message, error.detail, top.message, top.detail, top.reason, nested, error.code, top.code, top.error_code]) {
+  for (const field of [error.message, error.detail, error.reason, top.message, top.detail, top.reason, nested, error.code, top.code, top.error_code]) {
     if (typeof field === 'string' && field.trim()) return field.trim()
   }
   return ''
@@ -81,7 +87,7 @@ export function describeFailureCause(error: unknown, ...secrets: string[]): stri
   const parts = new Set<string>()
   const seen = new Set<unknown>()
   let current: unknown = error
-  while (current != null && !seen.has(current) && seen.size < 4) {
+  while (current != null && !seen.has(current) && seen.size < maxFailureDepth) {
     seen.add(current)
     const message = safeFailureText(failureText(current) || (current instanceof Error ? current.name : ''), ...secrets)
     if (message) parts.add(message)
