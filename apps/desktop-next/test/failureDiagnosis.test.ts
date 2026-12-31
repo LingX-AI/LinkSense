@@ -92,6 +92,17 @@ test('structured failures keep their concrete upstream detail as the visible rea
   assert.equal(failureReason(diagnosis, key => key), diagnosis.detail)
 })
 
+test('current and legacy errors expose the code separately and keep the full redacted message for copying', () => {
+  const code = 'MODEL_PROVIDER_AUTHENTICATION_FAILED'
+  for (const separator of ['\n', ': ']) {
+    const diagnosis = diagnoseFailure(code + separator + 'Sign-in refused (401). Bearer fixture-value')
+    const reason = failureReason(diagnosis, key => key)
+    assert.equal(reason, 'Sign-in refused (401). Bearer [redacted]')
+    assert.equal(diagnosis.code, code)
+    assert.equal(diagnosis.message, code + separator + reason)
+  }
+})
+
 test('failure detail helpers keep causes, redact nothing accidentally, and stay bounded', () => {
   const error = new Error('socket hang up', { cause: new Error('ECONNRESET') })
   assert.equal(describeFailureCause(error), 'socket hang up\nCaused by: ECONNRESET')

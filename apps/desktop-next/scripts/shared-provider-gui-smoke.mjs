@@ -294,6 +294,8 @@ try {
   }
   for (const agent of agents) assert.ok(inventory.find(item => item.id === agent)?.available, agent + ' unavailable')
   await page.evaluate(() => {
+    // Capture the copy action without changing the user's clipboard.
+    window.navigator.clipboard.writeText = async text => { window.copiedFailure = text }
     window.modelTrace = []
     window.linksense.onNotification(notification => {
       if (notification.method === 'agent.config') {
@@ -400,7 +402,9 @@ try {
       const failed = (await completedHistory(page, task.id, history.length + 2 * (index + 1), 'error')).at(-1)
       rejection = undefined
       const reason = failure.reason + (signedIn ? '\nAuthorization: [redacted]' : ' ([redacted])')
-      assert.ok(failed.parts.some(part => part.type === 'error' && part.message.includes(reason)))
+      const code = failure.type === 'authentication_error' ? 'MODEL_PROVIDER_AUTHENTICATION_FAILED' : 'HARNESS_TURN_FAILED'
+      const details = code + '\n' + reason
+      assert.ok(failed.parts.some(part => part.type === 'error' && part.message === details))
       const notice = page.locator('[data-message-id="' + failed.id + '"] .failure-notice')
       const visibleReason = notice.locator('.failure-reason')
       await visibleReason.waitFor()
@@ -408,9 +412,11 @@ try {
       const action = notice.locator('.failure-action')
       if (failure.type === 'authentication_error') await action.waitFor()
       else assert.equal(await action.count(), 0)
-      await notice.locator('.failure-details-toggle').click()
-      await notice.locator('.failure-details-content').waitFor()
+      assert.equal(await notice.locator('.failure-details-content').innerText(), code)
+      await notice.getByRole('button', { name: 'Copy error details' }).click()
+      assert.equal(await page.evaluate(() => window.copiedFailure), details)
       const displayed = await notice.innerText()
+      assert.equal(displayed.split(reason).length - 1, 1, 'Show the provider reason only once')
       const stored = JSON.stringify(failed)
       for (const secret of [key, access, refresh]) {
         assert.ok(!displayed.includes(secret))

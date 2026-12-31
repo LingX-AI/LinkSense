@@ -1599,8 +1599,6 @@ export const enUS = {
       suggestionModels: 'Check the model provider settings, then retry.',
       suggestionRetry: 'Check the error before retrying. Your draft and history are kept.',
       suggestionSetup: 'Resolve the issue above, then retry the message.',
-      showDetails: 'View error details',
-      hideDetails: 'Hide error details',
       copyDetails: 'Copy error details',
     },
     welcome: {
