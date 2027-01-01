@@ -57,7 +57,11 @@ export function SystemUpdateSettings() {
         method: "POST",
         schema: systemUpdateStatusSchema,
       }),
-    onSuccess: (status) => {
+    onSuccess: async (status) => {
+      await queryClient.cancelQueries({
+        queryKey: systemUpdateQueryKey,
+        exact: true,
+      })
       queryClient.setQueryData(systemUpdateQueryKey, status)
     },
   })

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -12,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
 import { SystemUpdateSettings } from "@/features/admin/system-update"
+import { systemUpdateQueryKey } from "@/features/admin/system-update-query"
 import { agentRuntimeQueryKey } from "@/features/admin/agent-runtime"
 import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import i18n, { supportedLanguages } from "@/i18n"
@@ -43,6 +45,15 @@ const updateAvailable = {
   auto_check: true,
 } as const
 
+const autoCheckDisabled = {
+  status: "disabled",
+  current_version: "v0.1.1",
+  latest_release: null,
+  checked_at: null,
+  error_code: null,
+  auto_check: false,
+} as const
+
 function envelope(data: unknown) {
   return new Response(JSON.stringify({ success: true, data }), {
     status: 200,
@@ -55,7 +66,7 @@ function renderUpdateUi(component: ReactNode, runtime = agentRuntimeFixture) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   queryClient.setQueryData(agentRuntimeQueryKey, runtime)
-  return render(component, {
+  const { rerender } = render(component, {
     wrapper: ({ children }) => (
       <MemoryRouter>
         <QueryClientProvider client={queryClient}>
@@ -64,6 +75,7 @@ function renderUpdateUi(component: ReactNode, runtime = agentRuntimeFixture) {
       </MemoryRouter>
     ),
   })
+  return { queryClient, rerender }
 }
 
 describe("administrator system updates", () => {
@@ -374,6 +386,37 @@ describe("administrator system updates", () => {
     )
   })
 
+  it("keeps the manual result when an earlier status request finishes late", async () => {
+    let complete!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      complete = resolve
+    })
+    const manual = { ...updateAvailable, auto_check: false }
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(envelope(autoCheckDisabled))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(envelope(manual))
+    const user = userEvent.setup()
+    const { queryClient } = renderUpdateUi(<SystemUpdateSettings />)
+    expect(await screen.findByText("自动检查已关闭")).toBeVisible()
+
+    const refresh = queryClient.refetchQueries({
+      queryKey: systemUpdateQueryKey,
+    })
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await user.click(screen.getByRole("button", { name: "立即检查" }))
+    expect(await screen.findByText("有新版本")).toBeVisible()
+
+    await act(async () => {
+      complete(envelope(autoCheckDisabled))
+      await refresh
+    })
+    expect(queryClient.getQueryData(systemUpdateQueryKey)).toEqual(manual)
+    expect(screen.getByText("有新版本")).toBeVisible()
+    expect(screen.getByRole("switch")).not.toBeChecked()
+  })
+
   it("turns automatic checks off without removing manual checks", async () => {
     let complete!: () => void
     const pending = new Promise<void>((resolve) => {
@@ -388,18 +431,7 @@ describe("administrator system updates", () => {
       }
       if (path === "/api/v1/admin/system-update") {
         if (writes.length > 0) await pending
-        return envelope(
-          writes.length > 0
-            ? {
-                status: "disabled",
-                current_version: "v0.1.1",
-                latest_release: null,
-                checked_at: null,
-                error_code: null,
-                auto_check: false,
-              }
-            : updateAvailable
-        )
+        return envelope(writes.length > 0 ? autoCheckDisabled : updateAvailable)
       }
       throw new Error("Unexpected URL")
     })
