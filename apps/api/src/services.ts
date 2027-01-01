@@ -943,7 +943,7 @@ export function createServices(input: {
     {
       enabled: !input.config.updateCheck.disabled,
       edition: input.config.edition,
-      instanceId: () => systemUpdateSettings.instanceId(),
+      instanceId: (manual) => systemUpdateSettings.instanceId(manual),
     },
   );
   const webSiteBackends = new WebSiteBackendService(new WebSiteBackendRepository(input.prisma), input.storage, input.config);

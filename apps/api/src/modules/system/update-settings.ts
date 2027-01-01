@@ -26,8 +26,7 @@ export class SystemUpdateSettingsService {
       where: { id: SYSTEM_SETTINGS_ID },
       select: { settingsJson: true },
     })
-    const value = asObject(row?.settingsJson)[AUTO_CHECK_SETTING_KEY]
-    return { auto_check: typeof value === "boolean" ? value : true }
+    return { auto_check: asObject(row?.settingsJson)[AUTO_CHECK_SETTING_KEY] !== false }
   }
 
   async update(
@@ -71,7 +70,7 @@ export class SystemUpdateSettingsService {
     })
   }
 
-  async instanceId(): Promise<string> {
+  async instanceId(manual = false): Promise<string | null> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))
@@ -80,6 +79,8 @@ export class SystemUpdateSettingsService {
         where: { id: SYSTEM_SETTINGS_ID },
       })
       const settings = asObject(row?.settingsJson)
+      // A settings change may have committed while the checker waited for Redis.
+      if (!manual && settings[AUTO_CHECK_SETTING_KEY] === false) return null
       const current = z.uuidv4().safeParse(settings[INSTANCE_ID_SETTING_KEY])
       if (current.success) return current.data
       const id = randomUUID()

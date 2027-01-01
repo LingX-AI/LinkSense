@@ -35,6 +35,7 @@ function checker(
     edition: "core" | "full"
     os: "linux" | "macos" | "unknown"
     arch: "amd64" | "arm64" | "unknown"
+    instanceId: (manual: boolean) => Promise<string | null>
     now: () => Date
   }> = {},
 ) {
@@ -169,6 +170,23 @@ describe("SystemUpdateChecker", () => {
 
     await expect(first).resolves.toMatchObject({ auto_check: true })
     await expect(second).resolves.toMatchObject({ auto_check: false })
+  })
+
+  it("still runs a manual check when the automatic check it joined was cancelled", async () => {
+    let cancel!: (id: null) => void
+    const pending = new Promise<null>((resolve) => { cancel = resolve })
+    const fetch = vi.fn().mockResolvedValue(updateResponse())
+    const resolveId = vi.fn(async (manual: boolean) => manual ? instanceId : pending)
+    const service = checker(fetch, new MemoryUpdateCache(), { instanceId: resolveId })
+    const automatic = service.getStatus()
+    await vi.waitFor(() => expect(resolveId).toHaveBeenCalledOnce())
+    const manual = service.getStatus(true, false)
+    const second = service.getStatus(true, false)
+    cancel(null)
+    await expect(automatic).resolves.toMatchObject({ status: "disabled", auto_check: false })
+    await expect(manual).resolves.toMatchObject({ status: "update_available", auto_check: false })
+    await expect(second).resolves.toMatchObject({ status: "update_available", auto_check: false })
+    expect(fetch).toHaveBeenCalledOnce()
   })
 
   it("rejects oversized responses from the update service", async () => {

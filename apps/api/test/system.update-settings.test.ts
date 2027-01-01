@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import type { PrismaClient } from "../src/generated/prisma/client.js"
+import { SystemUpdateChecker } from "../src/modules/system/update-checker.js"
 import { SystemUpdateSettingsService } from "../src/modules/system/update-settings.js"
 
 function fixture(initial: Record<string, unknown> = {}) {
@@ -100,5 +101,30 @@ describe("SystemUpdateSettingsService", () => {
       organization_display_name: "Example",
       system_update_instance_id: first,
     })
+  })
+
+  it("honors an opt-out committed during the cache lookup without blocking a manual check", async () => {
+    const f = fixture({ system_initialized: true, community_statistics: false })
+    let finishRead!: (value: null) => void
+    const cache = new Promise<null>((resolve) => { finishRead = resolve })
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 503 }))
+    const checker = new SystemUpdateChecker("v0.3.16", {
+      getSystemUpdateCache: () => cache,
+      setSystemUpdateCache: vi.fn(),
+    }, {
+      enabled: true,
+      instanceId: (manual) => f.service.instanceId(manual),
+      fetch,
+    })
+    const pending = checker.getStatus(false, (await f.service.read()).auto_check)
+    await f.service.update("00000000-0000-4000-8000-000000000099", { auto_check: false }, {})
+    finishRead(null)
+    await expect(pending).resolves.toMatchObject({ status: "disabled", auto_check: false })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(f.settings()).not.toHaveProperty("system_update_instance_id")
+    await expect(checker.getStatus(true, false)).resolves.toMatchObject({
+      status: "check_failed", auto_check: false,
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })

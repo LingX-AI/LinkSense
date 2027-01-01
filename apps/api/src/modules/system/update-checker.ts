@@ -35,13 +35,9 @@ type UpdateCheckCache = Pick<
   LinkSenseRedis,
   "getSystemUpdateCache" | "setSystemUpdateCache"
 >
-type CheckedUpdateStatus = Exclude<
-  SystemUpdateStatus,
-  { status: "disabled" }
->
 
 export class SystemUpdateChecker {
-  #inFlight: Promise<CheckedUpdateStatus> | null = null
+  #inFlight: Promise<SystemUpdateStatus> | null = null
   readonly #edition: LinkSenseEdition
   readonly #os: "linux" | "macos" | "unknown"
   readonly #arch: "amd64" | "arm64" | "unknown"
@@ -54,7 +50,7 @@ export class SystemUpdateChecker {
       edition?: LinkSenseEdition
       os?: "linux" | "macos" | "unknown"
       arch?: "amd64" | "arm64" | "unknown"
-      instanceId: () => Promise<string>
+      instanceId: (manual: boolean) => Promise<string | null>
       fetch?: typeof fetch
       now?: () => Date
       automaticCheckIntervalMs?: number
@@ -82,23 +78,26 @@ export class SystemUpdateChecker {
     ) {
       return this.#projectCache(cached, autoCheck)
     }
-    if (!this.#inFlight) {
-      const check = this.#check(cached, now, autoCheck).finally(() => {
-        if (this.#inFlight === check) this.#inFlight = null
-      })
-      this.#inFlight = check
+    if (this.#inFlight) {
+      const pending = await this.#inFlight
+      if (pending.status !== "disabled") return { ...pending, auto_check: autoCheck }
+      if (!forceRefresh) return pending
     }
-    const status = await this.#inFlight
-    return { ...status, auto_check: autoCheck }
+    this.#inFlight ??= this.#check(cached, now, autoCheck, forceRefresh).finally(() => {
+      this.#inFlight = null
+    })
+    return this.#inFlight
   }
 
   async #check(
     cached: CachedUpdateCheck | null,
     checkedAt: Date,
     autoCheck: boolean,
-  ): Promise<CheckedUpdateStatus> {
+    manual: boolean,
+  ): Promise<SystemUpdateStatus> {
     try {
-      const id = await this.options.instanceId()
+      const id = await this.options.instanceId(manual)
+      if (id === null) return this.#disabled()
       const response = await (this.options.fetch ?? fetch)(UPDATE_CHECK_URL, {
         method: "POST",
         body: JSON.stringify({
@@ -170,7 +169,7 @@ export class SystemUpdateChecker {
     release: SystemRelease,
     checkedAt: Date,
     autoCheck: boolean,
-  ): Promise<CheckedUpdateStatus> {
+  ): Promise<SystemUpdateStatus> {
     const success: CachedUpdateCheck = {
       release,
       checked_at: checkedAt.toISOString(),
@@ -188,7 +187,7 @@ export class SystemUpdateChecker {
   #projectCache(
     cached: CachedUpdateCheck,
     autoCheck: boolean,
-  ): CheckedUpdateStatus {
+  ): SystemUpdateStatus {
     if (cached.error_code || !cached.release) {
       return {
         status: "check_failed",
