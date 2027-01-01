@@ -465,8 +465,8 @@ importers:
         specifier: ^8.0.7
         version: 8.0.7
       nodemailer:
-        specifier: ^10.6.7
-        version: 10.6.8
+        specifier: ^11.2.0
+        version: 11.2.0
       openid-client:
         specifier: ^6.9.1
         version: 6.9.1
@@ -1183,8 +1183,8 @@ importers:
         specifier: 2.1.0
         version: 2.1.0(supports-color@8.1.1)
       nodemailer:
-        specifier: ^10.6.7
-        version: 10.6.8
+        specifier: ^11.2.0
+        version: 11.2.0
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -10200,8 +10200,8 @@ packages:
     resolution: {integrity: sha512-y/7KPRPlbPTIQqq+nXYiP3FPcnKP/9jGrMDENgjy72T2S6XhtnSjry0wbQhi7h/CR5BuR5Q4gN7zURnq9BEWIA==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.8:
-    resolution: {integrity: sha512-Z4WeCSM29G73P3h4ootS2M78AmFIqj5Th4mPT4oiJCZQr+UARQjS41qrqVGvdnt6roD341TXliqT0tuqD1Gg1A==}
+  nodemailer@11.2.0:
+    resolution: {integrity: sha512-JZ4P/tTPelOob20ST41L/4VxkE8PST2lAgTSPsWds0mzy0tT/k3gT7tQiAYrhT72YHIY5wgx4qGGNM/pQgT6Tg==}
     engines: {node: '>=20.0.0'}
 
   normalize-path@3.0.0:
@@ -24581,7 +24581,7 @@ snapshots:
 
   node-releases@2.0.70: {}
 
-  nodemailer@10.6.8: {}
+  nodemailer@11.2.0: {}
 
   normalize-path@3.0.0: {}
 
