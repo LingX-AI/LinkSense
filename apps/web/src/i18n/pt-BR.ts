@@ -4943,7 +4943,7 @@ export const ptBR = {
     overview: {
       title: "Status da versão",
       description:
-        "As verificações automáticas e manuais enviam ao LinkSense um ID aleatório da instância, a versão, a edição, o sistema operacional e a arquitetura para buscar atualizações e contar instalações.",
+        "Verifique automaticamente as versões oficiais do LinkSense.",
     },
     currentVersion: "Versão atual",
     latestVersion: "Versão mais recente",

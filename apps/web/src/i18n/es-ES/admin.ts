@@ -1120,7 +1120,7 @@ export const adminMessages = {
     overview: {
       title: "Estado de la versión",
       description:
-        "Las comprobaciones automáticas y manuales envían a LinkSense un ID de instancia aleatorio, la versión, la edición, el sistema operativo y la arquitectura para buscar actualizaciones y contar instalaciones.",
+        "Comprueba automáticamente las versiones oficiales de LinkSense.",
     },
     currentVersion: "Versión actual",
     latestVersion: "Última versión",

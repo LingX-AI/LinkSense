@@ -382,7 +382,7 @@ export const miscResources = {
     overview: {
       title: "État de la version",
       description:
-        "Les vérifications automatiques et manuelles envoient à LinkSense un identifiant d’instance aléatoire, la version, l’édition, le système d’exploitation et l’architecture pour rechercher des mises à jour et compter les déploiements.",
+        "Vérification automatique des versions officielles de LinkSense.",
     },
     currentVersion: "Version actuelle",
     latestVersion: "Dernière version",

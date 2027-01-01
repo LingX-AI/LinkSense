@@ -380,7 +380,7 @@ describe("administrator system updates", () => {
       name: "自动检查更新",
     })
     expect(toggle).toBeChecked()
-    expect(toggle).toHaveAccessibleDescription(/自动和手动.*随机实例 ID.*统计/)
+    expect(toggle).toHaveAccessibleDescription("自动检查 LinkSense 官方正式发布。")
     await interaction.click(toggle)
     await waitFor(() => expect(toggle).not.toBeChecked())
     expect(await screen.findByText("自动检查已关闭")).toBeVisible()
