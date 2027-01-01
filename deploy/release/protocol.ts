@@ -8,6 +8,7 @@ export type ManagerEvent =
   | { type: "status"; code: string; edition?: Edition; version?: string; port?: number; address?: string }
   | { type: "update"; edition: Edition; version: string; target: string; manifest_sha256: string }
   | { type: "reason"; reason: string }
+  | { type: "warning"; code: "update_checks_unsupported" }
   | { type: "port"; port: number }
   | { type: "memory" | "startup" | "storage"; available: number; required: number }
   | { type: "image"; image: string; source: string }
@@ -101,6 +102,7 @@ export function parseManagerEvent(line: string, overview = false, diagnosticRoot
       const port = number(fields[1])
       return port && port <= 65535 ? { type: "port", port } : undefined
     }
+    if (line === "warning update_checks_unsupported") return { type: "warning", code: "update_checks_unsupported" }
     if (line === "probe full") return { type: "probe", code: "full" }
     if (kind === "image" && /^(LINKSENSE_(API|WEB|MIGRATE|RUNNER|WORKER)|POSTGRES|REDIS|MINIO|MINIO_CLIENT|BUSYBOX|GATEWAY|ELASTICSEARCH|DOCLING)$/.test(fields[1] ?? "")
       && ["cache", "origin", "mirror"].includes(fields[2] ?? "") && fields.length === 3) return { type: "image", image: fields[1], source: fields[2] }

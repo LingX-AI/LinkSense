@@ -53,7 +53,6 @@ export const initializeSystemInputSchema = z.strictObject({
   name: userNameSchema,
   password: passwordSchema,
   initialization_credential: opaqueTokenSchema.optional(),
-  telemetry_opt_in: z.boolean().optional(),
 });
 
 export const accessTokenClaimsSchema = z.strictObject({

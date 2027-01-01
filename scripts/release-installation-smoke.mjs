@@ -193,10 +193,7 @@ export function redactOutput(output, values) {
 export function assertPreserved(before, after) {
   assert.equal(after.installedAt, before.installedAt, "Original installation date changed")
   for (const [key, value] of Object.entries(before.secrets)) assert.ok(after.secrets[key] === value, `Protected setting changed: ${key}`)
-  // Older releases have no telemetry volume. An upgrade may add it exactly once.
-  const existing = before.volumes.some(volume => volume.Name === "linksense-telemetry")
-    ? after.volumes : after.volumes.filter(volume => volume.Name !== "linksense-telemetry")
-  assert.ok(JSON.stringify(existing) === JSON.stringify(before.volumes), "Persistent volumes were replaced")
+  assert.ok(JSON.stringify(after.volumes) === JSON.stringify(before.volumes), "Persistent volumes were replaced")
   for (const [key, value] of Object.entries(before.resources ?? {})) assert.equal(after.resources[key], value, `Installed resource setting changed: ${key}`)
 }
 
@@ -269,21 +266,17 @@ export function verifyInstalledContainers(containers, manifest, edition, harness
   }
 }
 
-export function verifyTelemetryIsolation(containers, hostOS) {
+export function verifyTelemetryIsolation(containers, { legacy = false } = {}) {
   const directory = "/srv/linksense/telemetry"
   let replicas = 0
   for (const { Config, Mounts } of containers) {
     const mounts = Mounts.filter(mount => mount.Name === "linksense-telemetry" || mount.Destination === directory)
-    if (Config.Labels["com.docker.compose.service"] !== "api") {
-      assert.equal(mounts.length, 0, "Only the API may access telemetry state")
-      continue
-    }
+    assert.equal(mounts.length, 0, "Statistics state volumes must not be mounted")
+    if (Config.Labels["com.docker.compose.service"] !== "api") continue
     replicas++
-    assert.ok(Config.Env.includes("LINKSENSE_TELEMETRY_DISABLED=true"), "Release tests must block telemetry on every API replica")
-    assert.ok(Config.Env.includes(`LINKSENSE_TELEMETRY_HOST_OS=${hostOS}`), "Unexpected telemetry host")
-    assert.ok(Config.Env.includes(`LINKSENSE_TELEMETRY_STATE_DIR=${directory}`), "Unexpected telemetry directory")
-    assert.ok(mounts.length === 1 && mounts[0].Name === "linksense-telemetry" && mounts[0].Destination === directory && mounts[0].RW,
-      "Missing writable API telemetry volume")
+    assert.ok(!Config.Env.some(entry => entry.startsWith("LINKSENSE_TELEMETRY_")), "Obsolete telemetry variables must not be configured")
+    const flag = Config.Env.find(entry => entry.startsWith("LINKSENSE_UPDATE_CHECK_DISABLED="))
+    if (!legacy || flag !== undefined) assert.equal(flag, "LINKSENSE_UPDATE_CHECK_DISABLED=true", "Smoke tests must disable API update checks")
   }
   assert.ok(replicas > 0, "Missing API")
 }
@@ -452,7 +445,12 @@ export async function verifyHarnessTurns(request, token, harness, id, { afterFir
 
 export function runSmokeCommand(command, args, { input, cwd, env = {}, timeout = 120000, interruptAfterImage = false } = {}) {
   return new Promise((resolve, reject) => {
-    const childEnvironment = { ...process.env, ...env, LINKSENSE_TELEMETRY_DISABLED: "true" }
+    const childEnvironment = {
+      ...process.env,
+      ...env,
+      LINKSENSE_UPDATE_CHECK_DISABLED: "true",
+    }
+    delete childEnvironment.LINKSENSE_TELEMETRY_DISABLED
     delete childEnvironment.LINKSENSE_TELEMETRY_HOST_OS
     delete childEnvironment.LINKSENSE_TELEMETRY_OWNER
     delete childEnvironment.LINKSENSE_AI_HARNESS
@@ -589,10 +587,8 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     const env = await readInstalled(".env")
     const state = await readInstalled("install-state.env")
     const names = state.STATE_DATA_VOLUMES.split(",")
-    if (!names.includes("linksense-telemetry") && (await readFile(path.join(installDirectory, "compose.common.yml"), "utf8")).split("\n").includes("  telemetry-data:")) {
-      names.push("linksense-telemetry")
-    }
     assert.ok(names.every(name => volumeNames.includes(name)), "Unexpected data volume")
+    names.sort()
     const volumes = JSON.parse(await docker(["volume", "inspect", ...names])).map(({ Name, CreatedAt, Mountpoint, Driver }) => ({ Name, CreatedAt, Mountpoint, Driver })).sort((a, b) => a.Name.localeCompare(b.Name))
     return { installedAt: state.STATE_INSTALLED_AT, secrets: Object.fromEntries(Object.entries(env).filter(([key]) => secretKey.test(key)).map(([key, value]) => [key, hash(value)])), resources: Object.fromEntries(Object.entries(env).filter(([key]) => resourceKey.test(key))), volumes }
   }
@@ -655,19 +651,11 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     }
     verifyInstalledContainers(containers, manifest, edition, harness)
     const common = (await readFile(path.join(installDirectory, "compose.common.yml"), "utf8")).split("\n")
-    if (common.includes("  telemetry-data:")) {
-      if (env.LINKSENSE_TELEMETRY_OWNER !== undefined) {
-        assert.equal(env.LINKSENSE_TELEMETRY_DISABLED, "true")
-        assert.equal(env.LINKSENSE_TELEMETRY_HOST_OS, process.platform === "darwin" ? "macos" : "linux")
-      }
-      verifyTelemetryIsolation(containers, env.LINKSENSE_TELEMETRY_HOST_OS ?? "unknown")
-      // A source-only installer fixture may use the pre-telemetry published API image.
-      if (!report.installerTest || report.installerTest.localImages?.api) {
-        for (const api of containers.filter(container => container.Config.Labels["com.docker.compose.service"] === "api")) {
-          await docker(["exec", api.Id, "sh", "-ec", 'test "$(id -u)" != 0 && test -w "$LINKSENSE_TELEMETRY_STATE_DIR"'])
-        }
-      }
-    }
+    assert.ok(!common.includes("  telemetry-data:"), "Release compose must not declare a telemetry volume")
+    assert.ok(!Object.keys(env).some(key => key.startsWith("LINKSENSE_TELEMETRY_")), "Release .env must not configure telemetry")
+    const published = manifest.RELEASE_VERSION === report.upgradeFrom || (manager && !report.installerTest)
+    const legacy = published && !(await readFile(path.join(installDirectory, "compose.common.yml"), "utf8")).includes("LINKSENSE_UPDATE_CHECK_DISABLED")
+    verifyTelemetryIsolation(containers, { legacy })
     if (defaultWorld && common.includes("  world-init:")) {
       verifyDefaultWorldEnvironment(env)
     }
@@ -1079,6 +1067,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       await upgrade()
       if (useInstalledUpgrade) {
         await step("start the upgraded release with default World settings", async () => {
+          // v0.3.16 passes the smoke override to Compose but cannot persist the new key.
+          if (!(await readInstalled(".env")).LINKSENSE_UPDATE_CHECK_DISABLED) {
+            await appendFile(path.join(installDirectory, ".env"), "LINKSENSE_UPDATE_CHECK_DISABLED=true\n")
+          }
           await run(installedCli, ["stop"], { env: environment, timeout: 300000 })
           await run(installedCli, ["start"], { env: environment, timeout: 600000 })
           verifyDefaultWorldEnvironment(await readInstalled(".env"))

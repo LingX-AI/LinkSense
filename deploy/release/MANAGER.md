@@ -78,42 +78,36 @@ that credential. Returning home clears it from the interactive state. After
 the launcher downloads the executable, simulation runs without Docker,
 network access or changes to the installation.
 
-## Community statistics
+## Automatic update checks
 
-The installer does not register installations. On new deployments where reporting
-is allowed, the setup form preselects community statistics. Uncheck it before
-creating the administrator account to decline. Upgrades preserve existing choices.
-The release installer records Linux or macOS from the host. Containers launched
-without that information report an unknown host.
+Administrators can turn off **Check for updates automatically** on **System
+update**. It defaults to on, including on upgrade. The administrator web app
+triggers automatic checks. Manual checks remain available and also count.
 
-1. To prohibit participation, export `LINKSENSE_TELEMETRY_DISABLED=true` before
-   running the current manager. For an existing installation, first confirm
-   that its `compose.common.yml` includes `telemetry-data`. Set the same key in
-   the protected installation `.env`, keeping its permissions at `0600`.
-   Older tools reject unknown keys. Upgrade those installations with the
-   current manager before editing the file. The old installed CLI can upgrade
-   but cannot persist the new setting or identify the host during that upgrade.
-2. Recreate **all** API replicas. Run `linksense stop` and then `linksense start`
-   with the updated file. Ordinary `linksense restart` can reuse old containers.
-   For a manual deployment, use the same project name, Compose files and
-   environment file as the deployment with `up -d --force-recreate api`.
-   Refresh the gateway if it caches container addresses.
-3. Count running replicas against your deployment configuration. Check each
-   with `docker exec <api-container> printenv LINKSENSE_TELEMETRY_DISABLED`.
-   All must print `true`. Check the administrator privacy settings and use
-   path-level request counts to verify that no API replica sends a request to
-   `https://linksense.org/api/stats/v1/` through the next scheduled send.
-   Do not record headers or bodies. The site also hosts documentation, so
-   blocking the whole domain would disrupt unrelated requests.
-   A value of `false` permits an administrator to choose participation.
+Each check sends only the random deployment instance ID, version, edition,
+runtime architecture and operating system. The service returns the latest
+release and deduplicates deployments with a keyed digest. Both kinds of checks
+are disabled outside production and in CI or Vitest.
 
-The API shares a private volume across replicas. Keep it separate from user
-data and database backups. A missing or mismatched binding requires renewed
-consent. Disable statistics before cloning a machine, or enforce the policy
-on the clone before its first start. Never reuse a live instance's credentials
-on an independent deployment. Use distinct Compose projects, networks and
-volumes for manual deployments. The managed release reserves the `linksense`
-project on one Docker daemon.
+The release Compose stack and installer no longer create `LINKSENSE_TELEMETRY_*`
+settings or mount a statistics volume. Historical keys in an existing `.env` or
+checkpoint file are ignored and removed on upgrade. Starting and restarting
+leave old volumes untouched. A confirmed `linksense uninstall --purge` removes
+`linksense-telemetry` only if recorded in the installation inventory and
+verified by its installation-specific labels. Unverified volumes are retained.
+
+Set `LINKSENSE_UPDATE_CHECK_DISABLED=true` in the installation `.env` and
+recreate API containers (`linksense stop && linksense start`) to block both
+checks. The current installer preserves a saved `true` during upgrade, repair
+and conversion. Passing `true` also overrides a saved `false` when the installer
+rewrites `.env`. A healthy same-version upgrade with no CPU mode change exits
+without rewriting it. Use the steps above to change an existing deployment.
+
+Releases whose Compose file lacks this setting (including v0.3.16) cannot
+apply or save it. The installer and manager warn when you request it for such
+a release. In JSON mode the manager emits a `warning` event with code
+`update_checks_unsupported`. Older launchers and upgrade scripts may omit the
+setting. Verify the installed `.env` before opening the web app after an upgrade.
 
 ## Simulation
 

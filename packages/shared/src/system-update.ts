@@ -18,9 +18,9 @@ export const systemReleaseSchema = z.strictObject({
 });
 
 export const systemUpdateCheckErrorCodeSchema = z.enum([
-  "GITHUB_UNAVAILABLE",
-  "GITHUB_RATE_LIMITED",
-  "GITHUB_RESPONSE_INVALID",
+  "UPDATE_SERVICE_UNAVAILABLE",
+  "UPDATE_SERVICE_RATE_LIMITED",
+  "UPDATE_RESPONSE_INVALID",
 ]);
 
 export const systemUpdateStatusSchema = z.discriminatedUnion("status", [
@@ -30,6 +30,7 @@ export const systemUpdateStatusSchema = z.discriminatedUnion("status", [
     latest_release: systemReleaseSchema,
     checked_at: timestampSchema,
     error_code: z.null(),
+    auto_check: z.boolean(),
   }),
   z.strictObject({
     status: z.literal("check_failed"),
@@ -37,11 +38,38 @@ export const systemUpdateStatusSchema = z.discriminatedUnion("status", [
     latest_release: z.null(),
     checked_at: timestampSchema,
     error_code: systemUpdateCheckErrorCodeSchema,
+    auto_check: z.boolean(),
+  }),
+  z.strictObject({
+    status: z.literal("disabled"),
+    current_version: releaseVersionSchema,
+    latest_release: z.null(),
+    checked_at: z.null(),
+    error_code: z.null(),
+    auto_check: z.literal(false),
+  }),
+  z.strictObject({
+    status: z.literal("unavailable"),
+    current_version: releaseVersionSchema,
+    latest_release: z.null(),
+    checked_at: z.null(),
+    error_code: z.null(),
+    auto_check: z.boolean(),
   }),
 ]);
 
+export const systemUpdateSettingsSchema = z.strictObject({
+  auto_check: z.boolean(),
+});
+
+export const updateSystemUpdateSettingsSchema = systemUpdateSettingsSchema;
+
 export type SystemRelease = z.infer<typeof systemReleaseSchema>;
 export type SystemUpdateStatus = z.infer<typeof systemUpdateStatusSchema>;
+export type SystemUpdateSettings = z.infer<typeof systemUpdateSettingsSchema>;
+export type UpdateSystemUpdateSettings = z.infer<
+  typeof updateSystemUpdateSettingsSchema
+>;
 export type SystemUpdateCheckErrorCode = z.infer<
   typeof systemUpdateCheckErrorCodeSchema
 >;

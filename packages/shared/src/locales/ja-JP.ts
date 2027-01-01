@@ -501,6 +501,7 @@ export const auditMessages = {
     self_registration_unavailable: "新規登録を利用不可",
     system_initialization_rejected: "システムの初期設定を拒否",
     system_initialized: "システムを初期設定",
+    system_update_settings_updated: "自動更新確認の設定を更新",
     "community_statistics_updated": "コミュニティ統計の設定を更新",
     usage_exported: "利用状況分析をエクスポート",
     privacy_masking_settings_updated: "個人の保護ルールを更新",

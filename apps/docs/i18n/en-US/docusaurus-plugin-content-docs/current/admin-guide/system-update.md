@@ -11,9 +11,9 @@ Go to **Settings → System update**. The web page checks and displays versions;
 
 ## Check version status
 
-The page checks official LinkSense GitHub releases and shows the current and latest versions, check time, publication time, and release notes. Select **Check now** to refresh or open the GitHub release page for complete information.
+Automatic update checks are enabled by default. The page checks official LinkSense releases and shows the current and latest versions, check time, publication time, and release notes. Select **Check now** to refresh or open the GitHub release page for complete information.
 
-A failed check does not affect other product features. LinkSense distinguishes an unavailable GitHub connection, rate limiting, and an unrecognized response. Repair server egress or wait for the limit to clear before retrying.
+Turning off **Check for updates automatically** stops automatic requests; manual **Check now** remains available. A failed check does not affect other product features. LinkSense distinguishes an unavailable update service, rate limiting, and an unrecognized response. Repair server egress or wait for the limit to clear before retrying.
 
 Administrators see a product notice when an update is available. Dismissing it applies only to that administrator and release; a later release displays a new notice.
 

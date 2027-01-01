@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -12,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
 import { SystemUpdateSettings } from "@/features/admin/system-update"
+import { systemUpdateQueryKey } from "@/features/admin/system-update-query"
 import { agentRuntimeQueryKey } from "@/features/admin/agent-runtime"
 import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import i18n, { supportedLanguages } from "@/i18n"
@@ -40,6 +42,16 @@ const updateAvailable = {
   },
   checked_at: "2026-09-01T09:00:00.000Z",
   error_code: null,
+  auto_check: true,
+} as const
+
+const autoCheckDisabled = {
+  status: "disabled",
+  current_version: "v0.1.1",
+  latest_release: null,
+  checked_at: null,
+  error_code: null,
+  auto_check: false,
 } as const
 
 function envelope(data: unknown) {
@@ -54,13 +66,16 @@ function renderUpdateUi(component: ReactNode, runtime = agentRuntimeFixture) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   queryClient.setQueryData(agentRuntimeQueryKey, runtime)
-  return render(
-    <MemoryRouter>
-      <QueryClientProvider client={queryClient}>
-        {component}
-      </QueryClientProvider>
-    </MemoryRouter>
-  )
+  const { rerender } = render(component, {
+    wrapper: ({ children }) => (
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      </MemoryRouter>
+    ),
+  })
+  return { queryClient, rerender }
 }
 
 describe("administrator system updates", () => {
@@ -127,6 +142,9 @@ describe("administrator system updates", () => {
           name: "LinkSense v0.2.0",
         })
       ).toBeVisible()
+      expect(screen.getByRole("switch")).toHaveAccessibleDescription(
+        i18n.t("systemUpdate.overview.description")
+      )
       const releaseNotes = within(
         await screen.findByRole("article", {
           name: i18n.t("systemUpdate.releaseNotes"),
@@ -328,7 +346,8 @@ describe("administrator system updates", () => {
         current_version: "v0.1.1",
         latest_release: null,
         checked_at: "2026-09-01T09:00:00.000Z",
-        error_code: "GITHUB_UNAVAILABLE",
+        error_code: "UPDATE_SERVICE_UNAVAILABLE",
+        auto_check: true,
       })
     )
 
@@ -341,5 +360,122 @@ describe("administrator system updates", () => {
         "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh"
       )
     ).not.toBeInTheDocument()
+  })
+
+  it("blocks changes during a manual check even after returning to the page", async () => {
+    let complete!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      complete = resolve
+    })
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(envelope(updateAvailable))
+      .mockReturnValueOnce(pending)
+    const user = userEvent.setup()
+    const { rerender } = renderUpdateUi(<SystemUpdateSettings />)
+    await user.click(await screen.findByRole("button", { name: "立即检查" }))
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-disabled", "true")
+    rerender(<SystemUpdateSettings key="reopened" />)
+    const toggle = screen.getByRole("switch")
+    expect(toggle).toHaveAttribute("aria-disabled", "true")
+    await user.click(toggle)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    complete(envelope(updateAvailable))
+    await waitFor(() =>
+      expect(toggle).not.toHaveAttribute("aria-disabled", "true")
+    )
+  })
+
+  it("keeps the manual result when an earlier status request finishes late", async () => {
+    let complete!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      complete = resolve
+    })
+    const manual = { ...updateAvailable, auto_check: false }
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(envelope(autoCheckDisabled))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(envelope(manual))
+    const user = userEvent.setup()
+    const { queryClient } = renderUpdateUi(<SystemUpdateSettings />)
+    expect(await screen.findByText("自动检查已关闭")).toBeVisible()
+
+    const refresh = queryClient.refetchQueries({
+      queryKey: systemUpdateQueryKey,
+    })
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await user.click(screen.getByRole("button", { name: "立即检查" }))
+    expect(await screen.findByText("有新版本")).toBeVisible()
+
+    await act(async () => {
+      complete(envelope(autoCheckDisabled))
+      await refresh
+    })
+    expect(queryClient.getQueryData(systemUpdateQueryKey)).toEqual(manual)
+    expect(screen.getByText("有新版本")).toBeVisible()
+    expect(screen.getByRole("switch")).not.toBeChecked()
+  })
+
+  it("turns automatic checks off without removing manual checks", async () => {
+    let complete!: () => void
+    const pending = new Promise<void>((resolve) => {
+      complete = resolve
+    })
+    const writes: unknown[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = String(input)
+      if (path === "/api/v1/admin/system-update" && init?.method === "PATCH") {
+        writes.push(JSON.parse(String(init.body)))
+        return envelope({ auto_check: false })
+      }
+      if (path === "/api/v1/admin/system-update") {
+        if (writes.length > 0) await pending
+        return envelope(writes.length > 0 ? autoCheckDisabled : updateAvailable)
+      }
+      throw new Error("Unexpected URL")
+    })
+    const interaction = userEvent.setup()
+
+    renderUpdateUi(<SystemUpdateSettings />)
+
+    const toggle = await screen.findByRole("switch", {
+      name: "自动检查更新",
+    })
+    expect(toggle).toBeChecked()
+    expect(toggle).toHaveAccessibleDescription("自动检查 LinkSense 官方正式发布。")
+    await interaction.click(toggle)
+    const manual = screen.getByRole("button", { name: "立即检查" })
+    await waitFor(() => expect(manual).toBeDisabled())
+    complete()
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(await screen.findByText("自动检查已关闭")).toBeVisible()
+    expect(manual).toBeEnabled()
+    expect(writes).toEqual([{ auto_check: false }])
+  })
+
+  it("disables controls without offering update actions outside production", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      envelope({
+        status: "unavailable",
+        current_version: "v0.1.1",
+        latest_release: null,
+        checked_at: null,
+        error_code: null,
+        auto_check: true,
+      })
+    )
+
+    renderUpdateUi(<SystemUpdateSettings />)
+
+    expect(
+      await screen.findByText("当前环境已停用更新检查")
+    ).toBeVisible()
+    expect(
+      screen.getByRole("switch", { name: "自动检查更新" })
+    ).toHaveAttribute("aria-disabled", "true")
+    expect(
+      screen.queryByRole("button", { name: "立即检查" })
+    ).toBeNull()
   })
 })

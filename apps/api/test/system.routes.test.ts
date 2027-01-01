@@ -159,8 +159,13 @@ describe("admin system routes", () => {
       },
       checked_at: "2026-09-01T09:00:00.000Z",
       error_code: null,
+      auto_check: true,
     }
     const getStatus = vi.fn().mockResolvedValue(updateStatus)
+    const systemUpdateSettings = {
+      read: vi.fn().mockResolvedValue({ auto_check: true }),
+      update: vi.fn(),
+    }
     const app = Fastify()
     app.decorate("requireAdmin", async (request: FastifyRequest) => {
       request.authUser = {
@@ -178,6 +183,7 @@ describe("admin system routes", () => {
       prefix: "/api/v1/admin",
       services: {
         systemUpdate: { getStatus },
+        systemUpdateSettings,
       } as unknown as AppServices,
     })
 
@@ -190,14 +196,22 @@ describe("admin system routes", () => {
       "private, no-store",
     )
     expect(automaticResponse.json().data).toEqual(updateStatus)
-    expect(getStatus).toHaveBeenNthCalledWith(1)
+    expect(getStatus).toHaveBeenNthCalledWith(1, false, true)
 
     const refreshResponse = await app.inject({
       method: "POST",
       url: "/api/v1/admin/system-update/check",
     })
     expect(refreshResponse.statusCode).toBe(200)
-    expect(getStatus).toHaveBeenNthCalledWith(2, true)
+    expect(getStatus).toHaveBeenNthCalledWith(2, true, true)
+
+    systemUpdateSettings.read.mockResolvedValueOnce({ auto_check: false })
+    const disabledResponse = await app.inject({
+      method: "GET",
+      url: "/api/v1/admin/system-update",
+    })
+    expect(disabledResponse.statusCode).toBe(200)
+    expect(getStatus).toHaveBeenNthCalledWith(3, false, false)
     await app.close()
   })
 
@@ -227,6 +241,45 @@ describe("admin system routes", () => {
     expect(response.statusCode).toBe(403)
     expect(response.json()).toEqual({ error_code: "FORBIDDEN" })
     expect(getStatus).not.toHaveBeenCalled()
+    await app.close()
+  })
+
+  it("updates automatic update checks for administrators", async () => {
+    const update = vi.fn().mockResolvedValue({ auto_check: false })
+    const app = Fastify()
+    app.decorate("requireAdmin", async (request: FastifyRequest) => {
+      request.authUser = {
+        id: "01900000-0000-7000-8000-000000000099",
+        email: "admin@example.test",
+        name: "Admin",
+        role: "admin",
+        status: "active",
+        preferredLocale: "zh-CN",
+        avatarObjectKey: null,
+        authValidAfter: new Date(0),
+      }
+    })
+    await app.register(adminSystemRoutes, {
+      prefix: "/api/v1/admin",
+      services: {
+        systemUpdateSettings: { update },
+      } as unknown as AppServices,
+    })
+
+    const response = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/admin/system-update",
+      payload: { auto_check: false },
+      headers: { "user-agent": "Vitest" },
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json().data).toEqual({ auto_check: false })
+    expect(update).toHaveBeenCalledWith(
+      "01900000-0000-7000-8000-000000000099",
+      { auto_check: false },
+      expect.objectContaining({ userAgent: "Vitest" }),
+    )
     await app.close()
   })
 

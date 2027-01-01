@@ -5,7 +5,6 @@ import { automationNotificationMessages } from "@/features/conversations/automat
 import { taskReferenceMessages } from "@/features/conversations/task-reference-messages"
 import { richOutputMessages } from "@/features/conversations/rich-output-messages"
 import { webSearchMessages } from "@/features/admin/web-search-messages"
-import { telemetryMessages } from "@/features/admin/telemetry-messages"
 import { sensitiveDataMessages } from "@/features/sensitive-data/messages"
 import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
@@ -84,7 +83,6 @@ void i18n.use(initReactI18next).init({
     "zh-CN": {
       translation: {
         webSearch: webSearchMessages["zh-CN"],
-        telemetry: telemetryMessages["zh-CN"],
         sensitiveData: sensitiveDataMessages["zh-CN"],
         ...zhCN,
         accountAccess: accountAccessMessages["zh-CN"],
@@ -107,7 +105,6 @@ void i18n.use(initReactI18next).init({
     "en-US": {
       translation: {
         webSearch: webSearchMessages["en-US"],
-        telemetry: telemetryMessages["en-US"],
         sensitiveData: sensitiveDataMessages["en-US"],
         ...enUS,
         accountAccess: accountAccessMessages["en-US"],
@@ -130,7 +127,6 @@ void i18n.use(initReactI18next).init({
     "es-ES": {
       translation: {
         webSearch: webSearchMessages["es-ES"],
-        telemetry: telemetryMessages["es-ES"],
         sensitiveData: sensitiveDataMessages["es-ES"],
         ...esES,
         accountAccess: accountAccessMessages["es-ES"],
@@ -153,7 +149,6 @@ void i18n.use(initReactI18next).init({
     "pt-BR": {
       translation: {
         webSearch: webSearchMessages["pt-BR"],
-        telemetry: telemetryMessages["pt-BR"],
         sensitiveData: sensitiveDataMessages["pt-BR"],
         ...ptBR,
         accountAccess: accountAccessMessages["pt-BR"],
@@ -176,7 +171,6 @@ void i18n.use(initReactI18next).init({
     "fr-FR": {
       translation: {
         webSearch: webSearchMessages["fr-FR"],
-        telemetry: telemetryMessages["fr-FR"],
         sensitiveData: sensitiveDataMessages["fr-FR"],
         ...frFR,
         accountAccess: accountAccessMessages["fr-FR"],
@@ -199,7 +193,6 @@ void i18n.use(initReactI18next).init({
     "ja-JP": {
       translation: {
         webSearch: webSearchMessages["ja-JP"],
-        telemetry: telemetryMessages["ja-JP"],
         sensitiveData: sensitiveDataMessages["ja-JP"],
         ...jaJP,
         accountAccess: accountAccessMessages["ja-JP"],

@@ -172,8 +172,8 @@ test("resolvePortableUserDataRoot rejects unresolved or relative paths", () => {
 });
 
 test("buildDevelopmentEnvironment keeps service DNS and derives all published ports", () => {
-  const result = buildDevelopmentEnvironment({ ...containerEnvironment, LINKSENSE_TELEMETRY_DISABLED: "false" });
-  assert.equal(result.LINKSENSE_TELEMETRY_DISABLED, "true");
+  const result = buildDevelopmentEnvironment({ ...containerEnvironment, LINKSENSE_UPDATE_CHECK_DISABLED: "false" });
+  assert.equal(result.LINKSENSE_UPDATE_CHECK_DISABLED, "true");
 
   assert.equal(result.DATABASE_URL, containerEnvironment.DATABASE_URL);
   assert.equal(result.REDIS_URL, containerEnvironment.REDIS_URL);
@@ -362,12 +362,12 @@ test("production parity preserves HTTP or HTTPS public URLs and their gateway sc
   assert.deepEqual(
     buildProductionParityEnvironment({
       NODE_ENV: "development",
-      LINKSENSE_TELEMETRY_DISABLED: "false",
+      LINKSENSE_UPDATE_CHECK_DISABLED: "false",
       LINKSENSE_PUBLIC_BASE_URL: "http://localhost:8080/",
     }),
     {
       NODE_ENV: "production",
-      LINKSENSE_TELEMETRY_DISABLED: "true",
+      LINKSENSE_UPDATE_CHECK_DISABLED: "true",
       LINKSENSE_PUBLIC_BASE_URL: "http://localhost:8080",
       LINKSENSE_EXTERNAL_SCHEME: "http",
     },
@@ -378,7 +378,7 @@ test("production parity preserves HTTP or HTTPS public URLs and their gateway sc
     }),
     {
       NODE_ENV: "production",
-      LINKSENSE_TELEMETRY_DISABLED: "true",
+      LINKSENSE_UPDATE_CHECK_DISABLED: "true",
       LINKSENSE_PUBLIC_BASE_URL: "https://linksense.example.com/base",
       LINKSENSE_EXTERNAL_SCHEME: "https",
     },

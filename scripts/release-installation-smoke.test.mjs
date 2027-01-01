@@ -545,25 +545,30 @@ test("smoke commands remove every installation Agent selector from child environ
   assert.equal(install.stdout, "unset:unset")
 })
 
-test("release smoke blocks telemetry even in production mode and checks every API replica", async () => {
-  const command = await runSmokeCommand("sh", ["-ec", 'echo "$LINKSENSE_TELEMETRY_DISABLED:${LINKSENSE_TELEMETRY_HOST_OS-unset}"'], {
+test("release smoke blocks update checks and rejects statistics volumes on API replicas", async () => {
+  const command = await runSmokeCommand("sh", ["-ec", 'echo "$LINKSENSE_UPDATE_CHECK_DISABLED:${LINKSENSE_TELEMETRY_DISABLED-unset}"'], {
     env: { NODE_ENV: "production", LINKSENSE_TELEMETRY_DISABLED: "false", LINKSENSE_TELEMETRY_HOST_OS: "macos" },
   })
   assert.equal(command.stdout.trim(), "true:unset")
   const api = {
     Config: { Labels: { "com.docker.compose.service": "api" }, Env: [
-      "LINKSENSE_TELEMETRY_DISABLED=true", "LINKSENSE_TELEMETRY_HOST_OS=linux",
-      "LINKSENSE_TELEMETRY_STATE_DIR=/srv/linksense/telemetry",
+      "LINKSENSE_UPDATE_CHECK_DISABLED=true",
     ] },
-    Mounts: [{ Name: "linksense-telemetry", Destination: "/srv/linksense/telemetry", RW: true }],
+    Mounts: [],
   }
-  verifyTelemetryIsolation([api, structuredClone(api)], "linux")
-  assert.throws(() => verifyTelemetryIsolation([api, { ...api, Mounts: [] }], "linux"), /volume/u)
+  verifyTelemetryIsolation([api, structuredClone(api)])
+  assert.throws(() => verifyTelemetryIsolation([{ ...api, Mounts: [{ Name: "linksense-telemetry", Destination: "/srv/linksense/telemetry" }] }]), /volume/iu)
   const second = structuredClone(api)
+  second.Config.Env.push("LINKSENSE_TELEMETRY_DISABLED=true")
+  assert.throws(() => verifyTelemetryIsolation([second]), /Obsolete/u)
+  second.Config.Env = ["LINKSENSE_TELEMETRY_DISABLED=false"]
+  assert.throws(() => verifyTelemetryIsolation([api, second]), /Obsolete/u)
   second.Config.Env.shift()
-  assert.throws(() => verifyTelemetryIsolation([api, second], "linux"), /every API/u)
-  second.Config.Labels["com.docker.compose.service"] = "runner"
-  assert.throws(() => verifyTelemetryIsolation([api, second], "linux"), /Only the API/u)
+  assert.throws(() => verifyTelemetryIsolation([api, second]), /update check/iu)
+  verifyTelemetryIsolation([second], { legacy: true })
+  second.Config.Env.push("LINKSENSE_UPDATE_CHECK_DISABLED=false")
+  assert.throws(() => verifyTelemetryIsolation([second], { legacy: true }), /update check/iu)
+  assert.throws(() => verifyTelemetryIsolation([api, second]), /update check/iu)
 })
 
 test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {
@@ -805,9 +810,6 @@ test("logs redact credentials, credential-bearing URLs, and bearer tokens", () =
 test("repair and upgrade verification reject changed secrets or replaced persistent volumes without disclosing values", () => {
   const snapshot = { installedAt: "2026-10-01T00:00:00Z", secrets: { SECRET: "private-value" }, resources: { LINKSENSE_WORKER_MEMORY_MB: "6144" }, volumes: [{ Name: "data", CreatedAt: "original" }] }
   assert.doesNotThrow(() => assertPreserved(snapshot, structuredClone(snapshot)))
-  const upgraded = { ...snapshot, volumes: [...snapshot.volumes, { Name: "linksense-telemetry", CreatedAt: "new" }] }
-  assertPreserved(snapshot, upgraded)
-  assert.throws(() => assertPreserved(upgraded, snapshot), /Persistent volumes/u)
   for (const changed of [{ installedAt: "another-time" }, { secrets: { SECRET: "different-value" } }, { resources: { LINKSENSE_WORKER_MEMORY_MB: "4096" } }, { volumes: [{ Name: "data", CreatedAt: "replacement" }] }]) {
     assert.throws(() => assertPreserved(snapshot, { ...snapshot, ...changed }), error => !error.message.includes("private-value") && !error.message.includes("different-value"))
   }

@@ -35,44 +35,21 @@ function directory(t) {
   return dir
 }
 
-test("telemetry policy survives an interrupted install, repair, upgrade, conversion and legacy repair", t => {
+test("obsolete telemetry settings are removed from generated runtime and state files", t => {
   const dir = directory(t)
   const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
   mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, ".env"), "LINKSENSE_TELEMETRY_DISABLED=true\nLINKSENSE_TELEMETRY_OWNER=legacy\nLINKSENSE_TELEMETRY_HOST_OS=linux\n")
   const result = run(`
 ${["write_pending_state", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
 fail() { echo "$1" >&2; exit 1; }
-load_runtime_env() {
-  grep '^LINKSENSE_TELEMETRY_' "$INSTALL_DIR/.env" > "$INSTALL_DIR/test.env" || [ "$?" = 1 ]
-  load_strict_env "$INSTALL_DIR/test.env" runtime
-}
-docker() { [ "$1 $2" = "volume ls" ]; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
 touch "$TMP_ROOT/resources/compose.common.yml"
-REQUESTED_TELEMETRY_DISABLED=true
 write_and_activate_runtime_env
 ! grep -q '^LINKSENSE_TELEMETRY_' "$INSTALL_DIR/.env" || exit 11
 write_pending_state
-unset REQUESTED_TELEMETRY_DISABLED STATE_STARTED_AT STATE_TELEMETRY_DISABLED
 load_strict_env "$INSTALL_DIR/install.pending" state
-printf 'volumes:\\n  telemetry-data:\\n' > "$TMP_ROOT/resources/compose.common.yml"
-write_and_activate_runtime_env
-grep -Fxq LINKSENSE_TELEMETRY_DISABLED=true "$INSTALL_DIR/.env" || exit 12
-grep -Fxq LINKSENSE_TELEMETRY_HOST_OS=macos "$INSTALL_DIR/.env" || exit 13
-STATE_INSTALLED_AT=$STATE_STARTED_AT
-unset STATE_TELEMETRY_DISABLED
-HOST_OS=Linux
-EDITION=full
-REQUESTED_TELEMETRY_DISABLED=false
-for ACTION in upgrade convert repair; do
-  load_runtime_env
-  write_and_activate_runtime_env
-  grep -Fxq LINKSENSE_TELEMETRY_DISABLED=true "$INSTALL_DIR/.env" || exit 14
-  grep -Fxq LINKSENSE_TELEMETRY_HOST_OS=linux "$INSTALL_DIR/.env" || exit 15
-  grep -Fxq "LINKSENSE_TELEMETRY_OWNER=$(host_installation_id "$STATE_INSTALLED_AT")" "$INSTALL_DIR/.env" || exit 16
-done
-printf 'services:\\n  api:\\n' > "$TMP_ROOT/resources/compose.common.yml"
-write_and_activate_runtime_env
-! grep -q '^LINKSENSE_TELEMETRY_' "$INSTALL_DIR/.env"`, {
+! grep -q 'TELEMETRY' "$INSTALL_DIR/install.pending"`, {
     ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, ACTION: "install", EDITION: "core", HOST_OS: "Darwin",
     LINKSENSE_TELEMETRY_HOST_OS: "linux", LINKSENSE_TELEMETRY_DISABLED: "false", LINKSENSE_PLATFORM: "linux-arm64",
     RELEASE_VERSION: "v0.3.17", MANIFEST_SHA256: "a".repeat(64), RESOURCE_HOST_ADAPTATION_FORMAT: "1",
@@ -81,34 +58,29 @@ write_and_activate_runtime_env
   assert.equal(statSync(path.join(dir, ".env")).mode & 0o777, 0o600)
 })
 
-test("pending telemetry opt-outs survive upgrades to supporting releases only", t => {
+test("obsolete pending opt-outs are ignored and no longer written", t => {
   const dir = directory(t)
   mkdirSync(path.join(dir, "resources"))
   const result = run(`
 ${["write_upgrade_pending", "load_strict_env"].map(fn).join("\n")}
 fail() { exit 23; }
-REQUESTED_TELEMETRY_DISABLED=true
 UPGRADE_FROM_VERSION=v0.3.16
 UPGRADE_STARTED_AT=2026-12-07T00:00:00Z
 UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/backup.dump
 UPGRADE_BACKUP_SHA256=$MANIFEST_SHA256
-printf 'services:\\n  api:\\n' > "$TMP_ROOT/resources/compose.common.yml"
 write_upgrade_pending false
 ! grep -q TELEMETRY "$INSTALL_DIR/upgrade.pending" || exit 11
-printf 'volumes:\\n  telemetry-data:\\n' >> "$TMP_ROOT/resources/compose.common.yml"
-write_upgrade_pending false
-unset REQUESTED_TELEMETRY_DISABLED UPGRADE_TELEMETRY_DISABLED
+printf 'UPGRADE_TELEMETRY_DISABLED=true\\n' >> "$INSTALL_DIR/upgrade.pending"
 load_strict_env "$INSTALL_DIR/upgrade.pending" upgrade
-[ "$UPGRADE_TELEMETRY_DISABLED" = true ] || exit 12
 write_upgrade_pending true
-grep -Fxq UPGRADE_TELEMETRY_DISABLED=true "$INSTALL_DIR/upgrade.pending"`, {
+! grep -q TELEMETRY "$INSTALL_DIR/upgrade.pending"`, {
     TMP_ROOT: dir, INSTALL_DIR: dir, RELEASE_VERSION: "v0.3.17", LINKSENSE_PLATFORM: "linux-amd64", EDITION: "core",
     MANIFEST_SHA256: "a".repeat(64),
   })
   assert.equal(result.status, 0, result.stderr)
 })
 
-test("telemetry runtime accepts only exact policy, host and ownership values", t => {
+test("obsolete telemetry runtime keys are skipped without validation", t => {
   const dir = directory(t)
   const envFile = path.join(dir, ".env")
   const load = value => {
@@ -120,12 +92,11 @@ load_strict_env "$FILE" runtime`, { FILE: envFile }).status
   for (const setting of ["DISABLED=true", "DISABLED=false", "HOST_OS=linux", "HOST_OS=macos", "HOST_OS=unknown", "OWNER=legacy"]) {
     assert.equal(load(setting), 0, setting)
   }
-  for (const setting of ["DISABLED=", "DISABLED=0", "DISABLED=no", "HOST_OS=darwin", "OWNER=other", "STATE_DIR=/tmp"]) {
-    assert.notEqual(load(setting), 0, setting)
-  }
+  for (const setting of ["DISABLED=", "DISABLED=0", "HOST_OS=darwin", "OWNER=other"]) assert.equal(load(setting), 0, setting)
+  assert.notEqual(load("STATE_DIR=/tmp"), 0)
 })
 
-test("telemetry storage rejects other installations, unknown Compose projects and bind mounts", t => {
+test("legacy telemetry volume checks reject foreign installations, projects and bind mounts", t => {
   const dir = directory(t)
   const result = run(`
 docker() { printf '%s\\n' "linksense-telemetry:local:$options:linksense-production:critical:telemetry:$owner:$project:telemetry-data"; }
@@ -134,6 +105,7 @@ owner=$(host_installation_id installed)
 project=linksense
 options=null
 check false
+check true
 project=foreign
 ! check false || exit 11
 project=linksense
@@ -141,11 +113,118 @@ options=bind
 ! check false || exit 12
 options=null
 owner=$(host_installation_id other)
-! check true || exit 13
+! check false || exit 13
+! check true || exit 14
 owner=legacy
-! check false || exit 14
+! check false || exit 15
+! check true || exit 16
+owner=$(host_installation_id installed)
 check true`, { INSTALL_DIR: dir })
   assert.equal(result.status, 0, result.stderr)
+})
+
+test("install state only carries forward previously recorded telemetry volumes", t => {
+  const dir = directory(t)
+  const fixture = Object.fromEntries([...fn("write_success_state").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  const result = run(`
+${["write_success_state", "required_volumes", "common_data_volumes", "full_data_volumes", "recorded_full_volumes", "full_volume_was_installed", "required_networks"].map(fn).join("\n")}
+docker() { echo linksense-telemetry; }
+for ACTION in install repair upgrade convert; do
+  write_success_state installed
+  ! grep -q telemetry "$INSTALL_DIR/install-state.env" || exit 11
+done
+STATE_DATA_VOLUMES=linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups,linksense-telemetry
+docker() { return 1; }
+for ACTION in repair upgrade convert; do
+  write_success_state installed
+  grep -Fxq "STATE_DATA_VOLUMES=$STATE_DATA_VOLUMES" "$INSTALL_DIR/install-state.env" || exit 12
+done`, { ...fixture, INSTALL_DIR: dir, EDITION: "core", STATE_DATA_VOLUMES: "" })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+test("a requested or saved opt-out disables update checks when rewriting the runtime environment", t => {
+  const dir = directory(t)
+  const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), readFileSync(new URL("../../deploy/release/compose.common.yml", import.meta.url)))
+  const result = run(`
+${fn("write_runtime_env")}
+${fn("load_strict_env")}
+fail() { exit 23; }
+for ACTION in repair upgrade convert; do
+  echo LINKSENSE_UPDATE_CHECK_DISABLED=false > "$INSTALL_DIR/.env"
+  load_strict_env "$INSTALL_DIR/.env" runtime
+  REQUESTED_UPDATE_CHECK_DISABLED=true
+  write_runtime_env
+  grep -Fxq LINKSENSE_UPDATE_CHECK_DISABLED=true "$INSTALL_DIR/.env" || exit 11
+  load_strict_env "$INSTALL_DIR/.env" runtime
+  REQUESTED_UPDATE_CHECK_DISABLED=false
+  write_runtime_env
+  grep -Fxq LINKSENSE_UPDATE_CHECK_DISABLED=true "$INSTALL_DIR/.env" || exit 12
+done`, { ...fixture, INSTALL_DIR: dir, TMP_ROOT: dir, EDITION: "core" })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+test("an unsupported release warns without adding update settings rejected by its installed CLI", t => {
+  const dir = directory(t)
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  api:\n    environment:\n      NODE_ENV: production\n")
+  const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  const result = run(`
+${["write_and_activate_runtime_env", "write_runtime_env", "load_strict_env"].map(fn).join("\n")}
+fail() { exit 23; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+exec 3>&1
+host_event warning unknown
+host_event warning update_checks_unsupported extra
+write_and_activate_runtime_env
+! grep -q '^LINKSENSE_UPDATE_CHECK_DISABLED=' "$INSTALL_DIR/.env"`, {
+    ...fixture, LINKSENSE_MANAGER_EVENTS: "1", INSTALL_DIR: dir, TMP_ROOT: dir, ACTION: "repair", EDITION: "core", RELEASE_VERSION: "v0.3.16", REQUESTED_UPDATE_CHECK_DISABLED: "true",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stderr, /LINKSENSE_UPDATE_CHECK_DISABLED/u)
+  assert.equal(result.stdout, "warning update_checks_unsupported\n")
+})
+
+for (const action of ["install", "upgrade", "convert"]) {
+  test(`${action} resumes an explicit opt-out after checkpointing before the runtime rewrite`, t => {
+    const dir = directory(t)
+    const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+    const settings = {
+      ...fixture, INSTALL_DIR: dir, TMP_ROOT: dir, ACTION: action, EDITION: "core", LINKSENSE_PLATFORM: "linux-amd64",
+      RELEASE_VERSION: "v0.3.17", MANIFEST_SHA256: "a".repeat(64),
+      STATE_RELEASE_VERSION: action === "convert" ? "v0.3.17" : "v0.3.16",
+    }
+    const save = run(`
+${["write_pending_state", "write_upgrade_pending"].map(fn).join("\n")}
+UPGRADE_FROM_VERSION=$STATE_RELEASE_VERSION
+UPGRADE_STARTED_AT=2026-12-07T00:00:00Z
+UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/backup.dump
+UPGRADE_BACKUP_SHA256=$MANIFEST_SHA256
+if [ "$ACTION" = install ]; then write_pending_state; else write_upgrade_pending false; fi`, {
+      ...settings, REQUESTED_UPDATE_CHECK_DISABLED: "true",
+    })
+    assert.equal(save.status, 0, save.stderr)
+    mkdirSync(path.join(dir, "resources"))
+    writeFileSync(path.join(dir, "resources/compose.common.yml"), readFileSync(new URL("../../deploy/release/compose.common.yml", import.meta.url)))
+    writeFileSync(path.join(dir, ".env"), "LINKSENSE_UPDATE_CHECK_DISABLED=false\n")
+    const resume = run(`
+${["load_upgrade_checkpoint", "read_install_checkpoint", "load_strict_env", "require_loaded_keys", "write_runtime_env"].map(fn).join("\n")}
+fail() { exit 23; }
+verify_private_file() { :; }
+if [ "$ACTION" = install ]; then read_install_checkpoint; else load_upgrade_checkpoint "$EDITION"; fi
+load_strict_env "$INSTALL_DIR/.env" runtime
+write_runtime_env
+grep -Fxq LINKSENSE_UPDATE_CHECK_DISABLED=true "$INSTALL_DIR/.env"`, { ...settings, REQUESTED_UPDATE_CHECK_DISABLED: "false" })
+    assert.equal(resume.status, 0, resume.stderr)
+  })
+}
+
+test("an explicitly empty update check setting fails installer validation", () => {
+  const result = spawnSync("/bin/sh", [path.join(import.meta.dirname, "../../deploy/release/linksense-installer.sh")], {
+    encoding: "utf8", env: { ...process.env, LINKSENSE_INSTALL_ACTION: "invalid", LINKSENSE_UPDATE_CHECK_DISABLED: "" },
+  })
+  assert.match(result.stderr, /\[LS_HOST_invalid_config\].*LINKSENSE_UPDATE_CHECK_DISABLED/u)
 })
 
 test("bootstrap diagnostics never remove a container inherited from the caller", t => {
@@ -265,6 +344,7 @@ for (const [action, scenario] of [
   ["upgrade", "complete"],
   ["upgrade", "complete-with-backup-digest"],
   ["upgrade", "complete-with-world-backup"],
+  ["upgrade", "complete-with-disabled-checks"],
   ["upgrade", "unsafe"],
   ["upgrade", "interrupted"],
   ["convert", "complete"],
@@ -308,6 +388,7 @@ for (const [action, scenario] of [
       `UPGRADE_BACKUP_URI=${checkpointBackup}`,
       ...(scenario.startsWith("complete-with-") ? [`UPGRADE_BACKUP_SHA256=${digest}`] : []),
       ...(scenario === "complete-with-world-backup" ? [`UPGRADE_WORLD_BACKUP_SHA256=${digest}`] : []),
+      ...(scenario === "complete-with-disabled-checks" ? ["UPGRADE_UPDATE_CHECK_DISABLED=true"] : []),
       "UPGRADE_MIGRATION_STARTED=true",
       `UPGRADE_STARTED_AT=${interrupted ? completed : started}`,
       "",
@@ -335,6 +416,7 @@ for (const [action, scenario] of [
       `LINKSENSE_VERSION=${checkpointTarget}`,
       `LINKSENSE_BACKUP_VOLUME=${volumes}`,
       `POSTGRES_IMAGE=${installedPostgres}`,
+      ...(scenario === "complete-with-disabled-checks" ? ["LINKSENSE_UPDATE_CHECK_DISABLED=true"] : []),
       ...(scenario === "complete-with-world-backup" ? [
         "WORKFLOW_POSTGRES_URL=postgresql://world@world.invalid/world%5Ffixture",
         `WORKFLOW_POSTGRES_ENCRYPTION_KEYS=${JSON.stringify([{ id: "fixture", from: "2020-01-01T00:00:00Z", key: Buffer.alloc(32, 7).toString("base64") }])}`,

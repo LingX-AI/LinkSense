@@ -4860,27 +4860,31 @@ export const jaJP = {
       update_available: "更新があります",
       up_to_date: "最新です",
       check_failed: "確認に失敗",
+      disabled: "自動確認はオフです",
+      unavailable: "この環境では更新確認を利用できません",
     },
     overview: {
       title: "バージョンの状態",
-      description: "公式 LinkSense GitHub リリースを自動確認します。",
+      description: "公式 LinkSense リリースを自動確認します。",
     },
     currentVersion: "現在のバージョン",
     latestVersion: "最新バージョン",
     checkedAt: "最終確認",
     publishedAt: "公開済み",
     checkNow: "今すぐ確認",
+    autoCheck: "更新を自動で確認",
+    settingsUpdateFailed: "自動確認の設定を変更できませんでした",
     openRelease: "GitHub リリースを表示",
     releaseNotes: "リリースノート",
     refreshFailed: "更新の再確認に失敗しました",
     checkFailed: {
       title: "最新バージョンの情報を一時的に取得できません",
-      GITHUB_UNAVAILABLE:
-        "サーバーから GitHub に接続できませんでした。ネットワーク接続を確認して再試行してください。",
-      GITHUB_RATE_LIMITED:
-        "GitHub が更新確認を一時的に制限しています。しばらくしてから再試行してください。",
-      GITHUB_RESPONSE_INVALID:
-        "GitHub が返したリリース情報を LinkSense で認識できませんでした。しばらくしてから再試行してください。",
+      UPDATE_SERVICE_UNAVAILABLE:
+        "サーバーから更新サービスに接続できませんでした。ネットワーク接続を確認して再試行してください。",
+      UPDATE_SERVICE_RATE_LIMITED:
+        "更新サービスが確認回数を一時的に制限しています。しばらくしてから再試行してください。",
+      UPDATE_RESPONSE_INVALID:
+        "更新サービスが返したリリース情報を LinkSense で認識できませんでした。しばらくしてから再試行してください。",
     },
     tutorial: {
       title: "更新ガイド",

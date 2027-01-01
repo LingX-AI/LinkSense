@@ -4,19 +4,6 @@ import { parseConfig } from "../src/config.js"
 import { testEnvironment } from "./test-config.js"
 
 describe("parseConfig", () => {
-  it("B06/C06 requires an isolated deployment directory and rejects invalid policy values", () => {
-    const production = { NODE_ENV: "production", LINKSENSE_TELEMETRY_STATE_DIR: "/srv/linksense/telemetry" }
-    const policy = (overrides: Record<string, string | undefined>) =>
-      parseConfig(testEnvironment({ ...production, ...overrides })).telemetry
-    expect(policy({})).toMatchObject({ disabled: false, os: "unknown" })
-    expect(policy({ LINKSENSE_TELEMETRY_HOST_OS: "macos" }).os).toBe("macos")
-    for (const overrides of [
-      { NODE_ENV: "test" }, { NODE_ENV: "development" }, { CI: "true" }, { VITEST: "true" },
-      { LINKSENSE_TELEMETRY_STATE_DIR: undefined }, { LINKSENSE_TELEMETRY_STATE_DIR: "../users" },
-      { LINKSENSE_TELEMETRY_DISABLED: "true" }, { LINKSENSE_TELEMETRY_DISABLED: "invalid" },
-      { LINKSENSE_TELEMETRY_DISABLED: "" },
-    ]) expect(policy(overrides).disabled).toBe(true)
-  })
   it("ignores legacy Agent environment configuration", () => {
     for (const nodeEnv of ["development", "test", "production"] as const) {
       for (const variable of [
@@ -31,6 +18,15 @@ describe("parseConfig", () => {
         expect(config).not.toHaveProperty("aiHarnessEnvironmentOverride")
         expect(config).not.toHaveProperty(variable)
       }
+    }
+  })
+
+  it("enables update checks by default only in non-CI production", () => {
+    expect(parseConfig(testEnvironment({ NODE_ENV: "production", CI: undefined, VITEST: undefined })).updateCheck.disabled).toBe(false)
+    expect(parseConfig(testEnvironment({ NODE_ENV: "development" })).updateCheck.disabled).toBe(true)
+    expect(parseConfig(testEnvironment({ NODE_ENV: "production", LINKSENSE_UPDATE_CHECK_DISABLED: "true" })).updateCheck.disabled).toBe(true)
+    for (const invalid of ["invalid", ""]) {
+      expect(parseConfig(testEnvironment({ NODE_ENV: "production", CI: undefined, VITEST: undefined, LINKSENSE_UPDATE_CHECK_DISABLED: invalid })).updateCheck.disabled).toBe(true)
     }
   })
 

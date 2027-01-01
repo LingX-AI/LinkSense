@@ -1475,6 +1475,7 @@ pull_images
     ...fixture,
     DIR: dir,
     INSTALL_DIR: dir,
+    TMP_ROOT: dir,
     EDITION: "core",
     MODE: "mirror",
     IMAGE: image,

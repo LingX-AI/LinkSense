@@ -33,7 +33,6 @@ type ApiStartupResources = {
     | "automationScheduler"
     | "billingStatementScheduler"
     | "clawHubScheduler"
-    | "telemetryScheduler"
     | "feishu"
     | "botChannelRuntime"
     | "feishuRuntime"
@@ -86,9 +85,6 @@ export function createApiLifecycle(
         await startStage("automation", () => resources.services.automationScheduler.start());
         await startStage("billing", () => resources.services.billingStatementScheduler.start());
         await startStage("clawhub", () => resources.services.clawHubScheduler.start());
-        await resources.services.telemetryScheduler.start().catch(() => {
-          resources.app.log.warn("Community statistics scheduling unavailable");
-        });
         await startStage("bot-channels", () => resources.services.botChannelRuntime.start());
         await startStage("feishu", () => resources.services.feishuRuntime.start());
         await startStage("weixin", () => resources.services.weixinRuntime.start());
@@ -296,7 +292,6 @@ async function closeApiResources(
     () => resources.services.automationScheduler.close(),
     () => resources.services.billingStatementScheduler.close(),
     () => resources.services.clawHubScheduler.close(),
-    () => resources.services.telemetryScheduler.close(),
     () => resources.services.feishu.close(),
     () => resources.services.botChannelRuntime.close(),
     () => resources.services.feishuRuntime.close(),
@@ -338,7 +333,6 @@ async function closePartiallyStartedApi(
       Promise.resolve().then(() => services.automationScheduler.close()),
       Promise.resolve().then(() => services.billingStatementScheduler.close()),
       Promise.resolve().then(() => services.clawHubScheduler.close()),
-      Promise.resolve().then(() => services.telemetryScheduler.close()),
       Promise.resolve().then(() => services.feishu.close()),
       Promise.resolve().then(() => services.botChannelRuntime.close()),
       Promise.resolve().then(() => services.feishuRuntime.close()),

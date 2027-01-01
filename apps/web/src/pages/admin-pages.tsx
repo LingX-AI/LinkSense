@@ -230,7 +230,6 @@ import { VoiceTranscriptionSettingsForm } from "@/features/admin/voice-transcrip
 import { KnowledgeModelSettingsForm } from "@/features/admin/knowledge-model-settings-form"
 import { MaintenanceSettingsForm } from "@/features/admin/maintenance-settings-form"
 import { SystemUpdateSettings } from "@/features/admin/system-update"
-import { TelemetrySettings } from "@/features/admin/telemetry"
 import { SystemDiskUsage } from "@/features/admin/system-disk-usage"
 import { hasCompleteDiskUsage } from "@/features/admin/system-disk-usage-state"
 import { formatResourceBytes } from "@/features/admin/resource-format"
@@ -254,7 +253,6 @@ const systemSettingsSections = [
   "channels",
   "concurrency",
   "maintenance",
-  "telemetry",
 ] as const
 type SystemSettingsSection = (typeof systemSettingsSections)[number]
 
@@ -3531,12 +3529,10 @@ function formatDuration(value: number, language: SupportedLanguage): string {
 
 function ProductSettingsPage() {
   const { t } = useTranslation()
-  const telemetry = useBootstrap().bootstrap?.telemetry_available
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedSection = searchParams.get("section")
   const activeSection: SystemSettingsSection =
-    isSystemSettingsSection(requestedSection) &&
-    (requestedSection !== "telemetry" || telemetry !== undefined)
+    isSystemSettingsSection(requestedSection)
       ? requestedSection
       : "product"
   const productQuery = useQuery({
@@ -3614,27 +3610,13 @@ function ProductSettingsPage() {
           <TabsTrigger value="maintenance">
             {t("admin.settingsTabs.maintenance")}
           </TabsTrigger>
-          {telemetry !== undefined && (
-            <TabsTrigger value="telemetry">{t("telemetry.title")}</TabsTrigger>
-          )}
         </TabsList>
 
-        {telemetry !== undefined && (
-          <TabsContent value="telemetry" className="min-w-0">
-            {telemetry ? (
-              <TelemetrySettings />
-            ) : (
-              <StatusBanner>{t("telemetry.status.disabled")}</StatusBanner>
-            )}
-          </TabsContent>
-        )}
-
-        {activeSection !== "telemetry" &&
-          (productQuery.isLoading ||
-            authenticationQuery.isLoading ||
-            registrationQuery.isLoading ||
-            executionConcurrencyQuery.isLoading) && <LoadingState />}
-        {activeSection !== "telemetry" && error && (
+        {(productQuery.isLoading ||
+          authenticationQuery.isLoading ||
+          registrationQuery.isLoading ||
+          executionConcurrencyQuery.isLoading) && <LoadingState />}
+        {error && (
           <ErrorState
             message={getErrorMessage(error, t)}
             onRetry={() => {

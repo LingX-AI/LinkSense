@@ -7,7 +7,6 @@ import {
   type User,
 } from "../../generated/prisma/client.js"
 import { sanitizeAuditMetadata } from "../audit/service.js"
-import type { TelemetryService } from "../telemetry/service.js"
 import { readSelfRegistrationPolicy } from "./registration-policy.js"
 
 import type {
@@ -36,7 +35,6 @@ type DatabaseClient = PrismaClient | Prisma.TransactionClient
 export class PrismaAuthRepository implements AuthPersistence {
   constructor(
     private readonly prisma: PrismaClient,
-    private readonly telemetry?: Pick<TelemetryService, "initialDecision">,
   ) {}
 
   async isSystemInitialized(): Promise<boolean> {
@@ -109,8 +107,6 @@ export class PrismaAuthRepository implements AuthPersistence {
         },
       })
       const settingsJson = mergeSettings(settings?.settingsJson, {
-        community_statistics: input.telemetryOptIn && this.telemetry
-          ? await this.telemetry.initialDecision() : false,
         system_initialized: true,
         initialized_at: input.now.toISOString(),
         // Fresh installations default to the durable Codex harness and still
@@ -143,7 +139,6 @@ export class PrismaAuthRepository implements AuthPersistence {
         targetId: user.id,
         metadata: {
           role: "admin", initialized_at: input.now.toISOString(),
-          community_statistics_opt_in: typeof settingsJson.community_statistics === "string",
         },
         ipAddress: input.audit.ipAddress ?? null,
         userAgent: input.audit.userAgent ?? null,

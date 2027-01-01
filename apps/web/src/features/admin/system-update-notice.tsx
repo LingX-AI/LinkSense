@@ -10,7 +10,6 @@ import { SystemNoticeDialogContent } from "@/components/shell/system-notice-dial
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose } from "@/components/ui/dialog"
 import { useSystemUpdateStatus } from "@/features/admin/system-update-query"
-import { TelemetryInvitation } from "@/features/admin/telemetry"
 import { agentIdentity } from "@/lib/agent-identity"
 import { cn } from "@/lib/utils"
 import { AgentUpgradeArtwork } from "./agent-upgrade-artwork"
@@ -53,13 +52,7 @@ export function SystemUpdateNotice() {
       : null
   const updateKey = `${UPDATE_NOTICE_STORAGE_PREFIX}${user.id}.${version}`
   if (!inherited && (!version || isStoredNoticeDismissed(updateKey))) {
-    return bootstrap?.initialized &&
-      bootstrap.telemetry_available === true &&
-      !bootstrap.initial_setup_required &&
-      !query.isPending &&
-      !dismissedKey ? (
-      <TelemetryInvitation key={user.id} />
-    ) : null
+    return null
   }
 
   const notice = inherited

@@ -184,6 +184,7 @@ export interface ScreenCopy {
   checking: string
   operationFailed: string
   operationComplete: string
+  updateChecksUnsupported: string
   diagnosticsSaved: string
   welcome: string
   operations: string
@@ -261,6 +262,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
       ready: "运行正常", running: "运行中，未就绪", starting: "正在启动", stopped: "已停止", retained: "数据已保留",
       legacy: "旧版安装", "legacy-pending": "操作未完成", pending: "操作未完成", unknown: "无法确认服务状态" },
     updateFailed: "检查更新失败 · 检查网络，按 R 重试", current: "未发现新版本", checking: "正在检查更新", operationFailed: "操作失败", operationComplete: "操作完成",
+    updateChecksUnsupported: "此版本不支持关闭更新检查，设置未生效。",
     diagnosticsSaved: "诊断包已保存",
     welcome: "欢迎使用 LinkSense", operations: "常用操作", tools: "工具", host: "主机状态", notInstalled: "尚未安装", latest: "最新版本",
     installed: "已安装", pending: "安装未完成", installedVersion: "已安装版本",
@@ -313,6 +315,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
       ready: "Running · healthy", running: "Running · not ready", starting: "Starting", stopped: "Stopped", retained: "Data retained",
       legacy: "Legacy installation", "legacy-pending": "Operation pending", pending: "Operation pending", unknown: "Service state unknown" },
     updateFailed: "Update check failed · R to retry", current: "No newer release", checking: "Checking for updates", operationFailed: "Operation failed", operationComplete: "Operation complete",
+    updateChecksUnsupported: "This release cannot disable update checks.",
     diagnosticsSaved: "Diagnostics archive saved",
     welcome: "Welcome to LinkSense", operations: "Operations", tools: "Tools", host: "Host status", notInstalled: "Not installed", latest: "Latest release",
     installed: "Installed", pending: "Setup pending", installedVersion: "Installed version",
@@ -365,6 +368,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
       ready: "En ejecución · listo", running: "En ejecución · no disponible", starting: "Iniciando", stopped: "Detenido", retained: "Datos conservados",
       legacy: "Versión anterior", "legacy-pending": "Operación pendiente", pending: "Operación pendiente", unknown: "Estado desconocido" },
     updateFailed: "Error al buscar versiones · R para reintentar", current: "Sin nuevas versiones", checking: "Buscando actualizaciones", operationFailed: "Error en la operación", operationComplete: "Operación completada",
+    updateChecksUnsupported: "Esta versión no permite desactivar la búsqueda de actualizaciones.",
     diagnosticsSaved: "Archivo de diagnóstico guardado",
     welcome: "Bienvenido a LinkSense", operations: "Operaciones", tools: "Herramientas", host: "Estado del equipo", notInstalled: "No instalado", latest: "Última versión",
     installed: "Instalado", pending: "Instalación pendiente", installedVersion: "Versión instalada",
@@ -417,6 +421,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
       ready: "Em execução · pronto", running: "Em execução · indisponível", starting: "Iniciando", stopped: "Parado", retained: "Dados mantidos",
       legacy: "Instalação antiga", "legacy-pending": "Operação pendente", pending: "Operação pendente", unknown: "Estado desconhecido" },
     updateFailed: "Falha na consulta · R para tentar de novo", current: "Sem novas versões", checking: "Buscando atualizações", operationFailed: "Falha na operação", operationComplete: "Operação concluída",
+    updateChecksUnsupported: "Esta versão não permite desativar a busca por atualizações.",
     diagnosticsSaved: "Pacote de diagnóstico salvo",
     welcome: "Bem-vindo ao LinkSense", operations: "Operações", tools: "Ferramentas", host: "Status do host", notInstalled: "Não instalado", latest: "Versão mais recente",
     installed: "Instalado", pending: "Instalação pendente", installedVersion: "Versão instalada",
@@ -469,6 +474,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
       ready: "En marche · prêt", running: "En marche · indisponible", starting: "Démarrage", stopped: "À l’arrêt", retained: "Données conservées",
       legacy: "Ancienne installation", "legacy-pending": "Opération en attente", pending: "Opération en attente", unknown: "État inconnu" },
     updateFailed: "Échec de la recherche · R pour réessayer", current: "Aucune nouvelle version", checking: "Recherche de mises à jour", operationFailed: "Échec de l’opération", operationComplete: "Opération terminée",
+    updateChecksUnsupported: "Cette version ne permet pas de désactiver la recherche de mises à jour.",
     diagnosticsSaved: "Archive de diagnostic enregistrée",
     welcome: "Bienvenue dans LinkSense", operations: "Opérations", tools: "Outils", host: "État de l’hôte", notInstalled: "Non installé", latest: "Dernière version",
     installed: "Installé", pending: "Installation en attente", installedVersion: "Version installée",
@@ -521,6 +527,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
       ready: "稼働中 · 正常", running: "稼働中 · 未準備", starting: "起動中", stopped: "停止中", retained: "データ保持",
       legacy: "旧バージョン", "legacy-pending": "操作が未完了", pending: "操作が未完了", unknown: "状態不明" },
     updateFailed: "更新の確認に失敗 · R で再試行", current: "新しいバージョンなし", checking: "更新を確認中", operationFailed: "操作に失敗しました", operationComplete: "操作完了",
+    updateChecksUnsupported: "このバージョンでは更新チェックを無効にできません。",
     diagnosticsSaved: "診断アーカイブを保存しました",
     welcome: "LinkSense へようこそ", operations: "操作", tools: "ツール", host: "ホストの状態", notInstalled: "未インストール", latest: "最新リリース",
     installed: "インストール済み", pending: "インストール保留中", installedVersion: "インストール済みのバージョン",

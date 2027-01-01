@@ -631,37 +631,59 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
-  for (const legacy of [false, true]) {
-    cliTest(`telemetry volume ownership and purge after ${legacy ? "an old CLI upgrade" : "a new installation"}`, async () => {
-      const fixture = await createFixture({ edition: "core" })
+  cliTest("historical telemetry volumes are ignored at runtime and removed by a verified purge", async () => {
+    const fixture = await createFixture({ edition: "core" })
+    try {
+      const install = fixture.installDir
+      const state = path.join(install, "install-state.env")
+      const owner = createHash("sha256").update(`${install}\n2026-12-04T00:00:00Z\n`).digest("hex")
+      await appendFile(path.join(install, ".env"), `LINKSENSE_TELEMETRY_OWNER=${owner}\nLINKSENSE_TELEMETRY_DISABLED=true\n`)
+      await writeFile(state, (await readFile(state, "utf8")).replace(/^(STATE_DATA_VOLUMES=.+)$/mu, "$1,linksense-telemetry"))
+      const options = { input: "purge\n", environment: { MOCK_TELEMETRY_OWNER: owner } }
+
+      const original = await readFile(state, "utf8")
+      for (const command of ["start", "restart"]) {
+        const result = await runCli(fixture, [command], options)
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(await readFile(state, "utf8"), original)
+      }
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /linksense-telemetry/u)
+      const kept = await runCli(fixture, ["uninstall"], options)
+      assert.equal(kept.status, 0, kept.stderr)
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm/u)
+      const result = await runCli(fixture, ["uninstall", "--purge"], options)
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(await readFile(fixture.dockerLog, "utf8"), /volume rm linksense-telemetry/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("purge keeps unrecorded or unverified telemetry volumes without blocking data cleanup", async () => {
+    for (const scenario of ["unrecorded", "legacy", "foreign", "missing"]) {
+      const fixture = await createFixture({ edition: "full" })
       try {
-        const install = fixture.installDir
-        const state = path.join(install, "install-state.env")
-        const owner = legacy ? "legacy" : createHash("sha256").update(`${install}\n2026-12-04T00:00:00Z\n`).digest("hex")
-        await appendFile(path.join(install, "compose.common.yml"), "volumes:\n  telemetry-data:\n    name: linksense-telemetry\n")
-        if (!legacy) {
-          await appendFile(path.join(install, ".env"), `LINKSENSE_TELEMETRY_OWNER=${owner}\nLINKSENSE_TELEMETRY_DISABLED=true\n`)
+        const state = path.join(fixture.installDir, "install-state.env")
+        const owner = createHash("sha256").update(`${fixture.installDir}\n2026-12-04T00:00:00Z\n`).digest("hex")
+        if (scenario !== "unrecorded") {
           await writeFile(state, (await readFile(state, "utf8")).replace(/^(STATE_DATA_VOLUMES=.+)$/mu, "$1,linksense-telemetry"))
         }
-        const options = { input: "purge\n", environment: { MOCK_TELEMETRY_OWNER: owner } }
-        const foreign = { ...options, environment: { MOCK_TELEMETRY_OWNER: "foreign" } }
-        assert.notEqual((await runCli(fixture, ["start"], foreign)).status, 0)
-        assert.notEqual((await runCli(fixture, ["uninstall", "--purge"], foreign)).status, 0)
-        assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm|up -d|down --remove-orphans/u)
-        const missing = await runCli(fixture, ["start"], { environment: { MOCK_MISSING_VOLUME: "linksense-telemetry" } })
-        assert.equal(missing.status, 0, missing.stderr)
-        assert.match(await readFile(fixture.dockerLog, "utf8"), /up -d --remove-orphans/u)
-        const kept = await runCli(fixture, ["uninstall"], options)
-        assert.equal(kept.status, 0, kept.stderr)
-        assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /volume rm/u)
-        const result = await runCli(fixture, ["uninstall", "--purge"], options)
-        assert.equal(result.status, 0, result.stderr)
-        assert.match(await readFile(fixture.dockerLog, "utf8"), /volume rm linksense-telemetry/u)
+        const result = await runCli(fixture, ["uninstall", "--purge"], {
+          input: "purge\n",
+          environment: {
+            MOCK_TELEMETRY_OWNER: scenario === "unrecorded" ? owner : scenario,
+            MOCK_MISSING_VOLUME: scenario === "missing" ? "linksense-telemetry" : "",
+          },
+        })
+        assert.equal(result.status, 0, scenario + result.stderr)
+        const log = await readFile(fixture.dockerLog, "utf8")
+        assert.match(log, /volume rm linksense-backups/u)
+        assert.doesNotMatch(log, /volume rm linksense-telemetry/u)
       } finally {
         await fixture.cleanup()
       }
-    })
-  }
+    }
+  })
 
   cliTest("uninstall keeps data by default and requires purge confirmation", async () => {
     const kept = await createFixture()
@@ -3008,7 +3030,8 @@ exec /usr/bin/sed "$@"
         assert.doesNotMatch(sudoLog, /(?:^|\s)-E(?:\s|$)/u)
         assert.doesNotMatch(sudoLog, /private-proxy-value/u)
         assert.match(sudoLog, /LINKSENSE_INSTALL_DIR=/u)
-        assert.match(sudoLog, /LINKSENSE_TELEMETRY_DISABLED=true/u)
+        assert.doesNotMatch(sudoLog, /LINKSENSE_TELEMETRY/u)
+        assert.doesNotMatch(sudoLog, /LINKSENSE_UPDATE_CHECK_DISABLED=\s/u)
         assert.match(
           sudoLog,
           /LINKSENSE_RELEASE_BASE_URL=https:\/\/downloads\.example\/linksense-v0\.3\.0/u,

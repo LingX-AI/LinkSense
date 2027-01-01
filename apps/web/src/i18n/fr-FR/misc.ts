@@ -376,28 +376,33 @@ export const miscResources = {
       update_available: "Mise à jour disponible",
       up_to_date: "À jour",
       check_failed: "Échec de la vérification",
+      disabled: "La vérification automatique est désactivée",
+      unavailable: "La vérification des mises à jour n’est pas disponible dans cet environnement",
     },
     overview: {
       title: "État de la version",
       description:
-        "Vérification automatique des versions officielles LinkSense sur GitHub.",
+        "Vérification automatique des versions officielles de LinkSense.",
     },
     currentVersion: "Version actuelle",
     latestVersion: "Dernière version",
     checkedAt: "Dernière vérification",
     publishedAt: "Publication",
     checkNow: "Vérifier maintenant",
+    autoCheck: "Rechercher automatiquement les mises à jour",
+    settingsUpdateFailed:
+      "Impossible de modifier la vérification automatique",
     openRelease: "Voir la version sur GitHub",
     releaseNotes: "Notes de version",
     refreshFailed: "Impossible de relancer la vérification des mises à jour",
     checkFailed: {
       title: "Dernière version temporairement indisponible",
-      GITHUB_UNAVAILABLE:
-        "Le serveur n’a pas pu joindre GitHub. Vérifiez son accès réseau et réessayez.",
-      GITHUB_RATE_LIMITED:
-        "GitHub a temporairement limité les vérifications. Réessayez plus tard.",
-      GITHUB_RESPONSE_INVALID:
-        "GitHub a renvoyé des informations de version que LinkSense n’a pas reconnues. Réessayez plus tard.",
+      UPDATE_SERVICE_UNAVAILABLE:
+        "Le serveur n’a pas pu joindre le service de mise à jour. Vérifiez son accès réseau et réessayez.",
+      UPDATE_SERVICE_RATE_LIMITED:
+        "Le service de mise à jour a temporairement limité les vérifications. Réessayez plus tard.",
+      UPDATE_RESPONSE_INVALID:
+        "Le service de mise à jour a renvoyé des informations que LinkSense n’a pas reconnues. Réessayez plus tard.",
     },
     tutorial: {
       title: "Guide de mise à jour",

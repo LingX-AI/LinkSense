@@ -14,174 +14,235 @@ class MemoryUpdateCache {
   }
 }
 
+const instanceId = "c5a38276-8ade-4ead-bb42-f3262f73dc89"
 const release = {
-  tag_name: "v0.2.0",
+  version: "v0.2.0",
   name: "LinkSense v0.2.0",
-  body: "Administrator update notifications.",
-  draft: false,
-  prerelease: false,
   published_at: "2026-09-01T08:00:00.000Z",
-  html_url: "https://github.com/LingX-AI/linksense/releases/tag/v0.2.0",
+  url: "https://github.com/LingX-AI/linksense/releases/tag/v0.2.0",
+  release_notes: "Administrator update notifications.",
 }
 
-function githubResponse(
-  body: unknown,
-  init: ResponseInit = { status: 200 },
+function updateResponse(body: unknown = release) {
+  return Response.json(body)
+}
+
+function checker(
+  fetch: typeof globalThis.fetch,
+  cache = new MemoryUpdateCache(),
+  overrides: Partial<{
+    enabled: boolean
+    edition: "core" | "full"
+    os: "linux" | "macos" | "unknown"
+    arch: "amd64" | "arm64" | "unknown"
+    instanceId: (manual: boolean) => Promise<string | null>
+    now: () => Date
+  }> = {},
 ) {
-  return new Response(JSON.stringify(body), {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      etag: '"release-v0.2.0"',
-      ...init.headers,
-    },
+  return new SystemUpdateChecker("v0.1.1", cache, {
+    enabled: true,
+    instanceId: async () => instanceId,
+    edition: "core",
+    os: "linux",
+    arch: "amd64",
+    fetch,
+    now: () => new Date("2026-09-01T09:00:00.000Z"),
+    ...overrides,
   })
 }
 
 describe("SystemUpdateChecker", () => {
-  it("reports a newer stable GitHub release", async () => {
-    const fetch = vi.fn().mockResolvedValue(githubResponse(release))
-    const checker = new SystemUpdateChecker("v0.1.1", new MemoryUpdateCache(), {
-      fetch,
-      now: () => new Date("2026-09-01T09:00:00.000Z"),
-    })
+  it("reports a newer release from the update service", async () => {
+    const fetch = vi.fn().mockResolvedValue(updateResponse())
+    const status = await checker(fetch).getStatus()
 
-    await expect(checker.getStatus()).resolves.toEqual({
+    expect(status).toEqual({
       status: "update_available",
       current_version: "v0.1.1",
-      latest_release: {
-        version: "v0.2.0",
-        name: "LinkSense v0.2.0",
-        published_at: "2026-09-01T08:00:00.000Z",
-        url: "https://github.com/LingX-AI/linksense/releases/tag/v0.2.0",
-        release_notes: "Administrator update notifications.",
-      },
+      latest_release: release,
       checked_at: "2026-09-01T09:00:00.000Z",
       error_code: null,
+      auto_check: true,
     })
     expect(fetch).toHaveBeenCalledWith(
-      "https://api.github.com/repos/LingX-AI/linksense/releases/latest",
-      expect.objectContaining({ method: "GET", redirect: "error" }),
+      "https://linksense.org/api/update/check/",
+      expect.objectContaining({
+        method: "POST",
+        redirect: "error",
+        credentials: "omit",
+      }),
     )
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      id: instanceId,
+      version: "v0.1.1",
+      edition: "core",
+      os: "linux",
+      arch: "amd64",
+    })
+  })
+
+  it("allows the service to finish its upstream timeout and cache fallback", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    try {
+      const fetch = vi.fn().mockResolvedValue(updateResponse())
+      await checker(fetch).getStatus()
+      expect(timeout).toHaveBeenCalledWith(9_000)
+      expect(fetch.mock.calls[0]?.[1].signal).toBe(timeout.mock.results[0]?.value)
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it("reports up to date when the latest release is not newer", async () => {
     const fetch = vi.fn().mockResolvedValue(
-      githubResponse({
-        ...release,
-        tag_name: "v0.1.1",
-        name: "LinkSense v0.1.1",
-        html_url:
-          "https://github.com/LingX-AI/linksense/releases/tag/v0.1.1",
-      }),
+      updateResponse({ ...release, version: "v0.1.1" }),
     )
-    const checker = new SystemUpdateChecker("v0.1.1", new MemoryUpdateCache(), {
-      fetch,
-      now: () => new Date("2026-09-01T09:00:00.000Z"),
-    })
-
-    await expect(checker.getStatus()).resolves.toMatchObject({
+    await expect(checker(fetch).getStatus()).resolves.toMatchObject({
       status: "up_to_date",
       current_version: "v0.1.1",
       latest_release: { version: "v0.1.1" },
       error_code: null,
+      auto_check: true,
     })
   })
 
   it("reuses the shared cache until the automatic check interval expires", async () => {
     const cache = new MemoryUpdateCache()
-    const fetch = vi.fn().mockResolvedValue(githubResponse(release))
-    const checker = new SystemUpdateChecker("v0.1.1", cache, {
-      fetch,
-      now: () => new Date("2026-09-01T09:00:00.000Z"),
-    })
+    const fetch = vi.fn().mockResolvedValue(updateResponse())
+    const service = checker(fetch, cache)
 
-    await checker.getStatus()
-    await checker.getStatus()
+    await service.getStatus()
+    await service.getStatus()
 
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it("uses the cached release when GitHub returns not modified", async () => {
-    const cache = new MemoryUpdateCache()
-    const initial = new SystemUpdateChecker("v0.1.1", cache, {
-      fetch: vi.fn().mockResolvedValue(githubResponse(release)),
-      now: () => new Date("2026-09-01T09:00:00.000Z"),
-    })
-    await initial.getStatus()
-    const fetch = vi.fn().mockResolvedValue(
-      new Response(null, {
-        status: 304,
-        headers: { etag: '"release-v0.2.0"' },
-      }),
-    )
-    const checker = new SystemUpdateChecker("v0.1.1", cache, {
-      fetch,
-      now: () => new Date("2026-09-01T16:00:00.000Z"),
-    })
-
-    await expect(checker.getStatus()).resolves.toMatchObject({
-      status: "update_available",
-      checked_at: "2026-09-01T16:00:00.000Z",
-    })
-    expect(fetch).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          "If-None-Match": '"release-v0.2.0"',
-        }),
-      }),
-    )
-  })
-
   it("forces a fresh check when an administrator requests one", async () => {
     const cache = new MemoryUpdateCache()
-    const fetch = vi.fn().mockResolvedValue(githubResponse(release))
-    const checker = new SystemUpdateChecker("v0.1.1", cache, { fetch })
+    const fetch = vi.fn().mockResolvedValue(updateResponse())
+    const service = checker(fetch, cache)
 
-    await checker.getStatus()
-    await checker.getStatus(true)
+    await service.getStatus()
+    await service.getStatus(true)
 
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
-  it("returns a stable failure without exposing GitHub response content", async () => {
-    const fetch = vi.fn().mockResolvedValue(
-      new Response("private diagnostic", {
-        status: 403,
-        headers: { "x-ratelimit-remaining": "0" },
-      }),
-    )
-    const checker = new SystemUpdateChecker("v0.1.1", new MemoryUpdateCache(), {
-      fetch,
-      now: () => new Date("2026-09-01T09:00:00.000Z"),
-    })
+  it("makes no request when automatic checks are disabled", async () => {
+    const fetch = vi.fn()
+    const status = await checker(fetch).getStatus(false, false)
 
-    await expect(checker.getStatus()).resolves.toEqual({
-      status: "check_failed",
+    expect(status).toEqual({
+      status: "disabled",
       current_version: "v0.1.1",
       latest_release: null,
-      checked_at: "2026-09-01T09:00:00.000Z",
-      error_code: "GITHUB_RATE_LIMITED",
+      checked_at: null,
+      error_code: null,
+      auto_check: false,
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("allows an explicit check while automatic checks are disabled", async () => {
+    const fetch = vi.fn().mockResolvedValue(updateResponse())
+    await expect(checker(fetch).getStatus(true, false)).resolves.toMatchObject({
+      status: "update_available",
+      auto_check: false,
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("makes no requests at all when update checks are disabled for non-production environments", async () => {
+    const fetch = vi.fn()
+    const service = checker(fetch, new MemoryUpdateCache(), { enabled: false })
+
+    await expect(service.getStatus()).resolves.toMatchObject({
+      status: "unavailable",
+      auto_check: true,
+    })
+    await expect(service.getStatus(true, false)).resolves.toMatchObject({
+      status: "unavailable",
+      auto_check: false,
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("keeps the current auto_check flag when joining an in-flight check", async () => {
+    let resolveResponse!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      resolveResponse = resolve
+    })
+    const fetch = vi.fn().mockReturnValue(pending)
+    const service = checker(fetch)
+
+    const first = service.getStatus()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    const second = service.getStatus(true, false)
+    resolveResponse(updateResponse())
+
+    await expect(first).resolves.toMatchObject({ auto_check: true })
+    await expect(second).resolves.toMatchObject({ auto_check: false })
+  })
+
+  it("still runs a manual check when the automatic check it joined was cancelled", async () => {
+    let cancel!: (id: null) => void
+    const pending = new Promise<null>((resolve) => { cancel = resolve })
+    const fetch = vi.fn().mockResolvedValue(updateResponse())
+    const resolveId = vi.fn(async (manual: boolean) => manual ? instanceId : pending)
+    const service = checker(fetch, new MemoryUpdateCache(), { instanceId: resolveId })
+    const automatic = service.getStatus()
+    await vi.waitFor(() => expect(resolveId).toHaveBeenCalledOnce())
+    const manual = service.getStatus(true, false)
+    const second = service.getStatus(true, false)
+    cancel(null)
+    await expect(automatic).resolves.toMatchObject({ status: "disabled", auto_check: false })
+    await expect(manual).resolves.toMatchObject({ status: "update_available", auto_check: false })
+    await expect(second).resolves.toMatchObject({ status: "update_available", auto_check: false })
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it("rejects oversized responses from the update service", async () => {
+    const oversized = "x".repeat(1_000_001)
+    const response = new Response(oversized, {
+      headers: { "content-type": "application/json" },
+    })
+    await expect(
+      checker(vi.fn().mockResolvedValue(response)).getStatus(),
+    ).resolves.toMatchObject({
+      status: "check_failed",
+      error_code: "UPDATE_RESPONSE_INVALID",
     })
   })
 
-  it("rejects unexpected release tags and external release URLs", async () => {
-    const fetch = vi.fn().mockResolvedValue(
-      githubResponse({
-        ...release,
-        tag_name: "latest",
-        html_url: "https://example.test/releases/latest",
-      }),
-    )
-    const checker = new SystemUpdateChecker("v0.1.1", new MemoryUpdateCache(), {
-      fetch,
-      now: () => new Date("2026-09-01T09:00:00.000Z"),
+  it("returns stable failures without exposing service response content", async () => {
+    const unavailable = await checker(
+      vi.fn().mockResolvedValue(
+        new Response("private diagnostic", { status: 503 }),
+      ),
+    ).getStatus()
+    expect(unavailable).toMatchObject({
+      status: "check_failed",
+      error_code: "UPDATE_SERVICE_UNAVAILABLE",
     })
 
-    await expect(checker.getStatus()).resolves.toMatchObject({
+    const limited = await checker(
+      vi.fn().mockResolvedValue(
+        new Response("private diagnostic", { status: 429 }),
+      ),
+    ).getStatus()
+    expect(limited).toMatchObject({
       status: "check_failed",
-      error_code: "GITHUB_RESPONSE_INVALID",
+      error_code: "UPDATE_SERVICE_RATE_LIMITED",
+    })
+  })
+
+  it("rejects unexpected release information", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      updateResponse({ ...release, url: "https://example.test/release" }),
+    )
+    await expect(checker(fetch).getStatus()).resolves.toMatchObject({
+      status: "check_failed",
+      error_code: "UPDATE_RESPONSE_INVALID",
     })
   })
 })

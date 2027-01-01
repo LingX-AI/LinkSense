@@ -62,7 +62,6 @@ export type RefreshRotationResult =
   | { status: "invalid" | "reused" }
 
 export type InitializeAdminInput = {
-  telemetryOptIn?: boolean
   id: string
   email: string
   name: string

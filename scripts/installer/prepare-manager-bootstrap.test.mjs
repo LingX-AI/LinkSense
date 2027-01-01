@@ -81,7 +81,7 @@ function launcher(dir, root) {
   stub("uname", 'case "$1" in -m) echo "$CPU";; -s) echo "$OS";; esac\n')
   stub("id", '[ "$1" = -u ] && echo "$USER_ID"\n')
   stub("sudo", `echo elevated
-[ "$#" = 2 ] && [ "$1" = --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,LINKSENSE_MANAGER_LOCALE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS,LINKSENSE_TELEMETRY_DISABLED ] || exit 8
+[ "$#" = 2 ] && [ "$1" = --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy,LINKSENSE_INSTALL_DIR,LINKSENSE_CLI_LANGUAGE,LINKSENSE_MANAGER_LOCALE,NO_COLOR,LINKSENSE_IMAGE_MIRROR,LINKSENSE_HUGGINGFACE_MIRRORS,LINKSENSE_UPDATE_CHECK_DISABLED ] || exit 8
 printf '%s' "$LINKSENSE_MANAGER_LOCALE" > "$ROOT/sudo-locale"
 if [ -n "\${LINKSENSE_INSTALL_DIR:-}" ]; then
   printf '%s\\n' "$LINKSENSE_INSTALL_DIR" "$LINKSENSE_CLI_LANGUAGE" "$NO_COLOR" "$LINKSENSE_IMAGE_MIRROR" "$LINKSENSE_HUGGINGFACE_MIRRORS" > "$ROOT/sudo-settings"

@@ -1,5 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { systemUpdateStatusSchema } from "@linksense/shared"
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query"
+import {
+  systemUpdateSettingsSchema,
+  systemUpdateStatusSchema,
+} from "@linksense/shared"
 import {
   CircleAlertIcon,
   ExternalLinkIcon,
@@ -29,7 +32,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { normalizeLanguage } from "@/i18n"
 import { formatDateTime } from "@/i18n/date"
 import { useAgentRuntimeStatus } from "@/features/admin/agent-runtime"
@@ -44,14 +49,33 @@ export function SystemUpdateSettings() {
   const queryClient = useQueryClient()
   const query = useSystemUpdateStatus()
   const runtime = useAgentRuntimeStatus(query.isEnabled)
+  const busy = useIsMutating({ mutationKey: systemUpdateQueryKey }) > 0
   const refresh = useMutation({
+    mutationKey: systemUpdateQueryKey,
     mutationFn: () =>
       apiRequest("/admin/system-update/check", {
         method: "POST",
         schema: systemUpdateStatusSchema,
       }),
-    onSuccess: (status) => {
+    onSuccess: async (status) => {
+      await queryClient.cancelQueries({
+        queryKey: systemUpdateQueryKey,
+        exact: true,
+      })
       queryClient.setQueryData(systemUpdateQueryKey, status)
+    },
+  })
+  const updateSettings = useMutation({
+    mutationKey: systemUpdateQueryKey,
+    mutationFn: (auto_check: boolean) =>
+      apiRequest("/admin/system-update", {
+        method: "PATCH",
+        body: { auto_check },
+        schema: systemUpdateSettingsSchema,
+      }),
+    onSuccess: () => {
+      refresh.reset()
+      return queryClient.invalidateQueries({ queryKey: systemUpdateQueryKey })
     },
   })
 
@@ -66,7 +90,7 @@ export function SystemUpdateSettings() {
   }
   if (!query.data) return null
 
-  const status = refresh.data ?? query.data
+  const status = query.data
   const release = status.latest_release
   const statusLabel = t(`systemUpdate.status.${status.status}`)
   return (
@@ -77,6 +101,15 @@ export function SystemUpdateSettings() {
           <AlertTitle>{t("systemUpdate.refreshFailed")}</AlertTitle>
           <AlertDescription>
             {getErrorMessage(refresh.error, t)}
+          </AlertDescription>
+        </Alert>
+      )}
+      {updateSettings.error && (
+        <Alert variant="destructive" appearance="soft">
+          <CircleAlertIcon aria-hidden="true" />
+          <AlertTitle>{t("systemUpdate.settingsUpdateFailed")}</AlertTitle>
+          <AlertDescription>
+            {getErrorMessage(updateSettings.error, t)}
           </AlertDescription>
         </Alert>
       )}
@@ -93,7 +126,7 @@ export function SystemUpdateSettings() {
       <Card>
         <CardHeader>
           <CardTitle>{t("systemUpdate.overview.title")}</CardTitle>
-          <CardDescription>
+          <CardDescription id="system-update-description">
             {t("systemUpdate.overview.description")}
           </CardDescription>
           <CardAction>
@@ -118,7 +151,11 @@ export function SystemUpdateSettings() {
             />
             <VersionDetail
               label={t("systemUpdate.checkedAt")}
-              value={formatDateTime(status.checked_at, language)}
+              value={
+                status.checked_at
+                  ? formatDateTime(status.checked_at, language)
+                  : "—"
+              }
             />
             {release && (
               <VersionDetail
@@ -127,37 +164,60 @@ export function SystemUpdateSettings() {
               />
             )}
           </dl>
-        </CardContent>
-        <CardFooter className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={refresh.isPending}
-            onClick={() => refresh.mutate()}
-          >
-            {refresh.isPending ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RefreshCwIcon data-icon="inline-start" />
-            )}
-            {t("systemUpdate.checkNow")}
-          </Button>
-          {release && (
-            <Button
-              variant="ghost"
-              render={
-                <a
-                  href={release.url}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                />
-              }
+          <div className="flex items-center justify-between gap-4 border-t pt-4">
+            <Label
+              htmlFor="system-update-auto-check"
+              className="font-medium"
             >
-              {t("systemUpdate.openRelease")}
-              <ExternalLinkIcon data-icon="inline-end" />
+              {t("systemUpdate.autoCheck")}
+            </Label>
+            <Switch
+              id="system-update-auto-check"
+              aria-describedby="system-update-description"
+              checked={
+                status.status === "unavailable" ? false : status.auto_check
+              }
+              disabled={busy || status.status === "unavailable"}
+              onCheckedChange={(checked) =>
+                updateSettings.mutate(checked)
+              }
+            />
+          </div>
+        </CardContent>
+        {status.status !== "unavailable" && (
+          <CardFooter className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              aria-describedby="system-update-description"
+              disabled={busy}
+              onClick={() => refresh.mutate()}
+            >
+              {refresh.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCwIcon data-icon="inline-start" />
+              )}
+              {t("systemUpdate.checkNow")}
             </Button>
-          )}
-        </CardFooter>
+            {release && (
+              <Button
+                variant="ghost"
+                nativeButton={false}
+                render={
+                  <a
+                    href={release.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  />
+                }
+              >
+                {t("systemUpdate.openRelease")}
+                <ExternalLinkIcon data-icon="inline-end" />
+              </Button>
+            )}
+          </CardFooter>
+        )}
       </Card>
 
       {runtime.data?.supported &&

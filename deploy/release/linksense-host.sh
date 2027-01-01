@@ -13,7 +13,7 @@ DOCKER_CLI=$SYSTEM_DOCKER_CLI
 COMPOSE_CLI=
 HOST_TRANSFER_ACTIVE_FILE=
 HOST_LOCK_HELD=false
-HOST_UPGRADE_CHECKPOINT_FIELDS='FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI BACKUP_SHA256 WORLD_BACKUP_SHA256 MIGRATION_STARTED STARTED_AT TELEMETRY_DISABLED'
+HOST_UPGRADE_CHECKPOINT_FIELDS='FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI BACKUP_SHA256 WORLD_BACKUP_SHA256 MIGRATION_STARTED STARTED_AT TELEMETRY_DISABLED UPDATE_CHECK_DISABLED'
 
 activate_release_services() {
   # Pulling images or draining work may take minutes. Check again before removing orphans.
@@ -123,6 +123,12 @@ host_text() {
     ja*|JA*) host_locale=ja-JP ;; *) host_locale=zh-CN ;;
   esac
   case "$host_key:$host_locale" in
+    update_checks_unsupported:zh-CN) host_message='目标版本不支持 LINKSENSE_UPDATE_CHECK_DISABLED，未保存该设置。' ;;
+    update_checks_unsupported:en-US) host_message='The target release does not support LINKSENSE_UPDATE_CHECK_DISABLED. The setting was not saved.' ;;
+    update_checks_unsupported:es-ES) host_message='La versión de destino no admite LINKSENSE_UPDATE_CHECK_DISABLED. No se guardó el ajuste.' ;;
+    update_checks_unsupported:pt-BR) host_message='A versão de destino não aceita LINKSENSE_UPDATE_CHECK_DISABLED. A configuração não foi salva.' ;;
+    update_checks_unsupported:fr-FR) host_message='La version cible ne prend pas en charge LINKSENSE_UPDATE_CHECK_DISABLED. Le paramètre n’a pas été enregistré.' ;;
+    update_checks_unsupported:ja-JP) host_message='対象バージョンは LINKSENSE_UPDATE_CHECK_DISABLED に対応していないため、設定を保存しませんでした。' ;;
     world_unavailable:zh-CN) host_message='Durable World 初始化失败。服务将继续启动，请查看 Runner 就绪状态。' ;;
     world_unavailable:en-US) host_message='Durable World initialization failed and World may be unavailable. Startup will continue. See Runner readiness.' ;;
     world_unavailable:es-ES) host_message='Falló la inicialización de Durable World. El inicio continuará. Consulte el estado del Runner.' ;;
@@ -567,6 +573,7 @@ host_event() {
   [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] || return 0
   case "$1:$#" in
     installed:1) ;;
+    warning:2) [ "$2" = update_checks_unsupported ] || return 0 ;;
     cleanup:4)
       case "$2$3$4" in ''|*[!0-9]*) return 0 ;; esac ;;
     stage:3|memory:3|startup:3|storage:3|images:3|port:2)
@@ -735,6 +742,7 @@ host_completed_checkpoint() {
       version=state["STATE_RELEASE_VERSION"]
       digest=state["STATE_MANIFEST_SHA256"]
       source=pending["UPGRADE_FROM_VERSION"]
+      if ("UPGRADE_UPDATE_CHECK_DISABLED" in pending && pending["UPGRADE_UPDATE_CHECK_DISABLED"] != "true") exit 1
       if ("UPGRADE_TELEMETRY_DISABLED" in pending && pending["UPGRADE_TELEMETRY_DISABLED"] != "true") exit 1
       backup=pending["UPGRADE_BACKUP_URI"]
       if ("UPGRADE_BACKUP_SHA256" in pending && (length(pending["UPGRADE_BACKUP_SHA256"]) != 64 ||
@@ -1742,14 +1750,6 @@ host_installation_id() {
   printf '%s\n' "$host_identity"
 }
 
-host_telemetry_os() {
-  case "${HOST_OS:-}" in
-    Linux) printf 'linux' ;;
-    Darwin) printf 'macos' ;;
-    *) printf 'unknown' ;;
-  esac
-}
-
 host_check_data_volume() {
   host_volume_role=${1#linksense-}
   case "$1" in
@@ -1764,10 +1764,7 @@ host_check_data_volume() {
   case "$host_volume_record" in "$1:local:null:"*|"$1:local:{}:"*) ;; *) return 1 ;; esac
   host_volume_labels=${host_volume_record#*:*:*:}
   if [ "$host_volume_role" = telemetry ]; then
-    # An upgrade run by the old installed CLI cannot supply an installation label.
-    if [ "$3" = true ]; then host_volume_owner=legacy
-    else host_volume_owner=$(host_installation_id "$2") || return 1
-    fi
+    host_volume_owner=$(host_installation_id "$2") || return 1
     [ "$host_volume_labels" = "linksense-production:critical:telemetry:$host_volume_owner:linksense:telemetry-data" ]
     return
   fi

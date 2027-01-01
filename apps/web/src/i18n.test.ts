@@ -6,6 +6,10 @@ import {
   localizedErrorMessage,
 } from "@linksense/shared"
 
+import {
+  auditActionOptions,
+  translateAuditValue,
+} from "@/features/admin/audit-i18n"
 import i18n, {
   getStoredLanguagePreference,
   resolveBrowserLanguage,
@@ -19,7 +23,6 @@ import { frFR } from "@/i18n/fr-FR"
 import { jaJP } from "@/i18n/ja-JP"
 import { ptBR } from "@/i18n/pt-BR"
 import { zhCN } from "@/i18n/zh-CN"
-import { telemetryMessages } from "@/features/admin/telemetry-messages"
 import { getPublicRuntimeMessage } from "@/lib/public-copy"
 
 function leafKeys(value: unknown, prefix = ""): string[] {
@@ -61,22 +64,23 @@ function interpolationTokens(value: string): string[] {
 
 describe("i18n resources", () => {
   it.each(supportedLanguages)(
-    "provides all telemetry choices and status messages with Chinese fallback in %s",
+    "provides complete system update settings and status messages in %s",
     (locale) => {
       const fallback = i18n.cloneInstance({ forkResourceStore: true })
       if (locale !== "zh-CN")
         fallback.removeResourceBundle(locale, "translation")
-      const chinese = telemetryMessages["zh-CN"]
-      expect(leafKeys(telemetryMessages[locale]).sort()).toEqual(
+      const chinese = zhCN.systemUpdate
+      expect(leafKeys(i18n.getResource(locale, "translation", "systemUpdate")).sort()).toEqual(
         leafKeys(chinese).sort()
       )
-      for (const [key, source] of leafEntries(chinese, "telemetry")) {
+      for (const [key, source] of leafEntries(chinese, "systemUpdate")) {
         const translation = i18n.getResource(locale, "translation", key)
         expect(translation, key).toBeTypeOf("string")
         expect(interpolationTokens(translation), key).toEqual(
           interpolationTokens(source)
         )
-        if (locale !== "zh-CN") expect(translation, key).not.toBe(source)
+        if (locale !== "zh-CN" && key !== "systemUpdate.tutorial.linux")
+          expect(translation, key).not.toBe(source)
         expect(fallback.t(key, { lng: locale })).toBe(source)
       }
     }
@@ -1401,6 +1405,20 @@ describe("i18n resources", () => {
       expect(fallback.t(key, { lng: locale })).toContain("应用与工具")
     }
   })
+
+  it.each(supportedLanguages)(
+    "keeps retired update actions readable only in historical rows in %s",
+    (locale) => {
+      const t = i18n.getFixedT(locale)
+      const codes = auditActionOptions(t).map(({ code }) => code)
+      const retired = "community_statistics_updated"
+      expect(codes).not.toContain(retired)
+      expect(codes).toContain("system_update_settings_updated")
+      expect(translateAuditValue(t, "actions", retired)).toBe(
+        i18n.getResource(locale, "translation", "auditValues.actions." + retired)
+      )
+    }
+  )
 
   it("uses audit log terminology in navigation and page titles", () => {
     expect(zhCN.nav.audit).toBe("审计日志")
