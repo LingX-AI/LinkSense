@@ -548,7 +548,7 @@ for (const action of ["upgrade", "convert"]) {
   test(`${action} rejects invalid checkpoint fields before reading a backup or stopping services`, t => {
     for (const checkpoint of [
       { UPGRADE_PENDING_EXISTED: "false" }, { UPGRADE_MIGRATION_STARTED: "maybe" },
-      { UPGRADE_STARTED_AT: "invalid" }, { UPGRADE_BACKUP_SHA256: "" },
+      { UPGRADE_STARTED_AT: "invalid" }, { UPGRADE_BACKUP_SHA256: "" }, { UPGRADE_UPDATE_CHECK_DISABLED: "false" },
     ]) {
       const result = maintenanceRun(t, { action, pending: true, checkpoint })
       assert.equal(result.status, 1, JSON.stringify(checkpoint) + result.stderr)

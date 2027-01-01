@@ -186,6 +186,40 @@ write_and_activate_runtime_env
   assert.equal(result.stdout, "warning update_checks_unsupported\n")
 })
 
+for (const action of ["install", "upgrade", "convert"]) {
+  test(`${action} resumes an explicit opt-out after checkpointing before the runtime rewrite`, t => {
+    const dir = directory(t)
+    const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+    const settings = {
+      ...fixture, INSTALL_DIR: dir, TMP_ROOT: dir, ACTION: action, EDITION: "core", LINKSENSE_PLATFORM: "linux-amd64",
+      RELEASE_VERSION: "v0.3.17", MANIFEST_SHA256: "a".repeat(64),
+      STATE_RELEASE_VERSION: action === "convert" ? "v0.3.17" : "v0.3.16",
+    }
+    const save = run(`
+${["write_pending_state", "write_upgrade_pending"].map(fn).join("\n")}
+UPGRADE_FROM_VERSION=$STATE_RELEASE_VERSION
+UPGRADE_STARTED_AT=2026-12-07T00:00:00Z
+UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/backup.dump
+UPGRADE_BACKUP_SHA256=$MANIFEST_SHA256
+if [ "$ACTION" = install ]; then write_pending_state; else write_upgrade_pending false; fi`, {
+      ...settings, REQUESTED_UPDATE_CHECK_DISABLED: "true",
+    })
+    assert.equal(save.status, 0, save.stderr)
+    mkdirSync(path.join(dir, "resources"))
+    writeFileSync(path.join(dir, "resources/compose.common.yml"), readFileSync(new URL("../../deploy/release/compose.common.yml", import.meta.url)))
+    writeFileSync(path.join(dir, ".env"), "LINKSENSE_UPDATE_CHECK_DISABLED=false\n")
+    const resume = run(`
+${["load_upgrade_checkpoint", "read_install_checkpoint", "load_strict_env", "require_loaded_keys", "write_runtime_env"].map(fn).join("\n")}
+fail() { exit 23; }
+verify_private_file() { :; }
+if [ "$ACTION" = install ]; then read_install_checkpoint; else load_upgrade_checkpoint "$EDITION"; fi
+load_strict_env "$INSTALL_DIR/.env" runtime
+write_runtime_env
+grep -Fxq LINKSENSE_UPDATE_CHECK_DISABLED=true "$INSTALL_DIR/.env"`, { ...settings, REQUESTED_UPDATE_CHECK_DISABLED: "false" })
+    assert.equal(resume.status, 0, resume.stderr)
+  })
+}
+
 test("an explicitly empty update check setting fails installer validation", () => {
   const result = spawnSync("/bin/sh", [path.join(import.meta.dirname, "../../deploy/release/linksense-installer.sh")], {
     encoding: "utf8", env: { ...process.env, LINKSENSE_INSTALL_ACTION: "invalid", LINKSENSE_UPDATE_CHECK_DISABLED: "" },
@@ -310,6 +344,7 @@ for (const [action, scenario] of [
   ["upgrade", "complete"],
   ["upgrade", "complete-with-backup-digest"],
   ["upgrade", "complete-with-world-backup"],
+  ["upgrade", "complete-with-disabled-checks"],
   ["upgrade", "unsafe"],
   ["upgrade", "interrupted"],
   ["convert", "complete"],
@@ -353,6 +388,7 @@ for (const [action, scenario] of [
       `UPGRADE_BACKUP_URI=${checkpointBackup}`,
       ...(scenario.startsWith("complete-with-") ? [`UPGRADE_BACKUP_SHA256=${digest}`] : []),
       ...(scenario === "complete-with-world-backup" ? [`UPGRADE_WORLD_BACKUP_SHA256=${digest}`] : []),
+      ...(scenario === "complete-with-disabled-checks" ? ["UPGRADE_UPDATE_CHECK_DISABLED=true"] : []),
       "UPGRADE_MIGRATION_STARTED=true",
       `UPGRADE_STARTED_AT=${interrupted ? completed : started}`,
       "",
@@ -380,6 +416,7 @@ for (const [action, scenario] of [
       `LINKSENSE_VERSION=${checkpointTarget}`,
       `LINKSENSE_BACKUP_VOLUME=${volumes}`,
       `POSTGRES_IMAGE=${installedPostgres}`,
+      ...(scenario === "complete-with-disabled-checks" ? ["LINKSENSE_UPDATE_CHECK_DISABLED=true"] : []),
       ...(scenario === "complete-with-world-backup" ? [
         "WORKFLOW_POSTGRES_URL=postgresql://world@world.invalid/world%5Ffixture",
         `WORKFLOW_POSTGRES_ENCRYPTION_KEYS=${JSON.stringify([{ id: "fixture", from: "2020-01-01T00:00:00Z", key: Buffer.alloc(32, 7).toString("base64") }])}`,

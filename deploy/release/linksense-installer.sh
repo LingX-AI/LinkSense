@@ -1019,6 +1019,12 @@ load_strict_env() {
       runtime:LINKSENSE_UPDATE_CHECK_DISABLED)
         case "$value" in true|false) ;; *) fail "Invalid value for $key." invalid_config "$config_reason" ;; esac
         ;;
+      state:STATE_UPDATE_CHECK_DISABLED|upgrade:UPGRADE_UPDATE_CHECK_DISABLED)
+        [ "$value" = true ] || fail "Invalid value for $key." invalid_config checkpoint
+        REQUESTED_UPDATE_CHECK_DISABLED=true
+        loaded_keys="$loaded_keys$key|"
+        continue
+        ;;
       state:STATE_TELEMETRY_DISABLED|upgrade:UPGRADE_TELEMETRY_DISABLED)
         continue
         ;;
@@ -2494,6 +2500,7 @@ write_upgrade_pending() {
       "UPGRADE_BACKUP_SHA256=$UPGRADE_BACKUP_SHA256" \
       "UPGRADE_MIGRATION_STARTED=$migration_started" \
       "UPGRADE_STARTED_AT=$UPGRADE_STARTED_AT"
+    if [ "${REQUESTED_UPDATE_CHECK_DISABLED:-}" = true ]; then printf '%s\n' 'UPGRADE_UPDATE_CHECK_DISABLED=true'; fi
     if [ "${UPGRADE_WORLD_BACKUP_SHA256+x}" = x ]; then
       printf 'UPGRADE_WORLD_BACKUP_SHA256=%s\n' "$UPGRADE_WORLD_BACKUP_SHA256"
     fi
@@ -2587,6 +2594,7 @@ write_pending_state() {
   pending_tmp=$INSTALL_DIR/install.pending.tmp.$$
   {
     printf '%s\n' 'STATE_COMMON_VOLUME_LABELS=1'
+    if [ "${REQUESTED_UPDATE_CHECK_DISABLED:-}" = true ]; then printf '%s\n' 'STATE_UPDATE_CHECK_DISABLED=true'; fi
     if [ "$EDITION" = full ]; then
       STATE_FULL_VOLUME_LABELS=1
       printf '%s\n' 'STATE_FULL_VOLUME_LABELS=1'
