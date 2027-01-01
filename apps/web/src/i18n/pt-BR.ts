@@ -4937,28 +4937,32 @@ export const ptBR = {
       update_available: "Atualização disponível",
       up_to_date: "Atualizado",
       check_failed: "A verificação falhou",
+      disabled: "A verificação automática está desativada",
+      unavailable: "A verificação de atualizações não está disponível neste ambiente",
     },
     overview: {
       title: "Status da versão",
       description:
-        "Verifique automaticamente as versões oficiais do LinkSense no GitHub.",
+        "Verifique automaticamente as versões oficiais do LinkSense.",
     },
     currentVersion: "Versão atual",
     latestVersion: "Versão mais recente",
     checkedAt: "Última verificação",
     publishedAt: "Publicado",
     checkNow: "Verificar agora",
+    autoCheck: "Verificar atualizações automaticamente",
+    settingsUpdateFailed: "Não foi possível alterar a verificação automática",
     openRelease: "Ver versão no GitHub",
     releaseNotes: "Notas da versão",
     refreshFailed: "Não foi possível verificar atualizações novamente",
     checkFailed: {
       title: "A versão mais recente está temporariamente indisponível",
-      GITHUB_UNAVAILABLE:
-        "O servidor não conseguiu acessar o GitHub. Verifique o acesso à rede e tente novamente.",
-      GITHUB_RATE_LIMITED:
-        "O GitHub limitou temporariamente as verificações de atualização. Tente novamente mais tarde.",
-      GITHUB_RESPONSE_INVALID:
-        "O GitHub retornou informações de versão que o LinkSense não reconheceu. Tente novamente mais tarde.",
+      UPDATE_SERVICE_UNAVAILABLE:
+        "O servidor não conseguiu acessar o serviço de atualizações. Verifique o acesso à rede e tente novamente.",
+      UPDATE_SERVICE_RATE_LIMITED:
+        "O serviço de atualizações limitou temporariamente as verificações. Tente novamente mais tarde.",
+      UPDATE_RESPONSE_INVALID:
+        "O serviço de atualizações retornou informações que o LinkSense não reconheceu. Tente novamente mais tarde.",
     },
     tutorial: {
       title: "Guia de atualização",

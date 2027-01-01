@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { selectAiHarnessSchema, type AiHarnessKind } from "@linksense/shared"
 import { beginLoginSession } from "@/api/session"
-import { telemetryFixture } from "@/features/admin/telemetry-fixture"
 import i18n from "@/i18n"
 import {
   authenticationSession,
@@ -22,7 +21,6 @@ function installSetupApi(
     noModel?: boolean
     loginFails?: boolean
     download?: boolean
-    telemetry?: boolean
   } = {}
 ) {
   const { fetchMock } = installApiMock({
@@ -71,10 +69,6 @@ function installSetupApi(
     })
   }
   const reads: string[] = []
-  const withdraw = vi.fn((body: unknown) => {
-    expect(body).toEqual({ action: "disable", expected_revision: 1 })
-    return json({ success: true, data: { ...telemetryFixture, revision: 2 } })
-  })
   vi.stubGlobal(
     "fetch",
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -85,7 +79,6 @@ function installSetupApi(
           success: true,
           data: {
             initialized,
-            telemetry_available: options.telemetry,
             initial_setup_required: initialized && required,
             default_ai_harness_selection_required: initialized && !selected,
             ai_harness: selected ?? "codex",
@@ -101,14 +94,6 @@ function installSetupApi(
           { success: false, error_code: "AUTH_INVALID_CREDENTIALS" },
           401
         )
-      if (path === "/api/v1/admin/telemetry" && options.telemetry) {
-        if (init?.method === "PATCH")
-          return withdraw(JSON.parse(String(init.body)))
-        return json({
-          success: true,
-          data: { ...telemetryFixture, enabled: true, status: "pending" },
-        })
-      }
       if (path === "/api/v1/admin/ai-harness-settings/prepare")
         return prepare(JSON.parse(String(init?.body)))
       if (path === "/api/v1/admin/ai-harness-settings")
@@ -139,7 +124,7 @@ function installSetupApi(
       return fetchMock(input, init)
     }
   )
-  return { reads, save, verify, prepare, withdraw }
+  return { reads, save, verify, prepare }
 }
 
 const complete = async () => {
@@ -154,30 +139,6 @@ const downloadAgent = () => screen.getByRole("button", { name: "下载 Agent" })
 
 describe("first administrator setup", () => {
   setupApplicationTests()
-
-  it("allows withdrawal after a failed model check without completing setup", async () => {
-    const { verify, withdraw } = installSetupApi({
-      selected: "codex",
-      telemetry: true,
-    })
-    verify.mockResolvedValueOnce(
-      json(
-        { success: false, error_code: "MODEL_PROVIDER_CONNECTION_FAILED" },
-        400
-      )
-    )
-    const user = userEvent.setup()
-    renderApp("/initial-setup")
-    await user.click(await complete())
-    expect(await screen.findByRole("alert")).toBeVisible()
-    await user.click(screen.getByRole("button", { name: "撤回授权" }))
-    expect(
-      await screen.findByText(i18n.t("telemetry.status.off"))
-    ).toBeVisible()
-    expect(withdraw).toHaveBeenCalledTimes(1)
-    expect(await complete()).toBeEnabled()
-    expect(verify).toHaveBeenCalledTimes(1)
-  })
 
   it("starts from the preselected durable Codex default without requiring an Agent selection step", async () => {
     const { save, verify } = installSetupApi({ selected: "codex" })

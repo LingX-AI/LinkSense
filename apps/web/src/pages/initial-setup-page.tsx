@@ -22,7 +22,7 @@ import {
   type LoginSessionBoundary,
 } from "@/api/session"
 import { useAuth } from "@/app/auth-state"
-import { bootstrapQueryKey, useBootstrap } from "@/app/bootstrap-state"
+import { bootstrapQueryKey } from "@/app/bootstrap-state"
 import { useProductName } from "@/app/product-branding"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
@@ -39,7 +39,6 @@ import {
 } from "@/features/admin/agent-runtime"
 import { DefaultAgentSettings } from "@/features/admin/default-agent-settings"
 import { ModelProviderSettingsForm } from "@/features/admin/model-provider-settings-form"
-import { TelemetrySettings } from "@/features/admin/telemetry"
 import { modelSettingsQueryKey } from "@/features/admin/use-model-settings"
 import { LanguageSwitcher } from "@/features/onboarding/language-switcher"
 
@@ -47,7 +46,6 @@ export function InitialSetupPage() {
   const { t } = useTranslation()
   const productName = useProductName()
   const { user } = useAuth()
-  const { bootstrap } = useBootstrap()
   const { openSignOutConfirmation, signOutDialog } = useSignOutConfirmation()
   return (
     <div className="flex h-dvh min-w-0 flex-col overflow-y-auto bg-background pt-[var(--app-safe-area-top)] pr-[var(--app-safe-area-right)] pb-[var(--app-safe-area-bottom)] pl-[var(--app-safe-area-left)]">
@@ -63,9 +61,6 @@ export function InitialSetupPage() {
       <main className="@container/shell-content mx-auto w-full max-w-4xl min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-10">
         {user?.role === "admin" && user.status === "active" ? (
           <div key={user.id} className="grid min-w-0 gap-6">
-            {bootstrap?.telemetry_available === true && (
-              <TelemetrySettings setup />
-            )}
             <SetupSteps />
           </div>
         ) : (

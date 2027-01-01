@@ -8,7 +8,6 @@ import { supportedLocales } from "@linksense/shared"
 import { bootstrapSchema } from "@/api/contracts"
 import { AuthProvider } from "@/app/auth-context"
 import { BootstrapContext } from "@/app/bootstrap-state"
-import { telemetryMessages } from "@/features/admin/telemetry-messages"
 import i18n from "@/i18n"
 import { InitializePage } from "@/pages/initialize-page"
 
@@ -76,70 +75,10 @@ describe("InitializePage", () => {
     vi.unstubAllGlobals()
   })
 
-  it.each([...supportedLocales, "de-DE"] as const)(
-    "shows the preselected choice and public links without a field preview in %s",
-    async (locale) => {
-      await i18n.changeLanguage(locale)
-      renderPage(undefined, true)
-      const selected = locale === "de-DE" ? "zh-CN" : locale
-      const labels = telemetryMessages[selected]
-      const language = selected === "zh-CN" ? "zh" : "en"
-      const choice = screen.getByRole("checkbox", { name: labels.optIn })
-      expect(choice).toBeChecked()
-      expect(screen.queryByText(/linksense\.org/i)).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole("button", { name: labels.preview })
-      ).not.toBeInTheDocument()
-      expect(screen.queryByText(labels.id)).not.toBeInTheDocument()
-      for (const page of ["method", "privacy"] as const) {
-        const link = screen.getByRole("link", { name: labels[page] })
-        expect(link).toHaveAttribute("rel", "noopener noreferrer")
-        expect(link).toHaveAttribute(
-          "href",
-          `https://linksense.org/stats/?lang=${language}&page=${page}`
-        )
-      }
-    }
-  )
-
-  it.each([
-    [undefined, false],
-    [false, false],
-    [true, false],
-    [true, true],
-  ] as const)(
-    "submits the current choice only when supported (capability %s, enabled %s)",
-    async (available, optIn) => {
-      const request = vi.fn<typeof fetch>(async () =>
-        json({ success: false, error_code: "VALIDATION_ERROR" }, 400)
-      )
-      vi.stubGlobal("fetch", request)
-      const interaction = userEvent.setup()
-      renderPage(undefined, available)
-      const checkbox = screen.queryByRole("checkbox")
-      if (available) {
-        expect(checkbox).toHaveAccessibleName("参与 LinkSense 社区统计（可选）")
-        expect(checkbox).toBeChecked()
-        if (!optIn) await interaction.click(screen.getByRole("checkbox"))
-        expect(request).not.toHaveBeenCalled()
-      } else {
-        expect(checkbox).toBeNull()
-      }
-      await fillValidInitializationForm(interaction)
-      await interaction.click(
-        screen.getByRole("button", { name: "创建管理员并继续" })
-      )
-      await screen.findByRole("alert")
-      expect(request).toHaveBeenCalledTimes(1)
-      const submitted = JSON.parse(String(request.mock.calls[0]?.[1]?.body))
-      if (available) {
-        expect(submitted.telemetry_opt_in).toBe(optIn)
-        expect(checkbox).toHaveAttribute("aria-checked", String(optIn))
-      } else {
-        expect(submitted).not.toHaveProperty("telemetry_opt_in")
-      }
-    }
-  )
+  it("does not render a statistics choice", () => {
+    renderPage()
+    expect(screen.queryByRole("checkbox")).toBeNull()
+  })
 
   it("places the language selector at the page top right with the shared compact radius", () => {
     renderPage()
@@ -396,8 +335,7 @@ async function fillValidInitializationForm(
 function renderPage(
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  }),
-  telemetryAvailable?: boolean
+  })
 ) {
   return render(
     <MemoryRouter>
@@ -406,7 +344,6 @@ function renderPage(
           value={{
             bootstrap: {
               ...bootstrap,
-              telemetry_available: telemetryAvailable,
             },
             isLoading: false,
             error: null,

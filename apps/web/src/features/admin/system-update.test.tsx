@@ -40,6 +40,7 @@ const updateAvailable = {
   },
   checked_at: "2026-09-01T09:00:00.000Z",
   error_code: null,
+  auto_check: true,
 } as const
 
 function envelope(data: unknown) {
@@ -328,7 +329,8 @@ describe("administrator system updates", () => {
         current_version: "v0.1.1",
         latest_release: null,
         checked_at: "2026-09-01T09:00:00.000Z",
-        error_code: "GITHUB_UNAVAILABLE",
+        error_code: "UPDATE_SERVICE_UNAVAILABLE",
+        auto_check: true,
       })
     )
 
@@ -341,5 +343,71 @@ describe("administrator system updates", () => {
         "curl -fsSL https://linksense.org/raw/LingX-AI/linksense/main/deploy/install/upgrade.sh | sudo sh"
       )
     ).not.toBeInTheDocument()
+  })
+
+  it("turns automatic checks off without removing manual checks", async () => {
+    const writes: unknown[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = String(input)
+      if (path === "/api/v1/admin/system-update" && init?.method === "PATCH") {
+        writes.push(JSON.parse(String(init.body)))
+        return envelope({ auto_check: false })
+      }
+      if (path === "/api/v1/admin/system-update") {
+        return envelope(
+          writes.length > 0
+            ? {
+                status: "disabled",
+                current_version: "v0.1.1",
+                latest_release: null,
+                checked_at: null,
+                error_code: null,
+                auto_check: false,
+              }
+            : updateAvailable
+        )
+      }
+      throw new Error("Unexpected URL")
+    })
+    const interaction = userEvent.setup()
+
+    renderUpdateUi(<SystemUpdateSettings />)
+
+    const toggle = await screen.findByRole("switch", {
+      name: "自动检查更新",
+    })
+    expect(toggle).toBeChecked()
+    await interaction.click(toggle)
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(await screen.findByText("自动检查已关闭")).toBeVisible()
+    expect(
+      screen.getByRole("button", { name: "立即检查" })
+    ).toBeEnabled()
+    expect(writes).toEqual([{ auto_check: false }])
+  })
+
+  it("disables controls without offering update actions outside production", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      envelope({
+        status: "unavailable",
+        current_version: "v0.1.1",
+        latest_release: null,
+        checked_at: null,
+        error_code: null,
+        auto_check: true,
+      })
+    )
+
+    renderUpdateUi(<SystemUpdateSettings />)
+
+    expect(
+      await screen.findByText("当前环境已停用更新检查")
+    ).toBeVisible()
+    expect(
+      screen.getByRole("switch", { name: "自动检查更新" })
+    ).toHaveAttribute("aria-disabled", "true")
+    expect(
+      screen.queryByRole("button", { name: "立即检查" })
+    ).toBeNull()
   })
 })

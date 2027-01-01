@@ -1114,28 +1114,32 @@ export const adminMessages = {
       update_available: "Actualización disponible",
       up_to_date: "Actualizado",
       check_failed: "La comprobación ha fallado",
+      disabled: "La comprobación automática está desactivada",
+      unavailable: "La comprobación de actualizaciones no está disponible en este entorno",
     },
     overview: {
       title: "Estado de la versión",
       description:
-        "Comprueba automáticamente las versiones oficiales de LinkSense en GitHub.",
+        "Comprueba automáticamente las versiones oficiales de LinkSense.",
     },
     currentVersion: "Versión actual",
     latestVersion: "Última versión",
     checkedAt: "Última comprobación",
     publishedAt: "Publicado",
     checkNow: "Comprobar ahora",
+    autoCheck: "Buscar actualizaciones automáticamente",
+    settingsUpdateFailed: "No se ha podido cambiar la comprobación automática",
     openRelease: "Ver versión en GitHub",
     releaseNotes: "Notas de la versión",
     refreshFailed: "No se han podido volver a comprobar las actualizaciones",
     checkFailed: {
       title: "La última versión no está disponible temporalmente",
-      GITHUB_UNAVAILABLE:
-        "El servidor no ha podido acceder a GitHub. Comprueba su acceso a la red e inténtalo de nuevo.",
-      GITHUB_RATE_LIMITED:
-        "GitHub ha limitado temporalmente las comprobaciones de actualización. Inténtalo más tarde.",
-      GITHUB_RESPONSE_INVALID:
-        "GitHub ha devuelto información de versión que LinkSense no ha podido reconocer. Inténtalo más tarde.",
+      UPDATE_SERVICE_UNAVAILABLE:
+        "El servidor no ha podido acceder al servicio de actualizaciones. Comprueba su acceso a la red e inténtalo de nuevo.",
+      UPDATE_SERVICE_RATE_LIMITED:
+        "El servicio de actualizaciones ha limitado temporalmente las comprobaciones. Inténtalo más tarde.",
+      UPDATE_RESPONSE_INVALID:
+        "El servicio de actualizaciones ha devuelto información que LinkSense no ha podido reconocer. Inténtalo más tarde.",
     },
     tutorial: {
       title: "Guía de actualización",

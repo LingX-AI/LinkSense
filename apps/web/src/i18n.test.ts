@@ -19,7 +19,6 @@ import { frFR } from "@/i18n/fr-FR"
 import { jaJP } from "@/i18n/ja-JP"
 import { ptBR } from "@/i18n/pt-BR"
 import { zhCN } from "@/i18n/zh-CN"
-import { telemetryMessages } from "@/features/admin/telemetry-messages"
 import { getPublicRuntimeMessage } from "@/lib/public-copy"
 
 function leafKeys(value: unknown, prefix = ""): string[] {
@@ -61,22 +60,23 @@ function interpolationTokens(value: string): string[] {
 
 describe("i18n resources", () => {
   it.each(supportedLanguages)(
-    "provides all telemetry choices and status messages with Chinese fallback in %s",
+    "provides complete system update settings and status messages in %s",
     (locale) => {
       const fallback = i18n.cloneInstance({ forkResourceStore: true })
       if (locale !== "zh-CN")
         fallback.removeResourceBundle(locale, "translation")
-      const chinese = telemetryMessages["zh-CN"]
-      expect(leafKeys(telemetryMessages[locale]).sort()).toEqual(
+      const chinese = zhCN.systemUpdate
+      expect(leafKeys(i18n.getResource(locale, "translation", "systemUpdate")).sort()).toEqual(
         leafKeys(chinese).sort()
       )
-      for (const [key, source] of leafEntries(chinese, "telemetry")) {
+      for (const [key, source] of leafEntries(chinese, "systemUpdate")) {
         const translation = i18n.getResource(locale, "translation", key)
         expect(translation, key).toBeTypeOf("string")
         expect(interpolationTokens(translation), key).toEqual(
           interpolationTokens(source)
         )
-        if (locale !== "zh-CN") expect(translation, key).not.toBe(source)
+        if (locale !== "zh-CN" && key !== "systemUpdate.tutorial.linux")
+          expect(translation, key).not.toBe(source)
         expect(fallback.t(key, { lng: locale })).toBe(source)
       }
     }

@@ -4573,27 +4573,31 @@ export const enUS = {
       update_available: "Update available",
       up_to_date: "Up to date",
       check_failed: "Check failed",
+      disabled: "Automatic checks are off",
+      unavailable: "Update checks are unavailable in this environment",
     },
     overview: {
       title: "Version status",
-      description: "Automatically check official LinkSense GitHub releases.",
+      description: "Automatically check official LinkSense releases.",
     },
     currentVersion: "Current version",
     latestVersion: "Latest version",
     checkedAt: "Last checked",
     publishedAt: "Published",
     checkNow: "Check now",
+    autoCheck: "Check for updates automatically",
+    settingsUpdateFailed: "Could not update the automatic check setting",
     openRelease: "View GitHub release",
     releaseNotes: "Release notes",
     refreshFailed: "Could not check for updates again",
     checkFailed: {
       title: "The latest version is temporarily unavailable",
-      GITHUB_UNAVAILABLE:
-        "The server could not reach GitHub. Check its network access and try again.",
-      GITHUB_RATE_LIMITED:
-        "GitHub temporarily limited update checks. Try again later.",
-      GITHUB_RESPONSE_INVALID:
-        "GitHub returned release information that LinkSense could not recognize. Try again later.",
+      UPDATE_SERVICE_UNAVAILABLE:
+        "The server could not reach the update service. Check its network access and try again.",
+      UPDATE_SERVICE_RATE_LIMITED:
+        "The update service temporarily limited checks. Try again later.",
+      UPDATE_RESPONSE_INVALID:
+        "The update service returned release information that LinkSense could not recognize. Try again later.",
     },
     tutorial: {
       title: "Update guide",

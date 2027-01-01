@@ -17,11 +17,8 @@ import { FieldShell } from "@/components/forms/form-field"
 import { PasswordInput } from "@/components/forms/password-input"
 import { StatusBanner } from "@/components/feedback/status-banner"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { TelemetryDetails } from "@/features/admin/telemetry-details"
 import { passwordSchema } from "@/lib/password"
 
 type InitializationField =
@@ -55,16 +52,13 @@ export function InitializePage() {
   }
 
   const mutation = useMutation({
-    mutationFn: (optIn: boolean) =>
+    mutationFn: () =>
       apiRequest("/system/initialize", {
         method: "POST",
         body: {
           name: name.trim(),
           email: email.trim(),
           password,
-          ...(bootstrap?.telemetry_available === true
-            ? { telemetry_opt_in: optIn }
-            : {}),
           ...(bootstrap?.initialization_credential_required
             ? { initialization_credential: initializationCredential.trim() }
             : {}),
@@ -148,7 +142,7 @@ export function InitializePage() {
       firstInvalidField[1].current?.focus()
       return
     }
-    mutation.mutate(new FormData(event.currentTarget).has("telemetry_opt_in"))
+    mutation.mutate()
   }
 
   if (created) {
@@ -315,20 +309,6 @@ export function InitializePage() {
               required
             />
           </FieldShell>
-          {bootstrap?.telemetry_available === true && (
-            <div className="grid min-w-0 gap-2">
-              <Label className="items-start leading-5">
-                <Checkbox
-                  className="mt-0.5"
-                  name="telemetry_opt_in"
-                  defaultChecked
-                  disabled={mutation.isPending}
-                />
-                {t("telemetry.optIn")}
-              </Label>
-              <TelemetryDetails />
-            </div>
-          )}
           <Button
             type="submit"
             size="xl"
