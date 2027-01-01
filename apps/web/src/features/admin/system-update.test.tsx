@@ -55,13 +55,15 @@ function renderUpdateUi(component: ReactNode, runtime = agentRuntimeFixture) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   queryClient.setQueryData(agentRuntimeQueryKey, runtime)
-  return render(
-    <MemoryRouter>
-      <QueryClientProvider client={queryClient}>
-        {component}
-      </QueryClientProvider>
-    </MemoryRouter>
-  )
+  return render(component, {
+    wrapper: ({ children }) => (
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      </MemoryRouter>
+    ),
+  })
 }
 
 describe("administrator system updates", () => {
@@ -348,7 +350,35 @@ describe("administrator system updates", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("blocks changes during a manual check even after returning to the page", async () => {
+    let complete!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      complete = resolve
+    })
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(envelope(updateAvailable))
+      .mockReturnValueOnce(pending)
+    const user = userEvent.setup()
+    const { rerender } = renderUpdateUi(<SystemUpdateSettings />)
+    await user.click(await screen.findByRole("button", { name: "立即检查" }))
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-disabled", "true")
+    rerender(<SystemUpdateSettings key="reopened" />)
+    const toggle = screen.getByRole("switch")
+    expect(toggle).toHaveAttribute("aria-disabled", "true")
+    await user.click(toggle)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    complete(envelope(updateAvailable))
+    await waitFor(() =>
+      expect(toggle).not.toHaveAttribute("aria-disabled", "true")
+    )
+  })
+
   it("turns automatic checks off without removing manual checks", async () => {
+    let complete!: () => void
+    const pending = new Promise<void>((resolve) => {
+      complete = resolve
+    })
     const writes: unknown[] = []
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const path = String(input)
@@ -357,6 +387,7 @@ describe("administrator system updates", () => {
         return envelope({ auto_check: false })
       }
       if (path === "/api/v1/admin/system-update") {
+        if (writes.length > 0) await pending
         return envelope(
           writes.length > 0
             ? {
@@ -382,11 +413,12 @@ describe("administrator system updates", () => {
     expect(toggle).toBeChecked()
     expect(toggle).toHaveAccessibleDescription("自动检查 LinkSense 官方正式发布。")
     await interaction.click(toggle)
+    const manual = screen.getByRole("button", { name: "立即检查" })
+    await waitFor(() => expect(manual).toBeDisabled())
+    complete()
     await waitFor(() => expect(toggle).not.toBeChecked())
     expect(await screen.findByText("自动检查已关闭")).toBeVisible()
-    expect(
-      screen.getByRole("button", { name: "立即检查" })
-    ).toBeEnabled()
+    expect(manual).toBeEnabled()
     expect(writes).toEqual([{ auto_check: false }])
   })
 

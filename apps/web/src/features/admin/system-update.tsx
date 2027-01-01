@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   systemUpdateSettingsSchema,
   systemUpdateStatusSchema,
@@ -49,7 +49,9 @@ export function SystemUpdateSettings() {
   const queryClient = useQueryClient()
   const query = useSystemUpdateStatus()
   const runtime = useAgentRuntimeStatus(query.isEnabled)
+  const busy = useIsMutating({ mutationKey: systemUpdateQueryKey }) > 0
   const refresh = useMutation({
+    mutationKey: systemUpdateQueryKey,
     mutationFn: () =>
       apiRequest("/admin/system-update/check", {
         method: "POST",
@@ -60,6 +62,7 @@ export function SystemUpdateSettings() {
     },
   })
   const updateSettings = useMutation({
+    mutationKey: systemUpdateQueryKey,
     mutationFn: (auto_check: boolean) =>
       apiRequest("/admin/system-update", {
         method: "PATCH",
@@ -170,9 +173,7 @@ export function SystemUpdateSettings() {
               checked={
                 status.status === "unavailable" ? false : status.auto_check
               }
-              disabled={
-                updateSettings.isPending || status.status === "unavailable"
-              }
+              disabled={busy || status.status === "unavailable"}
               onCheckedChange={(checked) =>
                 updateSettings.mutate(checked)
               }
@@ -185,7 +186,7 @@ export function SystemUpdateSettings() {
               type="button"
               variant="outline"
               aria-describedby="system-update-description"
-              disabled={refresh.isPending}
+              disabled={busy}
               onClick={() => refresh.mutate()}
             >
               {refresh.isPending ? (
@@ -198,6 +199,7 @@ export function SystemUpdateSettings() {
             {release && (
               <Button
                 variant="ghost"
+                nativeButton={false}
                 render={
                   <a
                     href={release.url}
