@@ -2,6 +2,7 @@ services:
   migrate:
     environment:
       NODE_ENV: development
+      LINKSENSE_UPDATE_CHECK_DISABLED: "true"
     build:
       labels:
         com.linksense.development.owner: ${LINKSENSE_DEV_RESOURCE_OWNER:-unmanaged}
@@ -58,7 +59,7 @@ services:
       retries: 3
     environment:
       NODE_ENV: development
-      LINKSENSE_TELEMETRY_DISABLED: "true"
+      LINKSENSE_UPDATE_CHECK_DISABLED: "true"
       NODE_OPTIONS: --conditions=development --max-old-space-size=768
       NODE_COMPILE_CACHE: /tmp/linksense-node-compile-cache
       # Docker Desktop may resolve public domains through its 198.18.0.0/15

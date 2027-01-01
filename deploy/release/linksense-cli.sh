@@ -380,7 +380,7 @@ case "$HOST_OS" in
         exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
           "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
           "LINKSENSE_CLI_LANGUAGE=$requested_language" \
-          "LINKSENSE_TELEMETRY_DISABLED=${LINKSENSE_TELEMETRY_DISABLED-false}" \
+          "LINKSENSE_UPDATE_CHECK_DISABLED=${LINKSENSE_UPDATE_CHECK_DISABLED:-}" \
           "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
           "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
           "LINKSENSE_RELEASE_BASE_URL=$LINKSENSE_RELEASE_BASE_URL" \
@@ -389,7 +389,7 @@ case "$HOST_OS" in
       exec sudo --preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,all_proxy,NO_PROXY,no_proxy env \
         "LINKSENSE_INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}" \
         "LINKSENSE_CLI_LANGUAGE=$requested_language" \
-        "LINKSENSE_TELEMETRY_DISABLED=${LINKSENSE_TELEMETRY_DISABLED-false}" \
+        "LINKSENSE_UPDATE_CHECK_DISABLED=${LINKSENSE_UPDATE_CHECK_DISABLED:-}" \
         "LINKSENSE_IMAGE_MIRROR=${LINKSENSE_IMAGE_MIRROR:-}" \
         "LINKSENSE_HUGGINGFACE_MIRRORS=${LINKSENSE_HUGGINGFACE_MIRRORS:-}" \
         "$0" "$@"
@@ -541,8 +541,7 @@ compose() (
   # Compose prioritizes the caller's environment over --env-file, including
   # DATABASE_URL for the migration service. Keep the CLI and Docker settings intact.
   export COMPOSE_PROJECT_NAME=linksense
-  unset LINKSENSE_TELEMETRY_HOST_OS LINKSENSE_TELEMETRY_OWNER
-  requested_telemetry_disabled=${LINKSENSE_TELEMETRY_DISABLED-false}
+  unset LINKSENSE_TELEMETRY_DISABLED LINKSENSE_TELEMETRY_HOST_OS LINKSENSE_TELEMETRY_OWNER LINKSENSE_UPDATE_CHECK_DISABLED
   unset DATABASE_URL LOG_LEVEL BUSYBOX_IMAGE GATEWAY_IMAGE
   unset WORKFLOW_POSTGRES_MANAGED WORKFLOW_POSTGRES_PASSWORD WORKFLOW_POSTGRES_URL WORKFLOW_POSTGRES_ENCRYPTION_KEYS LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID
   while IFS='=' read -r setting _ || [ -n "$setting" ]; do
@@ -551,11 +550,6 @@ compose() (
       LINKSENSE_*|WORKFLOW_*|POSTGRES_*|REDIS_*|MINIO_*|DOCLING_*|ELASTICSEARCH_*) unset "$setting" ;;
     esac
   done < "$ENV_FILE"
-  case "$requested_telemetry_disabled" in
-    false) ;;
-    true) export LINKSENSE_TELEMETRY_DISABLED=true ;;
-    *) die invalid_install LINKSENSE_TELEMETRY_DISABLED ;;
-  esac
   host_compose --project-directory "$INSTALL_DIR" \
     --env-file "$ENV_FILE" \
     -f "$INSTALL_DIR/compose.common.yml" \
@@ -756,14 +750,6 @@ lock_runtime_operation() {
   check_service_volume LINKSENSE_MINIO_VOLUME linksense-minio
   check_service_volume LINKSENSE_USER_DATA_VOLUME "$user_data_volume"
   check_service_volume LINKSENSE_BACKUP_VOLUME "$backup_volume"
-  if [ "$telemetry_volume" = true ]; then
-    # Compose may recreate a missing private volume. An empty binding cannot
-    # authorize sending, and a foreign volume must never be attached.
-    existing_volumes=$(docker volume ls --format '{{.Name}}') || die volume_invalid linksense-telemetry
-    if printf '%s\n' "$existing_volumes" | grep -Fxq linksense-telemetry; then
-      check_volume_ownership linksense-telemetry || die volume_invalid linksense-telemetry
-    fi
-  fi
   if [ "$EDITION" = full ]; then
     check_service_volume LINKSENSE_ELASTICSEARCH_VOLUME linksense-elasticsearch
     check_service_volume LINKSENSE_TOKENIZER_VOLUME linksense-tokenizer
@@ -784,6 +770,7 @@ command_start() {
   prepare_harness_world
   activate_release_services
   wait_until_ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
+  remove_obsolete_telemetry_volume
   say started "$PUBLIC_BASE_URL"
   host_unlock_installation
 }
@@ -839,6 +826,7 @@ command_restart() {
     compose start
   fi
   wait_until_ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
+  remove_obsolete_telemetry_volume
   say restarted "$PUBLIC_BASE_URL"
   host_unlock_installation
 }
@@ -1076,22 +1064,17 @@ load_volume_ownership() {
   volumes=$(read_key "$STATE_FILE" STATE_DATA_VOLUMES) || die invalid_install "$STATE_FILE"
   telemetry_volume=false
   legacy_telemetry=false
-  if grep -Fxq '  telemetry-data:' "$INSTALL_DIR/compose.common.yml"; then
-    [ "$user_data_volume" != linksense-telemetry ] && [ "$backup_volume" != linksense-telemetry ] || die invalid_install "$ENV_FILE"
+  [ "$user_data_volume" != linksense-telemetry ] && [ "$backup_volume" != linksense-telemetry ] || die invalid_install "$ENV_FILE"
+  telemetry_owner=$(read_key "$ENV_FILE" LINKSENSE_TELEMETRY_OWNER 2>/dev/null || true)
+  if [ -n "$telemetry_owner" ] && [ "$telemetry_owner" != "legacy" ] &&
+     [ "$telemetry_owner" != "$(host_installation_id "$installed_at")" ]; then
+    die invalid_install "$ENV_FILE"
+  fi
+  # Uninstall purges leftover volumes recorded in state or still present in Docker.
+  existing_volume_names=$(docker volume ls --format '{{.Name}}') || die volume_invalid linksense-telemetry
+  if printf '%s\n' "$existing_volume_names" | grep -Fxq linksense-telemetry; then
     telemetry_volume=true
-    # The old installed upgrade script creates this volume via Compose without
-    # including it in the inventory or writing an installation ID.
-    case "$volumes" in
-      *,linksense-telemetry) ;;
-      *) volumes="$volumes,linksense-telemetry"; legacy_telemetry=true ;;
-    esac
-    if grep -q '^LINKSENSE_TELEMETRY_OWNER=' "$ENV_FILE"; then
-      telemetry_owner=$(read_key "$ENV_FILE" LINKSENSE_TELEMETRY_OWNER) || die invalid_install "$ENV_FILE"
-      if [ "$telemetry_owner" = legacy ]; then legacy_telemetry=true
-      elif [ "$telemetry_owner" != "$(host_installation_id "$installed_at")" ]; then die invalid_install "$ENV_FILE"
-      fi
-    elif [ "$legacy_telemetry" != true ]; then die invalid_install "$ENV_FILE"
-    fi
+    case ",$volumes," in *,linksense-telemetry,*) ;; *) volumes="$volumes,linksense-telemetry" ;; esac
   fi
   # Older installations may record custom user and backup names. Never guess a
   # role from one source alone, or pass arbitrary paths or mount options.
@@ -1123,6 +1106,35 @@ check_volume_ownership() {
     linksense-elasticsearch|linksense-tokenizer) host_check_data_volume "$1" "$installed_at" "$legacy_full" ;;
     *) host_check_data_volume "$1" "$installed_at" "$legacy_common" ;;
   esac
+}
+
+# After a healthy start on a Compose file without telemetry-data, remove only an
+# unused volume carrying this installation's LinkSense telemetry labels.
+remove_obsolete_telemetry_volume() {
+  [ "$telemetry_volume" = true ] || return 0
+  grep -Fxq '  telemetry-data:' "$INSTALL_DIR/compose.common.yml" && return 0
+  check_volume_ownership linksense-telemetry || return 0
+  telemetry_users=$(docker ps -aq --filter volume=linksense-telemetry 2>/dev/null || echo busy)
+  [ -z "$telemetry_users" ] || return 0
+  if docker volume rm linksense-telemetry >/dev/null 2>&1; then
+    volumes=$(printf '%s' "$volumes" | tr ',' '\n' | grep -v '^linksense-telemetry$' | paste -sd ',' -)
+    telemetry_volume=false
+    state_tmp=$STATE_FILE.tmp.$$
+    if awk -F= '
+      $1 == "STATE_DATA_VOLUMES" {
+        count=split($2, items, ","); kept=""
+        for (i=1; i<=count; i++) if (items[i] != "linksense-telemetry" && items[i] != "") kept = (kept ? kept "," : "") items[i]
+        print "STATE_DATA_VOLUMES=" kept
+        next
+      }
+      { print }
+    ' "$STATE_FILE" > "$state_tmp" &&
+      chmod 0600 "$state_tmp" && mv "$state_tmp" "$STATE_FILE"; then
+      :
+    else
+      rm -f "$state_tmp"
+    fi
+  fi
 }
 
 command_backup() {
@@ -1377,6 +1389,7 @@ command_doctor() {
   IFS=,
   for volume in $volumes; do
     [ -z "$volume" ] && continue
+    [ "$volume" != linksense-telemetry ] || continue
     docker volume inspect "$volume" >/dev/null 2>&1 || die volume_missing "$volume"
     check_volume_ownership "$volume" || die volume_invalid "$volume"
   done
@@ -1616,7 +1629,9 @@ prepare_uninstall() {
   common=linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups
   purge_volumes='linksense-postgres linksense-redis linksense-minio linksense-user-data'
   purge_inventory=$volumes
-  if [ "$telemetry_volume" = true ]; then purge_inventory=${volumes%,linksense-telemetry}; fi
+  if [ "$telemetry_volume" = true ]; then
+    purge_inventory=$(printf '%s' "$volumes" | tr ',' '\n' | grep -v '^linksense-telemetry$' | paste -sd ',' -)
+  fi
   case "$EDITION:$purge_inventory" in
     "core:$common") ;;
     *":$common,linksense-elasticsearch,linksense-tokenizer")
@@ -1625,7 +1640,12 @@ prepare_uninstall() {
       purge_volumes="$purge_volumes linksense-elasticsearch linksense-tokenizer" ;;
     *) die invalid_install "$STATE_FILE" ;;
   esac
-  if [ "$telemetry_volume" = true ]; then purge_volumes="$purge_volumes linksense-telemetry"; fi
+  if [ "$telemetry_volume" = true ]; then
+    existing_volumes=$(docker volume ls --format '{{.Name}}') || die volume_invalid linksense-telemetry
+    if printf '%s\n' "$existing_volumes" | grep -Fxq linksense-telemetry; then
+      purge_volumes="$purge_volumes linksense-telemetry"
+    fi
+  fi
   purge_volumes="$purge_volumes linksense-backups"
 }
 

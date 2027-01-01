@@ -175,7 +175,7 @@ export function buildDevelopmentEnvironment(source, { https = true } = {}) {
   return {
     ...source,
     NODE_ENV: "development",
-    LINKSENSE_TELEMETRY_DISABLED: "true",
+    LINKSENSE_UPDATE_CHECK_DISABLED: "true",
     LINKSENSE_PUBLIC_BASE_URL: webUrl.origin,
     // Cookie authentication requires same-origin requests through Vite's /api proxy.
     VITE_API_BASE_URL: "",
@@ -224,7 +224,6 @@ export function buildDevelopmentComposeEnvironment(source, environment) {
     ...source,
     DATABASE_URL: resolveComposeDatabaseUrl(source),
     NODE_ENV: "development",
-    LINKSENSE_TELEMETRY_DISABLED: "true",
     LINKSENSE_PUBLIC_BASE_URL: environment.LINKSENSE_PUBLIC_BASE_URL,
     LINKSENSE_TRUST_PROXY: "false",
     LINKSENSE_DEV_API_BIND_ADDRESS:
@@ -268,7 +267,7 @@ export function buildProductionParityEnvironment(source) {
   return {
     ...source,
     NODE_ENV: "production",
-    LINKSENSE_TELEMETRY_DISABLED: "true",
+    LINKSENSE_UPDATE_CHECK_DISABLED: "true",
     LINKSENSE_PUBLIC_BASE_URL: publicBaseUrl.toString().replace(/\/$/u, ""),
     LINKSENSE_EXTERNAL_SCHEME: publicBaseUrl.protocol.slice(0, -1),
   };

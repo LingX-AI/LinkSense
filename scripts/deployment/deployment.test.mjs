@@ -1468,7 +1468,7 @@ test("development applications are independently managed and promptly report fai
     "-f", composePath, "-f", developmentComposePath, "config", "--format", "json",
   ], { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, NODE_ENV: "production" } });
   const { services } = JSON.parse(stdout);
-  assert.equal(services.api.environment.LINKSENSE_TELEMETRY_DISABLED, "true");
+  assert.equal(services.api.environment.LINKSENSE_UPDATE_CHECK_DISABLED, "true");
   assert.equal(services.api.environment.NODE_ENV, "development");
   assert.deepEqual(services.api.extra_hosts, ["host.docker.internal=host-gateway"]);
   assert.equal(services.migrate.environment.NODE_ENV, "development");

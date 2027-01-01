@@ -112,7 +112,6 @@ FROM ${BASELINE_API_IMAGE} AS runtime
 USER root
 COPY --from=voice-ffmpeg /opt/linksense/ffmpeg /opt/linksense/ffmpeg
 # Docker initializes an empty named volume from this private, node-owned directory.
-RUN install -d -m 0700 -o node -g node /srv/linksense/telemetry
 COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
 COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
 WORKDIR /app

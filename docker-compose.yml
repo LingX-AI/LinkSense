@@ -149,6 +149,7 @@ services:
       - /tmp:size=64m,mode=1777
     environment:
       NODE_ENV: ${NODE_ENV:-production}
+      LINKSENSE_UPDATE_CHECK_DISABLED: ${LINKSENSE_UPDATE_CHECK_DISABLED:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LINKSENSE_BUSINESS_POSTGRES_URL: ${LINKSENSE_BUSINESS_POSTGRES_URL:-postgresql://postgres:5432/${POSTGRES_DB}}
       WORKFLOW_POSTGRES_URL: ${WORKFLOW_POSTGRES_URL:-}
@@ -273,9 +274,6 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-production}
-      LINKSENSE_TELEMETRY_DISABLED: ${LINKSENSE_TELEMETRY_DISABLED-false}
-      LINKSENSE_TELEMETRY_HOST_OS: unknown
-      LINKSENSE_TELEMETRY_STATE_DIR: /srv/linksense/telemetry
       LOG_LEVEL: ${LOG_LEVEL:-info}
       HOST: 0.0.0.0
       PORT: 4000
@@ -371,7 +369,6 @@ services:
       TEAMS_TENANT_ID: ${TEAMS_TENANT_ID:-}
       TEAMS_CLIENT_ID: ${TEAMS_CLIENT_ID:-}
     volumes:
-      - telemetry-data:/srv/linksense/telemetry
       - "${LINKSENSE_USER_DATA_ROOT:-${PWD}/.data/users}:${LINKSENSE_USER_DATA_ROOT:-${PWD}/.data/users}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -421,7 +418,6 @@ services:
       start_period: 5s
 
 volumes:
-  telemetry-data:
   postgres-data:
   redis-data:
     name: ${LINKSENSE_REDIS_VOLUME:-linksense-redis}

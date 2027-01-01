@@ -1742,14 +1742,6 @@ host_installation_id() {
   printf '%s\n' "$host_identity"
 }
 
-host_telemetry_os() {
-  case "${HOST_OS:-}" in
-    Linux) printf 'linux' ;;
-    Darwin) printf 'macos' ;;
-    *) printf 'unknown' ;;
-  esac
-}
-
 host_check_data_volume() {
   host_volume_role=${1#linksense-}
   case "$1" in
@@ -1764,12 +1756,12 @@ host_check_data_volume() {
   case "$host_volume_record" in "$1:local:null:"*|"$1:local:{}:"*) ;; *) return 1 ;; esac
   host_volume_labels=${host_volume_record#*:*:*:}
   if [ "$host_volume_role" = telemetry ]; then
-    # An upgrade run by the old installed CLI cannot supply an installation label.
-    if [ "$3" = true ]; then host_volume_owner=legacy
-    else host_volume_owner=$(host_installation_id "$2") || return 1
-    fi
-    [ "$host_volume_labels" = "linksense-production:critical:telemetry:$host_volume_owner:linksense:telemetry-data" ]
-    return
+    host_volume_owner=$(host_installation_id "$2") || return 1
+    case "$host_volume_labels" in
+      "linksense-production:critical:telemetry:legacy:linksense:telemetry-data"|\
+      "linksense-production:critical:telemetry:$host_volume_owner:linksense:telemetry-data") return 0 ;;
+      *) return 1 ;;
+    esac
   fi
   # Legacy data volumes lack labels. Permit them only with trusted prior state.
   if [ "$3" = true ]; then

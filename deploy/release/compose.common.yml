@@ -293,9 +293,7 @@ services:
       - /tmp:size=4g,mode=1777
     environment:
       NODE_ENV: production
-      LINKSENSE_TELEMETRY_DISABLED: ${LINKSENSE_TELEMETRY_DISABLED-false}
-      LINKSENSE_TELEMETRY_HOST_OS: ${LINKSENSE_TELEMETRY_HOST_OS:-unknown}
-      LINKSENSE_TELEMETRY_STATE_DIR: /srv/linksense/telemetry
+      LINKSENSE_UPDATE_CHECK_DISABLED: ${LINKSENSE_UPDATE_CHECK_DISABLED:-false}
       NODE_OPTIONS: ${LINKSENSE_API_NODE_OPTIONS:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       HOST: 0.0.0.0
@@ -341,7 +339,6 @@ services:
       LINKSENSE_TINYTRAFFIC_URL: ${LINKSENSE_TINYTRAFFIC_URL:-}
       LINKSENSE_TINYTRAFFIC_API_KEY: ${LINKSENSE_TINYTRAFFIC_API_KEY:-}
     volumes:
-      - telemetry-data:/srv/linksense/telemetry
       - user-data:/srv/linksense/users
     depends_on:
       migrate:
@@ -419,14 +416,6 @@ services:
     logging: *default-logging
 
 volumes:
-  # Older installed CLIs can upgrade without provisioning another external volume.
-  telemetry-data:
-    name: ${COMPOSE_PROJECT_NAME:?a project name is required}-telemetry
-    labels:
-      com.linksense.managed-by: linksense-production
-      com.linksense.persistence: critical
-      com.linksense.role: telemetry
-      com.linksense.installation: ${LINKSENSE_TELEMETRY_OWNER-legacy}
   postgres-data:
     external: true
     name: ${LINKSENSE_POSTGRES_VOLUME}

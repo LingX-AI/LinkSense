@@ -35,44 +35,21 @@ function directory(t) {
   return dir
 }
 
-test("telemetry policy survives an interrupted install, repair, upgrade, conversion and legacy repair", t => {
+test("obsolete telemetry settings are removed from generated runtime and state files", t => {
   const dir = directory(t)
   const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
   mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, ".env"), "LINKSENSE_TELEMETRY_DISABLED=true\nLINKSENSE_TELEMETRY_OWNER=legacy\nLINKSENSE_TELEMETRY_HOST_OS=linux\n")
   const result = run(`
 ${["write_pending_state", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
 fail() { echo "$1" >&2; exit 1; }
-load_runtime_env() {
-  grep '^LINKSENSE_TELEMETRY_' "$INSTALL_DIR/.env" > "$INSTALL_DIR/test.env" || [ "$?" = 1 ]
-  load_strict_env "$INSTALL_DIR/test.env" runtime
-}
-docker() { [ "$1 $2" = "volume ls" ]; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
 touch "$TMP_ROOT/resources/compose.common.yml"
-REQUESTED_TELEMETRY_DISABLED=true
 write_and_activate_runtime_env
 ! grep -q '^LINKSENSE_TELEMETRY_' "$INSTALL_DIR/.env" || exit 11
 write_pending_state
-unset REQUESTED_TELEMETRY_DISABLED STATE_STARTED_AT STATE_TELEMETRY_DISABLED
 load_strict_env "$INSTALL_DIR/install.pending" state
-printf 'volumes:\\n  telemetry-data:\\n' > "$TMP_ROOT/resources/compose.common.yml"
-write_and_activate_runtime_env
-grep -Fxq LINKSENSE_TELEMETRY_DISABLED=true "$INSTALL_DIR/.env" || exit 12
-grep -Fxq LINKSENSE_TELEMETRY_HOST_OS=macos "$INSTALL_DIR/.env" || exit 13
-STATE_INSTALLED_AT=$STATE_STARTED_AT
-unset STATE_TELEMETRY_DISABLED
-HOST_OS=Linux
-EDITION=full
-REQUESTED_TELEMETRY_DISABLED=false
-for ACTION in upgrade convert repair; do
-  load_runtime_env
-  write_and_activate_runtime_env
-  grep -Fxq LINKSENSE_TELEMETRY_DISABLED=true "$INSTALL_DIR/.env" || exit 14
-  grep -Fxq LINKSENSE_TELEMETRY_HOST_OS=linux "$INSTALL_DIR/.env" || exit 15
-  grep -Fxq "LINKSENSE_TELEMETRY_OWNER=$(host_installation_id "$STATE_INSTALLED_AT")" "$INSTALL_DIR/.env" || exit 16
-done
-printf 'services:\\n  api:\\n' > "$TMP_ROOT/resources/compose.common.yml"
-write_and_activate_runtime_env
-! grep -q '^LINKSENSE_TELEMETRY_' "$INSTALL_DIR/.env"`, {
+! grep -q 'TELEMETRY' "$INSTALL_DIR/install.pending"`, {
     ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, ACTION: "install", EDITION: "core", HOST_OS: "Darwin",
     LINKSENSE_TELEMETRY_HOST_OS: "linux", LINKSENSE_TELEMETRY_DISABLED: "false", LINKSENSE_PLATFORM: "linux-arm64",
     RELEASE_VERSION: "v0.3.17", MANIFEST_SHA256: "a".repeat(64), RESOURCE_HOST_ADAPTATION_FORMAT: "1",
@@ -81,34 +58,29 @@ write_and_activate_runtime_env
   assert.equal(statSync(path.join(dir, ".env")).mode & 0o777, 0o600)
 })
 
-test("pending telemetry opt-outs survive upgrades to supporting releases only", t => {
+test("obsolete pending opt-outs are ignored and no longer written", t => {
   const dir = directory(t)
   mkdirSync(path.join(dir, "resources"))
   const result = run(`
 ${["write_upgrade_pending", "load_strict_env"].map(fn).join("\n")}
 fail() { exit 23; }
-REQUESTED_TELEMETRY_DISABLED=true
 UPGRADE_FROM_VERSION=v0.3.16
 UPGRADE_STARTED_AT=2026-12-07T00:00:00Z
 UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/backup.dump
 UPGRADE_BACKUP_SHA256=$MANIFEST_SHA256
-printf 'services:\\n  api:\\n' > "$TMP_ROOT/resources/compose.common.yml"
 write_upgrade_pending false
 ! grep -q TELEMETRY "$INSTALL_DIR/upgrade.pending" || exit 11
-printf 'volumes:\\n  telemetry-data:\\n' >> "$TMP_ROOT/resources/compose.common.yml"
-write_upgrade_pending false
-unset REQUESTED_TELEMETRY_DISABLED UPGRADE_TELEMETRY_DISABLED
+printf 'UPGRADE_TELEMETRY_DISABLED=true\\n' >> "$INSTALL_DIR/upgrade.pending"
 load_strict_env "$INSTALL_DIR/upgrade.pending" upgrade
-[ "$UPGRADE_TELEMETRY_DISABLED" = true ] || exit 12
 write_upgrade_pending true
-grep -Fxq UPGRADE_TELEMETRY_DISABLED=true "$INSTALL_DIR/upgrade.pending"`, {
+! grep -q TELEMETRY "$INSTALL_DIR/upgrade.pending"`, {
     TMP_ROOT: dir, INSTALL_DIR: dir, RELEASE_VERSION: "v0.3.17", LINKSENSE_PLATFORM: "linux-amd64", EDITION: "core",
     MANIFEST_SHA256: "a".repeat(64),
   })
   assert.equal(result.status, 0, result.stderr)
 })
 
-test("telemetry runtime accepts only exact policy, host and ownership values", t => {
+test("obsolete telemetry runtime keys are skipped without validation", t => {
   const dir = directory(t)
   const envFile = path.join(dir, ".env")
   const load = value => {
@@ -120,12 +92,11 @@ load_strict_env "$FILE" runtime`, { FILE: envFile }).status
   for (const setting of ["DISABLED=true", "DISABLED=false", "HOST_OS=linux", "HOST_OS=macos", "HOST_OS=unknown", "OWNER=legacy"]) {
     assert.equal(load(setting), 0, setting)
   }
-  for (const setting of ["DISABLED=", "DISABLED=0", "DISABLED=no", "HOST_OS=darwin", "OWNER=other", "STATE_DIR=/tmp"]) {
-    assert.notEqual(load(setting), 0, setting)
-  }
+  for (const setting of ["DISABLED=", "DISABLED=0", "HOST_OS=darwin", "OWNER=other"]) assert.equal(load(setting), 0, setting)
+  assert.notEqual(load("STATE_DIR=/tmp"), 0)
 })
 
-test("telemetry storage rejects other installations, unknown Compose projects and bind mounts", t => {
+test("legacy telemetry volume checks reject foreign installations, projects and bind mounts", t => {
   const dir = directory(t)
   const result = run(`
 docker() { printf '%s\\n' "linksense-telemetry:local:$options:linksense-production:critical:telemetry:$owner:$project:telemetry-data"; }
@@ -134,6 +105,7 @@ owner=$(host_installation_id installed)
 project=linksense
 options=null
 check false
+check true
 project=foreign
 ! check false || exit 11
 project=linksense
@@ -141,10 +113,54 @@ options=bind
 ! check false || exit 12
 options=null
 owner=$(host_installation_id other)
-! check true || exit 13
+! check false || exit 13
+! check true || exit 14
 owner=legacy
-! check false || exit 14
+check false || exit 14
+owner=$(host_installation_id installed)
 check true`, { INSTALL_DIR: dir })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+test("CLI removes only unmounted telemetry volumes after a Compose upgrade", t => {
+  const dir = directory(t)
+  const cliSource = readFileSync(path.join(process.cwd(), "deploy/release/linksense-cli.sh"), "utf8")
+  const cleaner = cliSource.match(/^remove_obsolete_telemetry_volume\(\) \{[\s\S]*?^\}/mu)[0]
+  mkdirSync(path.join(dir, "state"), { recursive: true })
+  writeFileSync(path.join(dir, ".env"), "")
+  writeFileSync(path.join(dir, "install-state.env"), "STATE_DATA_VOLUMES=linksense-postgres,linksense-telemetry\n", { mode: 0o600 })
+  writeFileSync(path.join(dir, "compose.common.yml"), "services:\n")
+  const result = run(`
+telemetry_volume=true
+STATE_FILE=${path.join(dir, "install-state.env")}
+INSTALL_DIR=${path.join(dir)}
+legacy_telemetry=false
+installed_at=2026-12-04T00:00:00Z
+${cleaner}
+check_volume_ownership() { [ "$ALLOW_LABEL" = ok ]; }
+ALLOW_LABEL=no
+removed=0
+docker() {
+  case "$1" in
+    ps) [ "\${BUSY:-no}" = no ] || echo container-id ;;
+    volume) case "$2" in rm) removed=$((removed + 1)) ;; esac ;;
+  esac
+}
+remove_obsolete_telemetry_volume
+[ "$removed" = 0 ] || exit 11
+ALLOW_LABEL=ok
+BUSY=yes
+remove_obsolete_telemetry_volume
+[ "$removed" = 0 ] || exit 12
+BUSY=no
+remove_obsolete_telemetry_volume
+[ "$removed" = 1 ] || exit 13
+grep -q '^STATE_DATA_VOLUMES=linksense-postgres$' "$STATE_FILE" || exit 14
+echo '  telemetry-data:' >> "$INSTALL_DIR/compose.common.yml"
+telemetry_volume=true
+remove_obsolete_telemetry_volume
+[ "$removed" = 1 ] || exit 15
+`, { INSTALL_DIR: dir })
   assert.equal(result.status, 0, result.stderr)
 })
 
