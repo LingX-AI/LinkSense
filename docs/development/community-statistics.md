@@ -1,8 +1,11 @@
 # Automatic update check reporting
 
-Administrators have one setting on **System update**: **Check for updates
-automatically**. It is enabled by default. Disabling it stops automatic update
-requests; an explicit **Check now** action still performs one check.
+**Check for updates automatically** defaults to on for fresh installations and
+upgrades without a saved setting. The administrator web app requests update
+status on load and every 30 minutes while active. The API checks for a release
+when the cache is due. There is no background heartbeat, so unattended
+deployments can be absent from recent activity. Turning off automatic checks
+still allows **Check now**, which sends the same fields and also counts.
 
 When a check runs, the API sends the random deployment instance ID, current
 version, edition, runtime architecture and operating system to
@@ -19,15 +22,18 @@ request body history or individual update checks. Repeated checks from the same
 deployment update its last-contact row instead of creating another deployment.
 Inactive rows are deleted by the 15-minute `cleanup` after 90 days, while a
 separate `update_dedup` HMAC digest prevents recounting the instance in
-`daily`/`total` if it returns. First-time counts respect `STATS_DAILY_LIMIT`.
+`daily`/`total` if it returns. Only first-time counts use `STATS_DAILY_LIMIT`.
+The previous opt-in registration used a different identity. Check the legacy
+total before release because an existing registration can count again on upgrade.
 
 To prevent development, test and CI instances from polluting production
 statistics, the API forces update checks off when `NODE_ENV !== "production"`,
 `CI` or `VITEST` is set, or `LINKSENSE_UPDATE_CHECK_DISABLED=true` is configured.
 
-The response is cached briefly by the website. The API caches the projected
-release status in Redis for the automatic interval. A failed check is retried
-after five minutes and never exposes upstream response content.
+The website caches successful checks for five minutes. During an upstream
+outage it can reuse the last successful result for up to ten minutes in total.
+The API uses Redis to defer the next automatic check for six hours on success
+or five minutes on failure. A later web request triggers the next check.
 
 ## Verification
 

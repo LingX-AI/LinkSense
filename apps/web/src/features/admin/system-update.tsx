@@ -119,7 +119,7 @@ export function SystemUpdateSettings() {
       <Card>
         <CardHeader>
           <CardTitle>{t("systemUpdate.overview.title")}</CardTitle>
-          <CardDescription>
+          <CardDescription id="system-update-description">
             {t("systemUpdate.overview.description")}
           </CardDescription>
           <CardAction>
@@ -166,6 +166,7 @@ export function SystemUpdateSettings() {
             </Label>
             <Switch
               id="system-update-auto-check"
+              aria-describedby="system-update-description"
               checked={
                 status.status === "unavailable" ? false : status.auto_check
               }
@@ -183,6 +184,7 @@ export function SystemUpdateSettings() {
             <Button
               type="button"
               variant="outline"
+              aria-describedby="system-update-description"
               disabled={refresh.isPending}
               onClick={() => refresh.mutate()}
             >

@@ -4865,7 +4865,8 @@ export const jaJP = {
     },
     overview: {
       title: "バージョンの状態",
-      description: "公式 LinkSense リリースを自動確認します。",
+      description:
+        "自動・手動のどちらでも、更新の確認と導入数の集計のため、ランダムなインスタンス ID、バージョン、エディション、OS、アーキテクチャを LinkSense に送信します。",
     },
     currentVersion: "現在のバージョン",
     latestVersion: "最新バージョン",

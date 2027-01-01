@@ -4578,7 +4578,8 @@ export const enUS = {
     },
     overview: {
       title: "Version status",
-      description: "Automatically check official LinkSense releases.",
+      description:
+        "Automatic and manual checks send a random instance ID, version, edition, operating system and architecture to LinkSense to check for updates and count deployments.",
     },
     currentVersion: "Current version",
     latestVersion: "Latest version",

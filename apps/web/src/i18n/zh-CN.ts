@@ -4267,7 +4267,8 @@ export const zhCN = {
     },
     overview: {
       title: "版本状态",
-      description: "自动检查 LinkSense 官方正式发布。",
+      description:
+        "自动和手动检查都会向 LinkSense 官网发送随机实例 ID、版本、部署类型、运行系统和架构，用于查询更新和统计部署数量。",
     },
     currentVersion: "当前版本",
     latestVersion: "最新版本",
