@@ -432,8 +432,8 @@ importers:
         specifier: 4.1.2
         version: 4.1.2
       i18next:
-        specifier: ^25.10.10
-        version: 25.10.10(@typescript/typescript6@6.0.2)
+        specifier: ^27.2.17
+        version: 27.2.17(@typescript/typescript6@6.0.2)
       ioredis:
         specifier: ^6.2.0
         version: 6.2.0(supports-color@8.1.1)
@@ -926,8 +926,8 @@ importers:
         specifier: 2.6.8
         version: 2.6.8
       i18next:
-        specifier: ^26.7.2
-        version: 26.7.2(@typescript/typescript6@6.0.2)
+        specifier: ^27.2.17
+        version: 27.2.17(@typescript/typescript6@6.0.2)
       jspdf:
         specifier: ^4.2.1
         version: 4.2.1
@@ -960,7 +960,7 @@ importers:
         version: 6.5.438
       pptx-react-viewer:
         specifier: 1.17.0
-        version: 1.17.0(patch_hash=85e71f08b461cfdabaf0ed83436d95b48cb26bbc7e3de48525e44737166652f5)(fast-xml-parser@5.12.1)(framer-motion@12.43.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(i18next@26.7.2(@typescript/typescript6@6.0.2))(jspdf@4.2.1)(jszip@3.10.2)(lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(@typescript/typescript6@6.0.2)(i18next@26.7.2(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)(supports-color@8.1.1)
+        version: 1.17.0(patch_hash=85e71f08b461cfdabaf0ed83436d95b48cb26bbc7e3de48525e44737166652f5)(fast-xml-parser@5.12.1)(framer-motion@12.43.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(i18next@27.2.17(@typescript/typescript6@6.0.2))(jspdf@4.2.1)(jszip@3.10.2)(lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(@typescript/typescript6@6.0.2)(i18next@27.2.17(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)(supports-color@8.1.1)
       prosemirror-view:
         specifier: 1.44.4
         version: 1.44.4
@@ -981,7 +981,7 @@ importers:
         version: 19.3.1(react@19.3.1)
       react-i18next:
         specifier: ^17.1.13
-        version: 17.1.13(@typescript/typescript6@6.0.2)(i18next@26.7.2(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 17.1.13(@typescript/typescript6@6.0.2)(i18next@27.2.17(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-icons:
         specifier: ^5.7.0
         version: 5.7.0(react@19.3.1)
@@ -8841,16 +8841,9 @@ packages:
     resolution: {integrity: sha512-Y93lCzHYgGWdrJ66yIktxiaGULYc6oGiABxhcO5AufBeOyoIdZF7bIfLaOrbM0iGIOXQQgxxRrFEnb+Y6w1n4A==}
     engines: {node: '>=10.18'}
 
-  i18next@25.10.10:
-    resolution: {integrity: sha512-cqUW2Z3EkRx7NqSyywjkgCLK7KLCL6IFVFcONG7nVYIJ3ekZ1/N5jUsihHV6Bq37NfhgtczxJcxduELtjTwkuQ==}
-    peerDependencies:
-      typescript: ^5 || ^6
-    peerDependenciesMeta:
-      typescript:
-        optional: true
-
-  i18next@26.7.2:
-    resolution: {integrity: sha512-RsOY3BeaCDdkk52NeJSFAXELQ2rQXBO/tOub6L8ue2ICPfR/FRDWDOfEDg4xMPd1SqO5goVYQ6i72qWEUB/PPw==}
+  i18next@27.2.17:
+    resolution: {integrity: sha512-VZAEDI25uGsPVmOAeYk8a29XSGmTrJEP83ajqUNXWO301xSAV7/tWMcobE3nkPnI74dZtyo+f7qBLxHCQJYF1w==}
+    engines: {node: '>=22'}
     peerDependencies:
       typescript: ^5 || ^6 || ^7
     peerDependenciesMeta:
@@ -23069,13 +23062,7 @@ snapshots:
 
   hyperdyperid@1.2.0: {}
 
-  i18next@25.10.10(@typescript/typescript6@6.0.2):
-    dependencies:
-      '@babel/runtime': 7.29.20
-    optionalDependencies:
-      typescript: '@typescript/typescript6@6.0.2'
-
-  i18next@26.7.2(@typescript/typescript6@6.0.2):
+  i18next@27.2.17(@typescript/typescript6@6.0.2):
     optionalDependencies:
       typescript: '@typescript/typescript6@6.0.2'
 
@@ -25516,20 +25503,20 @@ snapshots:
 
   powershell-utils@0.2.1: {}
 
-  pptx-react-viewer@1.17.0(patch_hash=85e71f08b461cfdabaf0ed83436d95b48cb26bbc7e3de48525e44737166652f5)(fast-xml-parser@5.12.1)(framer-motion@12.43.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(i18next@26.7.2(@typescript/typescript6@6.0.2))(jspdf@4.2.1)(jszip@3.10.2)(lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(@typescript/typescript6@6.0.2)(i18next@26.7.2(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)(supports-color@8.1.1):
+  pptx-react-viewer@1.17.0(patch_hash=85e71f08b461cfdabaf0ed83436d95b48cb26bbc7e3de48525e44737166652f5)(fast-xml-parser@5.12.1)(framer-motion@12.43.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(i18next@27.2.17(@typescript/typescript6@6.0.2))(jspdf@4.2.1)(jszip@3.10.2)(lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(@typescript/typescript6@6.0.2)(i18next@27.2.17(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-icons@5.7.0(react@19.3.1))(react@19.3.1)(supports-color@8.1.1):
     dependencies:
       clsx: 2.1.1
       dompurify: 3.5.0
       fast-xml-parser: 5.12.1
       framer-motion: 12.43.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       html2canvas-pro: 2.6.8
-      i18next: 26.7.2(@typescript/typescript6@6.0.2)
+      i18next: 27.2.17(@typescript/typescript6@6.0.2)
       jspdf: 4.2.1
       jszip: 3.10.2
       lucide-react: 1.94.0(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      react-i18next: 17.1.13(@typescript/typescript6@6.0.2)(i18next@26.7.2(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react-i18next: 17.1.13(@typescript/typescript6@6.0.2)(i18next@27.2.17(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-icons: 5.7.0(react@19.3.1)
       tailwind-merge: 3.7.3
     optionalDependencies:
@@ -25858,11 +25845,11 @@ snapshots:
 
   react-fast-compare@3.2.4: {}
 
-  react-i18next@17.1.13(@typescript/typescript6@6.0.2)(i18next@26.7.2(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-i18next@17.1.13(@typescript/typescript6@6.0.2)(i18next@27.2.17(@typescript/typescript6@6.0.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.20
       html-parse-stringify: 4.0.1
-      i18next: 26.7.2(@typescript/typescript6@6.0.2)
+      i18next: 27.2.17(@typescript/typescript6@6.0.2)
       react: 19.3.1
       use-sync-external-store: 1.7.0(react@19.3.1)
     optionalDependencies:
