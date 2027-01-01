@@ -556,15 +556,19 @@ test("release smoke blocks update checks and rejects statistics volumes on API r
     ] },
     Mounts: [],
   }
-  verifyTelemetryIsolation([api, structuredClone(api)], "unknown")
-  assert.throws(() => verifyTelemetryIsolation([{ ...api, Mounts: [{ Name: "linksense-telemetry", Destination: "/srv/linksense/telemetry" }] }], "unknown"), /volume/iu)
+  verifyTelemetryIsolation([api, structuredClone(api)])
+  assert.throws(() => verifyTelemetryIsolation([{ ...api, Mounts: [{ Name: "linksense-telemetry", Destination: "/srv/linksense/telemetry" }] }]), /volume/iu)
   const second = structuredClone(api)
   second.Config.Env.push("LINKSENSE_TELEMETRY_DISABLED=true")
-  assert.throws(() => verifyTelemetryIsolation([second], "unknown"), /Obsolete/u)
+  assert.throws(() => verifyTelemetryIsolation([second]), /Obsolete/u)
   second.Config.Env = ["LINKSENSE_TELEMETRY_DISABLED=false"]
-  assert.throws(() => verifyTelemetryIsolation([api, second], "unknown"), /Obsolete/u)
+  assert.throws(() => verifyTelemetryIsolation([api, second]), /Obsolete/u)
   second.Config.Env.shift()
-  assert.throws(() => verifyTelemetryIsolation([api, second], "unknown"), /configured environment/iu)
+  assert.throws(() => verifyTelemetryIsolation([api, second]), /update check/iu)
+  verifyTelemetryIsolation([second], { legacy: true })
+  second.Config.Env.push("LINKSENSE_UPDATE_CHECK_DISABLED=false")
+  assert.throws(() => verifyTelemetryIsolation([second], { legacy: true }), /update check/iu)
+  assert.throws(() => verifyTelemetryIsolation([api, second]), /update check/iu)
 })
 
 test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {

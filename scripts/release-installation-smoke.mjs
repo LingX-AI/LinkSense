@@ -266,7 +266,7 @@ export function verifyInstalledContainers(containers, manifest, edition, harness
   }
 }
 
-export function verifyTelemetryIsolation(containers, hostOS) {
+export function verifyTelemetryIsolation(containers, { legacy = false } = {}) {
   const directory = "/srv/linksense/telemetry"
   let replicas = 0
   for (const { Config, Mounts } of containers) {
@@ -275,8 +275,8 @@ export function verifyTelemetryIsolation(containers, hostOS) {
     if (Config.Labels["com.docker.compose.service"] !== "api") continue
     replicas++
     assert.ok(!Config.Env.some(entry => entry.startsWith("LINKSENSE_TELEMETRY_")), "Obsolete telemetry variables must not be configured")
-    const updateCheckDisabled = process.env.LINKSENSE_UPDATE_CHECK_DISABLED ?? "true"
-    assert.ok(Config.Env.includes(`LINKSENSE_UPDATE_CHECK_DISABLED=${updateCheckDisabled}`), "API update check setting must match the configured environment")
+    const flag = Config.Env.find(entry => entry.startsWith("LINKSENSE_UPDATE_CHECK_DISABLED="))
+    if (!legacy || flag !== undefined) assert.equal(flag, "LINKSENSE_UPDATE_CHECK_DISABLED=true", "Smoke tests must disable API update checks")
   }
   assert.ok(replicas > 0, "Missing API")
 }
@@ -653,7 +653,9 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     const common = (await readFile(path.join(installDirectory, "compose.common.yml"), "utf8")).split("\n")
     assert.ok(!common.includes("  telemetry-data:"), "Release compose must not declare a telemetry volume")
     assert.ok(!Object.keys(env).some(key => key.startsWith("LINKSENSE_TELEMETRY_")), "Release .env must not configure telemetry")
-    verifyTelemetryIsolation(containers, "unknown")
+    const published = manifest.RELEASE_VERSION === report.upgradeFrom || (manager && !report.installerTest)
+    const legacy = published && !(await readFile(path.join(installDirectory, "compose.common.yml"), "utf8")).includes("LINKSENSE_UPDATE_CHECK_DISABLED")
+    verifyTelemetryIsolation(containers, { legacy })
     if (defaultWorld && common.includes("  world-init:")) {
       verifyDefaultWorldEnvironment(env)
     }
@@ -1065,6 +1067,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       await upgrade()
       if (useInstalledUpgrade) {
         await step("start the upgraded release with default World settings", async () => {
+          // v0.3.16 passes the smoke override to Compose but cannot persist the new key.
+          if (!(await readInstalled(".env")).LINKSENSE_UPDATE_CHECK_DISABLED) {
+            await appendFile(path.join(installDirectory, ".env"), "LINKSENSE_UPDATE_CHECK_DISABLED=true\n")
+          }
           await run(installedCli, ["stop"], { env: environment, timeout: 300000 })
           await run(installedCli, ["start"], { env: environment, timeout: 600000 })
           verifyDefaultWorldEnvironment(await readInstalled(".env"))

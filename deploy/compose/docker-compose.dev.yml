@@ -2,7 +2,6 @@ services:
   migrate:
     environment:
       NODE_ENV: development
-      LINKSENSE_UPDATE_CHECK_DISABLED: "true"
     build:
       labels:
         com.linksense.development.owner: ${LINKSENSE_DEV_RESOURCE_OWNER:-unmanaged}

@@ -293,7 +293,7 @@ services:
       - /tmp:size=4g,mode=1777
     environment:
       NODE_ENV: production
-      LINKSENSE_UPDATE_CHECK_DISABLED: ${LINKSENSE_UPDATE_CHECK_DISABLED:-false}
+      LINKSENSE_UPDATE_CHECK_DISABLED: ${LINKSENSE_UPDATE_CHECK_DISABLED-false}
       NODE_OPTIONS: ${LINKSENSE_API_NODE_OPTIONS:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       HOST: 0.0.0.0

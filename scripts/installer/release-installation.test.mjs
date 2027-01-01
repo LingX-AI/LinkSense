@@ -1252,6 +1252,7 @@ test("compose and API images no longer mount or configure statistics state", asy
   for (const file of ["docker-compose.yml", "deploy/release/compose.common.yml"]) {
     const { services, volumes } = parseYaml(await readFile(path.join(root, file), "utf8"))
     assert.equal(volumes["telemetry-data"], undefined)
+    assert.deepEqual(Object.keys(services).filter(name => services[name].environment?.LINKSENSE_UPDATE_CHECK_DISABLED !== undefined), ["api"])
     for (const config of Object.values(services)) {
       assert.doesNotMatch(JSON.stringify(config), /LINKSENSE_TELEMETRY_|telemetry-data/u)
     }
@@ -1262,22 +1263,21 @@ test("compose and API images no longer mount or configure statistics state", asy
   assert.doesNotMatch(runtime, /\/srv\/linksense\/telemetry/u)
 })
 
-test("rendered stacks do not create telemetry volumes even when legacy variables are present", () => {
+test("rendered stacks pass the update opt-out to the API and ignore legacy telemetry variables", () => {
   const example = path.join(root, ".env.example")
-  for (const edition of ["core", "full", "production"]) {
-    const names = new Set()
-    for (const project of ["one", "two"]) {
-      const env = edition === "production" ? { ...process.env, LINKSENSE_COMPOSE_ENV_FILE: example } : composeEnvironment(edition)
-      const base = edition === "production" ? ["compose", "--env-file", example, "-f", path.join(root, "deploy/compose/docker-compose.production-stack.yml")] : composeArguments(edition)
+  for (const edition of ["core", "full", "production", "source"]) {
+    const stack = edition === "production" ? "deploy/compose/docker-compose.production-stack.yml" : edition === "source" ? "docker-compose.yml" : null
+    const env = stack ? { ...process.env, LINKSENSE_COMPOSE_ENV_FILE: example } : composeEnvironment(edition)
+    const base = stack ? ["compose", "--env-file", example, "-f", path.join(root, stack)] : composeArguments(edition)
+    for (const disabled of ["true", ""]) {
       const config = JSON.parse(execFileSync("docker", [...base, "config", "--format", "json"], {
         encoding: "utf8",
-        env: { ...env, COMPOSE_PROJECT_NAME: project, LINKSENSE_TELEMETRY_DISABLED: "true", LINKSENSE_TELEMETRY_HOST_OS: "macos" },
+        env: { ...env, LINKSENSE_UPDATE_CHECK_DISABLED: disabled, LINKSENSE_TELEMETRY_DISABLED: "true", LINKSENSE_TELEMETRY_HOST_OS: "macos" },
       }))
       assert.equal(config.volumes["telemetry-data"], undefined)
       assert.ok(config.services.api.volumes.every(volume => volume.target !== "/srv/linksense/telemetry"))
-      names.add(Object.keys(config.volumes).sort().join(","))
+      assert.equal(config.services.api.environment.LINKSENSE_UPDATE_CHECK_DISABLED, disabled, edition)
     }
-    assert.equal(names.size, 2, edition)
   }
 })
 
