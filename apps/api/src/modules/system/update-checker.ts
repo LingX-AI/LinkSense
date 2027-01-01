@@ -14,7 +14,8 @@ const UPDATE_CHECK_URL = "https://linksense.org/api/update/check/"
 const AUTOMATIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000
 const FAILED_CHECK_RETRY_INTERVAL_MS = 5 * 60 * 1_000
 const CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
-const REQUEST_TIMEOUT_MS = 5_000
+// Allow two 2s database waits and the service's 3s upstream timeout before fallback.
+const REQUEST_TIMEOUT_MS = 9_000
 const UPDATE_RESPONSE_MAX_BYTES = 1_000_000
 
 const cachedUpdateCheckSchema = z.strictObject({

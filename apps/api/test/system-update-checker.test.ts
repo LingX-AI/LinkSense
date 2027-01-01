@@ -81,6 +81,18 @@ describe("SystemUpdateChecker", () => {
     })
   })
 
+  it("allows the service to finish its upstream timeout and cache fallback", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    try {
+      const fetch = vi.fn().mockResolvedValue(updateResponse())
+      await checker(fetch).getStatus()
+      expect(timeout).toHaveBeenCalledWith(9_000)
+      expect(fetch.mock.calls[0]?.[1].signal).toBe(timeout.mock.results[0]?.value)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it("reports up to date when the latest release is not newer", async () => {
     const fetch = vi.fn().mockResolvedValue(
       updateResponse({ ...release, version: "v0.1.1" }),
