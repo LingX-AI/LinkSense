@@ -6,6 +6,10 @@ import {
   localizedErrorMessage,
 } from "@linksense/shared"
 
+import {
+  auditActionOptions,
+  translateAuditValue,
+} from "@/features/admin/audit-i18n"
 import i18n, {
   getStoredLanguagePreference,
   resolveBrowserLanguage,
@@ -1401,6 +1405,20 @@ describe("i18n resources", () => {
       expect(fallback.t(key, { lng: locale })).toContain("应用与工具")
     }
   })
+
+  it.each(supportedLanguages)(
+    "keeps retired update actions readable only in historical rows in %s",
+    (locale) => {
+      const t = i18n.getFixedT(locale)
+      const codes = auditActionOptions(t).map(({ code }) => code)
+      const retired = "community_statistics_updated"
+      expect(codes).not.toContain(retired)
+      expect(codes).toContain("system_update_settings_updated")
+      expect(translateAuditValue(t, "actions", retired)).toBe(
+        i18n.getResource(locale, "translation", "auditValues.actions." + retired)
+      )
+    }
+  )
 
   it("uses audit log terminology in navigation and page titles", () => {
     expect(zhCN.nav.audit).toBe("审计日志")

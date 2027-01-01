@@ -24,6 +24,7 @@ export function translateAuditValue(
 
 export function auditActionOptions(t: TFunction): AuditActionOption[] {
   return auditActionCodes
+    .filter((code) => code !== "community_statistics_updated")
     .map((code) => ({
       code,
       label: translateAuditValue(t, "actions", code),
