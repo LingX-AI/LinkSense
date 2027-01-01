@@ -21,7 +21,7 @@ import {
   updateImageUnderstandingSelectionSchema,
   updateMaintenanceSettingsSchema,
   updateRegistrationSettingsSchema,
-  updateTelemetrySchema,
+  updateSystemUpdateSettingsSchema,
   updateModelAvailabilitySchema,
   updateModelProviderSettingsSchema,
   modelProviderProbeInputSchema,
@@ -113,27 +113,44 @@ export const adminSystemRoutes: FastifyPluginAsync<{
 }> = async (app, { services }) => {
   app.addHook("preHandler", app.requireAdmin)
 
-  app.get("/telemetry", async (request, reply) =>
-    reply.header("cache-control", "private, no-store").send(ok(await services.telemetry.status(), request.id))
-  )
-
-  app.patch("/telemetry", async (request, reply) => {
-    const actor = (request as AuthenticatedRequest).authUser
-    const result = await services.telemetry.update(actor.id, updateTelemetrySchema.parse(request.body))
-    return reply.header("cache-control", "private, no-store").send(ok(result, request.id))
+  app.get("/system-update", async (request, reply) => {
+    const settings = await services.systemUpdateSettings.read()
+    return reply
+      .header("cache-control", "private, no-store")
+      .send(
+        ok(
+          await services.systemUpdate.getStatus(false, settings.auto_check),
+          request.id,
+        ),
+      )
   })
 
-  app.get("/system-update", async (request, reply) =>
-    reply
+  app.post("/system-update/check", async (request, reply) => {
+    const settings = await services.systemUpdateSettings.read()
+    return reply
       .header("cache-control", "private, no-store")
-      .send(ok(await services.systemUpdate.getStatus(), request.id)),
-  )
+      .send(
+        ok(
+          await services.systemUpdate.getStatus(true, settings.auto_check),
+          request.id,
+        ),
+      )
+  })
 
-  app.post("/system-update/check", async (request, reply) =>
-    reply
+  app.patch("/system-update", async (request, reply) => {
+    const actor = (request as AuthenticatedRequest).authUser
+    const result = await services.systemUpdateSettings.update(
+      actor.id,
+      updateSystemUpdateSettingsSchema.parse(request.body),
+      {
+        ipAddress: request.ip,
+        userAgent: request.headers["user-agent"] ?? null,
+      },
+    )
+    return reply
       .header("cache-control", "private, no-store")
-      .send(ok(await services.systemUpdate.getStatus(true), request.id)),
-  )
+      .send(ok(result, request.id))
+  })
 
   app.get("/agent-runtime", async (request, reply) =>
     reply.header("cache-control", "private, no-store").send(ok(await services.runner.agentRuntime(), request.id))

@@ -501,6 +501,7 @@ export const auditMessages = {
     "self_registration_unavailable": "Cadastro próprio indisponível",
     "system_initialization_rejected": "Inicialização do sistema rejeitada",
     "system_initialized": "Sistema inicializado",
+    "system_update_settings_updated": "Configurações de verificação automática atualizadas",
     "community_statistics_updated": "Configurações das estatísticas da comunidade atualizadas",
     "usage_exported": "Análise de uso exportada",
     privacy_masking_settings_updated: "Regras de proteção pessoal atualizadas",

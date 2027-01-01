@@ -618,9 +618,7 @@ describe("AuthService", () => {
       email: "admin@example.com",
       name: "Admin",
       password: "example7",
-      telemetry_opt_in: true,
     });
-    expect(fixture.persistence.initializeAdmin).toHaveBeenCalledWith(expect.objectContaining({ telemetryOptIn: true }));
     expect(fixture.hasher.hash).toHaveBeenCalledWith("example7");
     expect(initialized.user.role).toBe("admin");
     expect(initialized.user).not.toHaveProperty("passwordHash");
@@ -656,7 +654,6 @@ describe("AuthService", () => {
         name: "Admin",
         password: "Password1!",
         initialization_credential: "x".repeat(64),
-        telemetry_opt_in: true,
       }),
     ).rejects.toMatchObject({
       code: "SYSTEM_INITIALIZATION_CREDENTIAL_INVALID",

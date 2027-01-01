@@ -59,9 +59,8 @@ import { HarnessSessionBindingService } from "./modules/conversations/harness-se
 import { FileService } from "./modules/files/service.js";
 import { ConversationEventService } from "./modules/events/service.js";
 import { SystemService } from "./modules/system/service.js";
-import { TelemetryService } from "./modules/telemetry/service.js";
-import { TelemetryScheduler } from "./modules/telemetry/scheduler.js";
 import { SystemUpdateChecker } from "./modules/system/update-checker.js";
+import { SystemUpdateSettingsService } from "./modules/system/update-settings.js";
 import { AgentRuntimeCatalogReader } from "./modules/system/agent-runtime-catalog.js";
 import { AppError } from "./lib/errors.js";
 import { BackgroundJobs } from "./adapters/jobs.js";
@@ -247,9 +246,8 @@ export type AppServices = {
   files: FileService;
   events: ConversationEventService;
   system: SystemService;
-  telemetry: TelemetryService;
-  telemetryScheduler: Pick<TelemetryScheduler, "start" | "close">;
   systemUpdate: SystemUpdateChecker;
+  systemUpdateSettings: SystemUpdateSettingsService;
   agentRuntimeCatalog: AgentRuntimeCatalogReader;
   jobs: BackgroundJobs;
   passwordResetMail: PasswordResetMailDeliveryQueue;
@@ -938,11 +936,16 @@ export function createServices(input: {
   events.configureRecoveryScheduler(new TaskRecoveryScheduler(
     input.config, input.prisma, input.redis, events, conversations,
   ));
+  const systemUpdateSettings = new SystemUpdateSettingsService(input.prisma);
   const systemUpdate = new SystemUpdateChecker(
     input.config.releaseVersion,
     input.redis,
+    {
+      enabled: !input.config.updateCheck.disabled,
+      edition: input.config.edition,
+      instanceId: () => systemUpdateSettings.instanceId(),
+    },
   );
-  const telemetry = new TelemetryService(input.prisma, input.config);
   const webSiteBackends = new WebSiteBackendService(new WebSiteBackendRepository(input.prisma), input.storage, input.config);
   const webSiteAnalytics = input.config.analytics ? new WebSiteAnalytics(input.config.analytics) : undefined;
   return {
@@ -975,8 +978,7 @@ export function createServices(input: {
     events,
     system,
     systemUpdate,
-    telemetry,
-    telemetryScheduler: new TelemetryScheduler(input.config.redisUrl, telemetry, input.config.telemetry.disabled),
+    systemUpdateSettings,
     agentRuntimeCatalog: new AgentRuntimeCatalogReader(input.redis),
     jobs,
     passwordResetMail,

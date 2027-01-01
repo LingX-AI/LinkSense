@@ -1,5 +1,6 @@
 import {
   systemReleaseSchema,
+  type LinkSenseEdition,
   type SystemRelease,
   type SystemUpdateCheckErrorCode,
   type SystemUpdateStatus,
@@ -9,37 +10,22 @@ import { z } from "zod"
 
 import type { LinkSenseRedis } from "../../adapters/redis.js"
 
-const GITHUB_LATEST_RELEASE_URL =
-  "https://api.github.com/repos/LingX-AI/linksense/releases/latest"
-const GITHUB_API_VERSION = "2022-11-28"
-const GITHUB_RESPONSE_MAX_BYTES = 1_000_000
+const UPDATE_CHECK_URL = "https://linksense.org/api/update/check/"
 const AUTOMATIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000
 const FAILED_CHECK_RETRY_INTERVAL_MS = 5 * 60 * 1_000
 const CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 const REQUEST_TIMEOUT_MS = 5_000
-
-const githubReleaseSchema = z
-  .object({
-    tag_name: z.string(),
-    name: z.string().nullable(),
-    body: z.string().nullable(),
-    draft: z.literal(false),
-    prerelease: z.literal(false),
-    published_at: z.iso.datetime(),
-    html_url: z.url(),
-  })
-  .passthrough()
+const UPDATE_RESPONSE_MAX_BYTES = 1_000_000
 
 const cachedUpdateCheckSchema = z.strictObject({
-  etag: z.string().max(500).nullable(),
   release: systemReleaseSchema.nullable(),
   checked_at: z.iso.datetime(),
   next_check_at: z.iso.datetime(),
   error_code: z
     .enum([
-      "GITHUB_UNAVAILABLE",
-      "GITHUB_RATE_LIMITED",
-      "GITHUB_RESPONSE_INVALID",
+      "UPDATE_SERVICE_UNAVAILABLE",
+      "UPDATE_SERVICE_RATE_LIMITED",
+      "UPDATE_RESPONSE_INVALID",
     ])
     .nullable(),
 })
@@ -49,23 +35,44 @@ type UpdateCheckCache = Pick<
   LinkSenseRedis,
   "getSystemUpdateCache" | "setSystemUpdateCache"
 >
+type CheckedUpdateStatus = Exclude<
+  SystemUpdateStatus,
+  { status: "disabled" }
+>
 
 export class SystemUpdateChecker {
-  #inFlight: Promise<SystemUpdateStatus> | null = null
+  #inFlight: Promise<CheckedUpdateStatus> | null = null
+  readonly #edition: LinkSenseEdition
+  readonly #os: "linux" | "macos" | "unknown"
+  readonly #arch: "amd64" | "arm64" | "unknown"
 
   constructor(
     private readonly currentVersion: string,
     private readonly cache: UpdateCheckCache,
     private readonly options: {
+      enabled: boolean
+      edition?: LinkSenseEdition
+      os?: "linux" | "macos" | "unknown"
+      arch?: "amd64" | "arm64" | "unknown"
+      instanceId: () => Promise<string>
       fetch?: typeof fetch
       now?: () => Date
       automaticCheckIntervalMs?: number
       failedCheckRetryIntervalMs?: number
       requestTimeoutMs?: number
-    } = {},
-  ) {}
+    },
+  ) {
+    this.#edition = options.edition ?? "full"
+    this.#os = options.os ?? runtimeOs()
+    this.#arch = options.arch ?? runtimeArch()
+  }
 
-  async getStatus(forceRefresh = false): Promise<SystemUpdateStatus> {
+  async getStatus(
+    forceRefresh = false,
+    autoCheck = true,
+  ): Promise<SystemUpdateStatus> {
+    if (!this.options.enabled) return this.#unavailable(autoCheck)
+    if (!autoCheck && !forceRefresh) return this.#disabled()
     const now = this.#now()
     const cached = await this.#readCache()
     if (
@@ -73,94 +80,78 @@ export class SystemUpdateChecker {
       cached &&
       Date.parse(cached.next_check_at) > now.getTime()
     ) {
-      return this.#projectCache(cached)
+      return this.#projectCache(cached, autoCheck)
     }
-    if (this.#inFlight) return this.#inFlight
-    const check = this.#check(cached, now).finally(() => {
-      if (this.#inFlight === check) this.#inFlight = null
-    })
-    this.#inFlight = check
-    return check
+    if (!this.#inFlight) {
+      const check = this.#check(cached, now, autoCheck).finally(() => {
+        if (this.#inFlight === check) this.#inFlight = null
+      })
+      this.#inFlight = check
+    }
+    const status = await this.#inFlight
+    return { ...status, auto_check: autoCheck }
   }
 
   async #check(
     cached: CachedUpdateCheck | null,
     checkedAt: Date,
-  ): Promise<SystemUpdateStatus> {
+    autoCheck: boolean,
+  ): Promise<CheckedUpdateStatus> {
     try {
-      const response = await (this.options.fetch ?? fetch)(
-        GITHUB_LATEST_RELEASE_URL,
-        {
-          method: "GET",
-          redirect: "error",
-          headers: {
-            Accept: "application/vnd.github+json",
-            "User-Agent": "LinkSense-update-checker",
-            "X-GitHub-Api-Version": GITHUB_API_VERSION,
-            ...(cached?.etag ? { "If-None-Match": cached.etag } : {}),
-          },
-          signal: AbortSignal.timeout(
-            this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
-          ),
+      const id = await this.options.instanceId()
+      const response = await (this.options.fetch ?? fetch)(UPDATE_CHECK_URL, {
+        method: "POST",
+        body: JSON.stringify({
+          id,
+          version: this.#reportedVersion(),
+          edition: this.#edition,
+          os: this.#os,
+          arch: this.#arch,
+        }),
+        redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
         },
-      )
-
-      if (response.status === 304) {
-        if (!cached?.release) throw new InvalidGitHubReleaseError()
-        return await this.#storeSuccess(
-          cached.release,
-          cached.etag,
-          checkedAt,
-        )
+        signal: AbortSignal.timeout(
+          this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
+        ),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new UpdateServiceError(errorCodeForStatus(response.status))
       }
-      if (
-        response.status === 429 ||
-        (response.status === 403 &&
-          response.headers.get("x-ratelimit-remaining") === "0")
-      ) {
-        throw new GitHubReleaseError("GITHUB_RATE_LIMITED")
-      }
-      if (!response.ok) throw new GitHubReleaseError("GITHUB_UNAVAILABLE")
-
       const contentLength = Number(response.headers.get("content-length"))
       if (
         Number.isFinite(contentLength) &&
-        contentLength > GITHUB_RESPONSE_MAX_BYTES
+        contentLength > UPDATE_RESPONSE_MAX_BYTES
       ) {
-        throw new InvalidGitHubReleaseError()
+        await response.body?.cancel()
+        throw new UpdateServiceError("UPDATE_RESPONSE_INVALID")
       }
-      const body = await response.text()
-      if (Buffer.byteLength(body, "utf8") > GITHUB_RESPONSE_MAX_BYTES) {
-        throw new InvalidGitHubReleaseError()
+      const text = await response.text()
+      if (Buffer.byteLength(text, "utf8") > UPDATE_RESPONSE_MAX_BYTES) {
+        throw new UpdateServiceError("UPDATE_RESPONSE_INVALID")
       }
       let json: unknown
       try {
-        json = JSON.parse(body)
+        json = JSON.parse(text)
       } catch {
-        throw new InvalidGitHubReleaseError()
+        throw new UpdateServiceError("UPDATE_RESPONSE_INVALID")
       }
-      const parsed = githubReleaseSchema.safeParse(json)
-      if (!parsed.success) throw new InvalidGitHubReleaseError()
-      const release = systemReleaseSchema.safeParse({
-        version: parsed.data.tag_name,
-        name: parsed.data.name?.trim() || parsed.data.tag_name,
-        published_at: parsed.data.published_at,
-        url: parsed.data.html_url,
-        release_notes: parsed.data.body?.trim() || null,
-      })
-      if (!release.success) throw new InvalidGitHubReleaseError()
-      return await this.#storeSuccess(
-        release.data,
-        response.headers.get("etag"),
-        checkedAt,
-      )
+      const release = systemReleaseSchema.safeParse(json)
+      if (!release.success) {
+        throw new UpdateServiceError("UPDATE_RESPONSE_INVALID")
+      }
+      return await this.#storeSuccess(release.data, checkedAt, autoCheck)
     } catch (error) {
       const errorCode =
-        error instanceof GitHubReleaseError
+        error instanceof UpdateServiceError
           ? error.code
-          : "GITHUB_UNAVAILABLE"
+          : "UPDATE_SERVICE_UNAVAILABLE"
       const failure: CachedUpdateCheck = {
-        etag: cached?.etag ?? null,
         release: cached?.release ?? null,
         checked_at: checkedAt.toISOString(),
         next_check_at: new Date(
@@ -171,17 +162,16 @@ export class SystemUpdateChecker {
         error_code: errorCode,
       }
       await this.#writeCache(failure)
-      return this.#projectCache(failure)
+      return this.#projectCache(failure, autoCheck)
     }
   }
 
   async #storeSuccess(
     release: SystemRelease,
-    etag: string | null,
     checkedAt: Date,
-  ): Promise<SystemUpdateStatus> {
+    autoCheck: boolean,
+  ): Promise<CheckedUpdateStatus> {
     const success: CachedUpdateCheck = {
-      etag,
       release,
       checked_at: checkedAt.toISOString(),
       next_check_at: new Date(
@@ -192,17 +182,21 @@ export class SystemUpdateChecker {
       error_code: null,
     }
     await this.#writeCache(success)
-    return this.#projectCache(success)
+    return this.#projectCache(success, autoCheck)
   }
 
-  #projectCache(cached: CachedUpdateCheck): SystemUpdateStatus {
+  #projectCache(
+    cached: CachedUpdateCheck,
+    autoCheck: boolean,
+  ): CheckedUpdateStatus {
     if (cached.error_code || !cached.release) {
       return {
         status: "check_failed",
         current_version: this.currentVersion,
         latest_release: null,
         checked_at: cached.checked_at,
-        error_code: cached.error_code ?? "GITHUB_RESPONSE_INVALID",
+        error_code: cached.error_code ?? "UPDATE_RESPONSE_INVALID",
+        auto_check: autoCheck,
       }
     }
     return {
@@ -213,7 +207,37 @@ export class SystemUpdateChecker {
       latest_release: cached.release,
       checked_at: cached.checked_at,
       error_code: null,
+      auto_check: autoCheck,
     }
+  }
+
+  #disabled(): SystemUpdateStatus {
+    return {
+      status: "disabled",
+      current_version: this.currentVersion,
+      latest_release: null,
+      checked_at: null,
+      error_code: null,
+      auto_check: false,
+    }
+  }
+
+  #unavailable(autoCheck: boolean): SystemUpdateStatus {
+    return {
+      status: "unavailable",
+      current_version: this.currentVersion,
+      latest_release: null,
+      checked_at: null,
+      error_code: null,
+      auto_check: autoCheck,
+    }
+  }
+
+  #reportedVersion(): string {
+    return /^v\d{1,6}\.\d{1,6}\.\d{1,6}$/u.test(this.currentVersion) &&
+      this.currentVersion !== "v0.0.0"
+      ? this.currentVersion
+      : "unknown"
   }
 
   async #readCache(): Promise<CachedUpdateCheck | null> {
@@ -243,15 +267,31 @@ export class SystemUpdateChecker {
   }
 }
 
-class GitHubReleaseError extends Error {
-  constructor(readonly code: SystemUpdateCheckErrorCode) {
-    super(code)
-    this.name = "GitHubReleaseError"
-  }
+function errorCodeForStatus(status: number): SystemUpdateCheckErrorCode {
+  if (status === 429) return "UPDATE_SERVICE_RATE_LIMITED"
+  if (status === 502) return "UPDATE_RESPONSE_INVALID"
+  return "UPDATE_SERVICE_UNAVAILABLE"
 }
 
-class InvalidGitHubReleaseError extends GitHubReleaseError {
-  constructor() {
-    super("GITHUB_RESPONSE_INVALID")
+function runtimeOs(): "linux" | "macos" | "unknown" {
+  return process.platform === "linux"
+    ? "linux"
+    : process.platform === "darwin"
+      ? "macos"
+      : "unknown"
+}
+
+function runtimeArch(): "amd64" | "arm64" | "unknown" {
+  return process.arch === "x64"
+    ? "amd64"
+    : process.arch === "arm64"
+      ? "arm64"
+      : "unknown"
+}
+
+class UpdateServiceError extends Error {
+  constructor(readonly code: SystemUpdateCheckErrorCode) {
+    super(code)
+    this.name = "UpdateServiceError"
   }
 }

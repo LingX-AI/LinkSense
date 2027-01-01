@@ -302,7 +302,9 @@ const AUDIT_METADATA_KEYS: Readonly<Record<string, readonly string[]>> = {
     "request_source",
   ],
   system_initialized: ["role", "initialized_at", "community_statistics_opt_in"],
+  // Retained so historical audit rows remain readable after the feature removal.
   community_statistics_updated: ["action", "enabled"],
+  system_update_settings_updated: ["auto_check"],
   user_admin_self_change_rejected: [
     "operation",
     "error_code",

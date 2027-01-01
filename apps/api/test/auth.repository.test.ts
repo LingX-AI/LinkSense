@@ -24,7 +24,6 @@ describe("PrismaAuthRepository transactions", () => {
     })
     const settingsJson = expect.objectContaining({
       system_initialized: true,
-      community_statistics: false,
       initial_setup_required: true,
       default_ai_harness: "codex",
       default_ai_harness_selection_required: false,
@@ -36,7 +35,7 @@ describe("PrismaAuthRepository transactions", () => {
     }))
   })
 
-  it("does not create a grant when the first administrator cannot be saved", async () => {
+  it("does not create settings when the first administrator cannot be saved", async () => {
     const user = persistedUser()
     const failure = new Error("Administrator write failed")
     const transaction = {
@@ -44,13 +43,11 @@ describe("PrismaAuthRepository transactions", () => {
       systemSetting: { findUnique: vi.fn(async () => null), upsert: vi.fn() },
       user: { count: vi.fn(async () => 0), create: vi.fn().mockRejectedValue(failure) },
     }
-    const telemetry = { initialDecision: vi.fn() }
-    const repository = new PrismaAuthRepository(prismaWithTransaction(transaction), telemetry)
+    const repository = new PrismaAuthRepository(prismaWithTransaction(transaction))
     await expect(repository.initializeAdmin({
       id: user.id, email: user.email, name: user.name, passwordHash: user.passwordHash,
-      telemetryOptIn: true, now: NOW, audit: {},
+      now: NOW, audit: {},
     })).rejects.toBe(failure)
-    expect(telemetry.initialDecision).not.toHaveBeenCalled()
     expect(transaction.systemSetting.upsert).not.toHaveBeenCalled()
   })
 
@@ -68,11 +65,9 @@ describe("PrismaAuthRepository transactions", () => {
       },
       auditLog: { create: vi.fn(async () => ({ id: "audit" })) },
     }
-    const telemetry = { initialDecision: vi.fn() }
-    const repository = new PrismaAuthRepository(prismaWithTransaction(transaction), telemetry)
+    const repository = new PrismaAuthRepository(prismaWithTransaction(transaction))
 
     const result = await repository.initializeAdmin({
-      telemetryOptIn: true,
       id: "00000000-0000-4000-8000-000000000001",
       email: "admin@example.com",
       name: "Admin",
@@ -82,7 +77,6 @@ describe("PrismaAuthRepository transactions", () => {
     })
 
     expect(result).toEqual({ status: "already_initialized" })
-    expect(telemetry.initialDecision).not.toHaveBeenCalled()
     expect(transaction.$executeRaw).toHaveBeenCalledTimes(2)
     expect(transaction.$executeRaw.mock.calls.flat(2).join(" ")).toContain("linksense-system-settings")
     expect(transaction.user.create).not.toHaveBeenCalled()

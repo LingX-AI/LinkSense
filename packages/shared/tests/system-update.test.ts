@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   releaseVersionSchema,
+  systemUpdateSettingsSchema,
   systemUpdateStatusSchema,
 } from "../src/system-update.js";
 
@@ -28,8 +29,22 @@ describe("system update contracts", () => {
         },
         checked_at: "2026-09-01T09:00:00.000Z",
         error_code: null,
+        auto_check: true,
       }).status,
     ).toBe("update_available");
+    expect(systemUpdateSettingsSchema.parse({ auto_check: false })).toEqual({
+      auto_check: false,
+    });
+    expect(
+      systemUpdateStatusSchema.safeParse({
+        status: "disabled",
+        current_version: "v0.1.1",
+        latest_release: null,
+        checked_at: null,
+        error_code: null,
+        auto_check: true,
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects a release URL outside the trusted GitHub host", () => {
@@ -46,6 +61,7 @@ describe("system update contracts", () => {
         },
         checked_at: "2026-09-01T09:00:00.000Z",
         error_code: null,
+        auto_check: true,
       }).success,
     ).toBe(false);
   });
