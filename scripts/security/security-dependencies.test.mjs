@@ -47,7 +47,8 @@ test("the accepted dependency advisory is limited to v0.3.13 and the recorded lo
 // GHSA-46jr-4wx8-v453, GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c,
 // GHSA-587h-7wmj-h5pm, GHSA-cg2g-xh64-v4q7, GHSA-mrv2-3pqr-j5jr,
 // GHSA-27r3-jxmh-p828, GHSA-xcx6-jx8p-x3h5, GHSA-xjj6-f33q-929c,
-// and GHSA-mrwp-f3q8-3g9p.
+// GHSA-mrwp-f3q8-3g9p, GHSA-2xrw-5p2q-h55j, GHSA-8862-65x6-997w,
+// and GHSA-25qv-j4h4-x525.
 // Check every resolution, including transitive copies.
 for (const [name, minimum] of [
   ["@xmldom/xmldom", "0.9.12"],
@@ -68,6 +69,8 @@ for (const [name, minimum] of [
   ["source-map-js", "1.2.2"],
   ["prosemirror-view", "1.42.3"],
   ["dompurify", "3.4.17"],
+  ["js-yaml", "4.3.3"],
+  ["ws", "8.23.4"],
 ]) {
   test(`the lockfile resolves ${name} only to security-patched versions`, () => {
     const versions = Object.keys(lockfile.packages)
@@ -85,6 +88,7 @@ for (const [name, minimum] of [
         "fast-uri": ">=3.1.7 <4.0.0 || >=4.1.4",
         "undici": ">=6.29.1 <7.0.0 || >=7.30.1 <8.0.0 || >=8.12.2",
         "body-parser": ">=1.20.9 <2.0.0 || >=2.4.0",
+        "ws": ">=7.5.16 <8.0.0 || >=8.23.4",
         "vite": ">=6.4.4 <7.0.0 || >=7.3.7 <8.0.0 || >=8.1.6 <8.2.0 || >=8.2.4 <8.3.0 || >=8.3.3",
       };
       const patched = name in patchedRanges
