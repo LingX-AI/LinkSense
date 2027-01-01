@@ -21,6 +21,8 @@ Run the workspace on your own infrastructure. Core includes tasks, applications,
 | Knowledge base documents and indexes | Object storage, document parsing, and retrieval services in Full | Which embedding, reranking, and image understanding models receive document excerpts, queries, or images |
 | Model input and tool results | Task execution environment, model gateway, and services receiving the requests | What each decision model, inference model, and external tool receives and retains |
 
+When automatic update checks are enabled, the server sends a random instance ID, current version, edition, runtime architecture, and operating system to the LinkSense update service to return the latest release and count instances without duplicates. Requests exclude accounts, tasks, files, and model settings. The service stores a keyed digest rather than the raw instance ID, never stores raw IP addresses, and deletes inactive instance records after 90 days. Disabling automatic checks stops automatic requests; an explicit manual check still sends one check.
+
 For ordinary tasks, the user’s Worker is the execution isolation boundary. Tasks owned by the same user can access that user’s shared files. Ordinary execution allows outbound internet access and runs commands without individual approval. Web pages, attachments, and tool results can contain instructions that mislead an agent. Limit available tools, credential privileges, and network access. See the [execution boundaries](../../.github/SECURITY.md).
 
 ## Layer 3 — Access by user
