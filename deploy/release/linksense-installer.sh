@@ -1444,9 +1444,16 @@ write_runtime_env() {
     ' "$INSTALL_DIR/.env" "$env_tmp" > "$env_tmp.merged"
     mv "$env_tmp.merged" "$env_tmp"
   fi
-  # Only persist the opt-out when requested so older repair parsers stay compatible.
-  if [ "${LINKSENSE_UPDATE_CHECK_DISABLED:-}" = true ] || [ "${REQUESTED_UPDATE_CHECK_DISABLED:-}" = true ]; then
-    printf '%s\n' "LINKSENSE_UPDATE_CHECK_DISABLED=true" >> "$env_tmp"
+  # The first install write precedes the download. Older releases reject unknown runtime keys.
+  if { [ "${LINKSENSE_UPDATE_CHECK_DISABLED:-}" = true ] || [ "${REQUESTED_UPDATE_CHECK_DISABLED:-}" = true ]; } &&
+     [ -f "$TMP_ROOT/resources/compose.common.yml" ]; then
+    if grep -Eq '^[[:space:]]+LINKSENSE_UPDATE_CHECK_DISABLED:' "$TMP_ROOT/resources/compose.common.yml"; then
+      printf '%s\n' "LINKSENSE_UPDATE_CHECK_DISABLED=true" >> "$env_tmp"
+    else
+      [ "$?" = 1 ] || host_fail invalid_config compose.common.yml
+      host_event warning update_checks_unsupported
+      host_text update_checks_unsupported >&2
+    fi
   fi
   if [ "${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" != 1 ] || [ "${TARGET_SUPPORTS_WORLD:-false}" != true ]; then
     # Repair reinstalls immutable legacy tools whose runtime parser rejects these keys.

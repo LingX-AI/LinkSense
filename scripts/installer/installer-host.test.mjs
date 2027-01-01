@@ -145,6 +145,8 @@ done`, { ...fixture, INSTALL_DIR: dir, EDITION: "core", STATE_DATA_VOLUMES: "" }
 test("a requested or saved opt-out disables update checks when rewriting the runtime environment", t => {
   const dir = directory(t)
   const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), readFileSync(new URL("../../deploy/release/compose.common.yml", import.meta.url)))
   const result = run(`
 ${fn("write_runtime_env")}
 ${fn("load_strict_env")}
@@ -159,8 +161,29 @@ for ACTION in repair upgrade convert; do
   REQUESTED_UPDATE_CHECK_DISABLED=false
   write_runtime_env
   grep -Fxq LINKSENSE_UPDATE_CHECK_DISABLED=true "$INSTALL_DIR/.env" || exit 12
-done`, { ...fixture, INSTALL_DIR: dir, EDITION: "core" })
+done`, { ...fixture, INSTALL_DIR: dir, TMP_ROOT: dir, EDITION: "core" })
   assert.equal(result.status, 0, result.stderr)
+})
+
+test("an unsupported release warns without adding update settings rejected by its installed CLI", t => {
+  const dir = directory(t)
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  api:\n    environment:\n      NODE_ENV: production\n")
+  const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  const result = run(`
+${["write_and_activate_runtime_env", "write_runtime_env", "load_strict_env"].map(fn).join("\n")}
+fail() { exit 23; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+exec 3>&1
+host_event warning unknown
+host_event warning update_checks_unsupported extra
+write_and_activate_runtime_env
+! grep -q '^LINKSENSE_UPDATE_CHECK_DISABLED=' "$INSTALL_DIR/.env"`, {
+    ...fixture, LINKSENSE_MANAGER_EVENTS: "1", INSTALL_DIR: dir, TMP_ROOT: dir, ACTION: "repair", EDITION: "core", RELEASE_VERSION: "v0.3.16", REQUESTED_UPDATE_CHECK_DISABLED: "true",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stderr, /LINKSENSE_UPDATE_CHECK_DISABLED/u)
+  assert.equal(result.stdout, "warning update_checks_unsupported\n")
 })
 
 test("an explicitly empty update check setting fails installer validation", () => {

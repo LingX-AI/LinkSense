@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import test from "node:test"
 import { stripVTControlCharacters } from "node:util"
@@ -104,6 +104,68 @@ test("parses only the bounded manager event protocol", () => {
   assert.equal(parseManagerEvent('{"status":"pending","credential":"secret"}'), undefined)
 })
 
+test("the update warning accepts only the fixed public code", () => {
+  assert.deepEqual(parseManagerEvent("warning update_checks_unsupported"), { type: "warning", code: "update_checks_unsupported" })
+  for (const line of ["warning unknown", "warning update_checks_unsupported extra", 'LINKSENSE_EVENT {"type":"warning","code":"update_checks_unsupported","message":"private"}']) {
+    assert.equal(parseManagerEvent(line), undefined)
+  }
+})
+
+const unsupportedRepair = String.raw`
+  const { embeddedScripts } = await import("./embedded-scripts.ts")
+  embeddedScripts["linksense-installer.sh"] = "echo private-marker >&2\necho 'warning update_checks_unsupported' >&3\n"
+  process.argv.push("manager.ts", "--lang", "en-US")
+`
+
+test("repair reports the unsupported setting in plain and JSON output without exposing stderr", () => {
+  for (const mode of ["--plain", "--json"]) {
+    const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", `
+      ${unsupportedRepair}
+      process.argv.push("${mode}", "--yes", "repair")
+      await import("./manager.ts")
+    `], { cwd: import.meta.dirname, encoding: "utf8", timeout: 10000 })
+    assert.equal(result.status, 0, result.stderr)
+    assert.doesNotMatch(result.stdout + result.stderr, /private-marker/u)
+    if (mode === "--plain") assert.equal(result.stderr.trim(), screenCopy("en-US").updateChecksUnsupported)
+    else {
+      const events = result.stdout.trim().split("\n").map(line => JSON.parse(line))
+      assert.deepEqual(events.map(event => event.type), ["start", "warning", "finish"])
+      assert.equal(events[1].code, "update_checks_unsupported")
+      assert.equal(events[2].ok, true)
+    }
+  }
+})
+
+test("interactive repair shows the unsupported setting on a narrow completion screen", { timeout: 10000 }, async ({ signal }) => {
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", String.raw`
+    ${unsupportedRepair}
+    embeddedScripts["linksense-cli.sh"] = "echo '{\"state\":\"retained\",\"edition\":\"core\",\"version\":\"v0.3.16\",\"http_port\":18081}'\n"
+    Object.assign(process, { getuid: () => 0 })
+    Object.assign(process.stdin, { isTTY: true, setRawMode() {} })
+    Object.assign(process.stdout, { isTTY: true, columns: 44, rows: 13 })
+    await import("./manager.ts")
+  `], {
+    cwd: import.meta.dirname, signal, stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, TERM: "xterm-256color", REDUCE_MOTION: "1" },
+  })
+  const exited = once(child, "close")
+  let output = ""
+  let opened = false
+  for await (const chunk of child.stdout.setEncoding("utf8")) {
+    output += chunk
+    if (!opened && output.includes(copyFor("en-US").actions.repair.label)) {
+      opened = true
+      child.stdin.write("\r\r")
+    }
+    if (output.includes("enter Return home") && !child.stdin.writableEnded) child.stdin.end("q")
+  }
+  assert.deepEqual(await exited, [0, null])
+  const visible = stripVTControlCharacters(output)
+  assert.ok(visible.includes("Operation complete"))
+  assert.ok(visible.replace(/\s+/gu, "").includes(screenCopy("en-US").updateChecksUnsupported.replace(/\s+/gu, "")))
+  assert.doesNotMatch(visible, /private-marker/u)
+})
+
 test("simulation creates a complete full-edition walkthrough without host access", () => {
   const events = simulationEvents("full")
   assert.equal(events.at(0)?.type, "stage")
@@ -132,6 +194,7 @@ test("interactive copy covers every supported locale and action", () => {
     assert.ok(screens.installed)
     assert.ok(screens.pending)
     assert.ok(screens.credentialHint)
+    assert.ok(screens.updateChecksUnsupported, locale)
     assert.ok(screens.diagnosticsSaved, locale)
     assert.ok(screens.languageTitle)
     const finish = simulationEvents("core", locale).at(-1)
@@ -151,6 +214,7 @@ printf '%s\\n' '{"status":"pending","credential":"${marker}"}'
 `
     for (const [script, expected] of [
       ["echo installed >&3", true],
+      ["echo 'warning update_checks_unsupported' >&3; echo installed >&3", true],
       ["echo 'already installed'", false],
       ["echo installed", false],
       ["echo 'installed extra' >&3", false],

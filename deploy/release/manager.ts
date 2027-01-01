@@ -65,6 +65,7 @@ interface State {
   upgrade?: Upgrade
   plan?: ReturnType<typeof approvedInstallation>
   diagnosticArchive?: string
+  updateChecksUnsupported?: boolean
   credential?: string
   credentialCopied: boolean
   copyRequested: boolean
@@ -284,6 +285,12 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
   const credentialLines = credential ? lines(credential, room) : []
   const credentialRows = credential ? credentialLines.length + 1 : 0
   const summaryRows = credentialRows + statusLines.length + addressLines.length
+  if (state.updateChecksUnsupported) {
+    if (credential) y = body.y
+    for (const line of wrap(screen.updateChecksUnsupported, room)) {
+      if (y + credentialRows < bodyEnd) write(line, danger)
+    }
+  }
   if (!credential || y + resultLines.length + Math.min(summaryRows, credentialRows + Number(installed) + addressLines.length) <= bodyEnd) {
     if (y < bodyEnd) text(frame, 2, y, "●", help ? danger : green)
     for (const line of resultLines) if (y < bodyEnd) text(frame, 4, y++, line, { ...white, bold: true })
@@ -293,7 +300,7 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
   }
   if (installed) {
     const identityLines = credential && y + summaryRows > bodyEnd ? wrap(identity, room) : statusLines
-    for (const line of identityLines) write(line, muted)
+    for (const line of identityLines) if (y + credentialRows < bodyEnd) write(line, muted)
     if (showAddress) {
       const available = Math.max(0, bodyEnd - y - credentialRows)
       const target = credential && addressLines.length > available ? wrap(state.address, room) : addressLines
@@ -832,6 +839,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     }
     if (result.code !== 0 || !state.ok) return showError(events)
     state.diagnosticArchive = events.find(event => event.type === "archive")?.archive
+    state.updateChecksUnsupported = events.some(event => event.type === "warning")
     state.purged = !!purge
     const overview = selected === "status" && events.length === 1 && events[0].type === "status" ? events[0] : undefined
     setHost(simulate ? simulatedHost(state.host, selected, state.edition, port, !!purge) : overview ?? await readOverview())
@@ -1046,6 +1054,7 @@ async function main() {
   const result = await runEngine({ ...parsed, action: parsed.action }, event => {
     if (event.type === "reason") reason = event.reason
     else if (event.type === "failure") { reportFailure(event.message); reason = undefined }
+    else if (event.type === "warning" && !parsed.json) console.error(screenCopy(locale).updateChecksUnsupported)
     else if (event.type !== "finish") report(publicEvent(event))
   })
   if (result.code !== 0 && !failed) reportFailure(failureDetails(result.events).code)

@@ -99,9 +99,15 @@ verified by its installation-specific labels. Unverified volumes are retained.
 Set `LINKSENSE_UPDATE_CHECK_DISABLED=true` in the installation `.env` and
 recreate API containers (`linksense stop && linksense start`) to block both
 checks. The current installer preserves a saved `true` during upgrade, repair
-and conversion. Passing `true` to the installer also overrides a saved `false`.
-Older launchers and upgrade scripts may omit this setting. Verify the installed
-`.env` before opening the web app after such an upgrade.
+and conversion. Passing `true` also overrides a saved `false` when the installer
+rewrites `.env`. A healthy same-version upgrade with no CPU mode change exits
+without rewriting it. Use the steps above to change an existing deployment.
+
+Releases whose Compose file lacks this setting (including v0.3.16) cannot
+apply or save it. The installer and manager warn when you request it for such
+a release. In JSON mode the manager emits a `warning` event with code
+`update_checks_unsupported`. Older launchers and upgrade scripts may omit the
+setting. Verify the installed `.env` before opening the web app after an upgrade.
 
 ## Simulation
 
