@@ -3031,6 +3031,7 @@ exec /usr/bin/sed "$@"
         assert.doesNotMatch(sudoLog, /private-proxy-value/u)
         assert.match(sudoLog, /LINKSENSE_INSTALL_DIR=/u)
         assert.doesNotMatch(sudoLog, /LINKSENSE_TELEMETRY/u)
+        assert.doesNotMatch(sudoLog, /LINKSENSE_UPDATE_CHECK_DISABLED=\s/u)
         assert.match(
           sudoLog,
           /LINKSENSE_RELEASE_BASE_URL=https:\/\/downloads\.example\/linksense-v0\.3\.0/u,

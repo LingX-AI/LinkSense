@@ -142,6 +142,34 @@ done`, { ...fixture, INSTALL_DIR: dir, EDITION: "core", STATE_DATA_VOLUMES: "" }
   assert.equal(result.status, 0, result.stderr)
 })
 
+test("a requested or saved opt-out disables update checks when rewriting the runtime environment", t => {
+  const dir = directory(t)
+  const fixture = Object.fromEntries([...fn("write_runtime_env").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  const result = run(`
+${fn("write_runtime_env")}
+${fn("load_strict_env")}
+fail() { exit 23; }
+for ACTION in repair upgrade convert; do
+  echo LINKSENSE_UPDATE_CHECK_DISABLED=false > "$INSTALL_DIR/.env"
+  load_strict_env "$INSTALL_DIR/.env" runtime
+  REQUESTED_UPDATE_CHECK_DISABLED=true
+  write_runtime_env
+  grep -Fxq LINKSENSE_UPDATE_CHECK_DISABLED=true "$INSTALL_DIR/.env" || exit 11
+  load_strict_env "$INSTALL_DIR/.env" runtime
+  REQUESTED_UPDATE_CHECK_DISABLED=false
+  write_runtime_env
+  grep -Fxq LINKSENSE_UPDATE_CHECK_DISABLED=true "$INSTALL_DIR/.env" || exit 12
+done`, { ...fixture, INSTALL_DIR: dir, EDITION: "core" })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+test("an explicitly empty update check setting fails installer validation", () => {
+  const result = spawnSync("/bin/sh", [path.join(import.meta.dirname, "../../deploy/release/linksense-installer.sh")], {
+    encoding: "utf8", env: { ...process.env, LINKSENSE_INSTALL_ACTION: "invalid", LINKSENSE_UPDATE_CHECK_DISABLED: "" },
+  })
+  assert.match(result.stderr, /\[LS_HOST_invalid_config\].*LINKSENSE_UPDATE_CHECK_DISABLED/u)
+})
+
 test("bootstrap diagnostics never remove a container inherited from the caller", t => {
   const dir = directory(t)
   const pending = path.join(dir, "install.pending")

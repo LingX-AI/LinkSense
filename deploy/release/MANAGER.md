@@ -80,30 +80,28 @@ network access or changes to the installation.
 
 ## Automatic update checks
 
-The installer does not enable a separate statistics flow. After initialization,
-administrators control automatic checks from **System update**. The setting is
-enabled by default; disabling it stops automatic requests to the LinkSense
-update service. Manual checks remain available.
+Administrators can turn off **Check for updates automatically** on **System
+update**. It defaults to on, including on upgrade. The administrator web app
+triggers automatic checks. Manual checks remain available and also count.
 
 Each check sends only the random deployment instance ID, version, edition,
 runtime architecture and operating system. The service returns the latest
-release and deduplicates deployments with a keyed digest. Automatic checks are
-disabled outside production and in CI or Vitest.
+release and deduplicates deployments with a keyed digest. Both kinds of checks
+are disabled outside production and in CI or Vitest.
 
 The release Compose stack and installer no longer create `LINKSENSE_TELEMETRY_*`
 settings or mount a statistics volume. Historical keys in an existing `.env` or
-checkpoint file are ignored and removed on upgrade. After upgrading, the next
-healthy `linksense start` or `linksense restart` on the new Compose stack
-deletes any leftover `linksense-telemetry` volume that is no longer mounted
-by a container and carries this installation's telemetry labels. A confirmed
-`linksense uninstall --purge` also removes it.
+checkpoint file are ignored and removed on upgrade. Starting and restarting
+leave old volumes untouched. A confirmed `linksense uninstall --purge` removes
+`linksense-telemetry` only if recorded in the installation inventory and
+verified by its installation-specific labels. Unverified volumes are retained.
 
 Set `LINKSENSE_UPDATE_CHECK_DISABLED=true` in the installation `.env` and
-recreate API containers (`linksense stop && linksense start`) to block update
-checks and version requests on the server. Upgrade, repair and conversion keep
-this value unless `LINKSENSE_UPDATE_CHECK_DISABLED=true` is explicitly passed
-to the installer. Update checks and development, test and CI runs never write
-to the production statistics service from non-production environments.
+recreate API containers (`linksense stop && linksense start`) to block both
+checks. The current installer preserves a saved `true` during upgrade, repair
+and conversion. Passing `true` to the installer also overrides a saved `false`.
+Older launchers and upgrade scripts may omit this setting. Verify the installed
+`.env` before opening the web app after such an upgrade.
 
 ## Simulation
 
