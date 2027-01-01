@@ -2612,9 +2612,8 @@ write_success_state() {
   if [ "$EDITION" = core ] && [ "$ACTION" != install ]; then
     for volume in $(recorded_full_volumes); do volumes_csv="$volumes_csv,$volume"; done
   fi
-  legacy_volumes=$(docker volume ls --format '{{.Name}}') || legacy_volumes=
-  if printf '%s\n' "$legacy_volumes" | grep -Fxq linksense-telemetry; then
-    volumes_csv="$volumes_csv,linksense-telemetry"
+  if [ "$ACTION" != install ]; then
+    case "${STATE_DATA_VOLUMES:-}" in *,linksense-telemetry) volumes_csv="$volumes_csv,linksense-telemetry" ;; esac
   fi
   networks_csv=
   for network in $(required_networks); do

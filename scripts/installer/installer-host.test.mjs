@@ -116,51 +116,29 @@ owner=$(host_installation_id other)
 ! check false || exit 13
 ! check true || exit 14
 owner=legacy
-check false || exit 14
+! check false || exit 15
+! check true || exit 16
 owner=$(host_installation_id installed)
 check true`, { INSTALL_DIR: dir })
   assert.equal(result.status, 0, result.stderr)
 })
 
-test("CLI removes only unmounted telemetry volumes after a Compose upgrade", t => {
+test("install state only carries forward previously recorded telemetry volumes", t => {
   const dir = directory(t)
-  const cliSource = readFileSync(path.join(process.cwd(), "deploy/release/linksense-cli.sh"), "utf8")
-  const cleaner = cliSource.match(/^remove_obsolete_telemetry_volume\(\) \{[\s\S]*?^\}/mu)[0]
-  mkdirSync(path.join(dir, "state"), { recursive: true })
-  writeFileSync(path.join(dir, ".env"), "")
-  writeFileSync(path.join(dir, "install-state.env"), "STATE_DATA_VOLUMES=linksense-postgres,linksense-telemetry\n", { mode: 0o600 })
-  writeFileSync(path.join(dir, "compose.common.yml"), "services:\n")
+  const fixture = Object.fromEntries([...fn("write_success_state").matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
   const result = run(`
-telemetry_volume=true
-STATE_FILE=${path.join(dir, "install-state.env")}
-INSTALL_DIR=${path.join(dir)}
-legacy_telemetry=false
-installed_at=2026-12-04T00:00:00Z
-${cleaner}
-check_volume_ownership() { [ "$ALLOW_LABEL" = ok ]; }
-ALLOW_LABEL=no
-removed=0
-docker() {
-  case "$1" in
-    ps) [ "\${BUSY:-no}" = no ] || echo container-id ;;
-    volume) case "$2" in rm) removed=$((removed + 1)) ;; esac ;;
-  esac
-}
-remove_obsolete_telemetry_volume
-[ "$removed" = 0 ] || exit 11
-ALLOW_LABEL=ok
-BUSY=yes
-remove_obsolete_telemetry_volume
-[ "$removed" = 0 ] || exit 12
-BUSY=no
-remove_obsolete_telemetry_volume
-[ "$removed" = 1 ] || exit 13
-grep -q '^STATE_DATA_VOLUMES=linksense-postgres$' "$STATE_FILE" || exit 14
-echo '  telemetry-data:' >> "$INSTALL_DIR/compose.common.yml"
-telemetry_volume=true
-remove_obsolete_telemetry_volume
-[ "$removed" = 1 ] || exit 15
-`, { INSTALL_DIR: dir })
+${["write_success_state", "required_volumes", "common_data_volumes", "full_data_volumes", "recorded_full_volumes", "full_volume_was_installed", "required_networks"].map(fn).join("\n")}
+docker() { echo linksense-telemetry; }
+for ACTION in install repair upgrade convert; do
+  write_success_state installed
+  ! grep -q telemetry "$INSTALL_DIR/install-state.env" || exit 11
+done
+STATE_DATA_VOLUMES=linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups,linksense-telemetry
+docker() { return 1; }
+for ACTION in repair upgrade convert; do
+  write_success_state installed
+  grep -Fxq "STATE_DATA_VOLUMES=$STATE_DATA_VOLUMES" "$INSTALL_DIR/install-state.env" || exit 12
+done`, { ...fixture, INSTALL_DIR: dir, EDITION: "core", STATE_DATA_VOLUMES: "" })
   assert.equal(result.status, 0, result.stderr)
 })
 

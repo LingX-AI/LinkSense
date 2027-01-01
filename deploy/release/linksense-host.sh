@@ -1757,11 +1757,8 @@ host_check_data_volume() {
   host_volume_labels=${host_volume_record#*:*:*:}
   if [ "$host_volume_role" = telemetry ]; then
     host_volume_owner=$(host_installation_id "$2") || return 1
-    case "$host_volume_labels" in
-      "linksense-production:critical:telemetry:legacy:linksense:telemetry-data"|\
-      "linksense-production:critical:telemetry:$host_volume_owner:linksense:telemetry-data") return 0 ;;
-      *) return 1 ;;
-    esac
+    [ "$host_volume_labels" = "linksense-production:critical:telemetry:$host_volume_owner:linksense:telemetry-data" ]
+    return
   fi
   # Legacy data volumes lack labels. Permit them only with trusted prior state.
   if [ "$3" = true ]; then
