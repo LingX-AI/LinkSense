@@ -35,13 +35,11 @@ export function errorDetails(code: ErrorCode, locale: Locale) {
 export function normalizeError(error: unknown): AppError {
   if (error instanceof AppError) return error
   if (error instanceof ZodError) return new AppError("VALIDATION_ERROR")
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === "FST_ERR_CTP_BODY_TOO_LARGE"
-  ) {
-    return new AppError("VALIDATION_ERROR", undefined, 413)
+  if (typeof error === "object" && error !== null && "code" in error) {
+    if (error.code === "FST_ERR_CTP_EMPTY_JSON_BODY") return new AppError("VALIDATION_ERROR")
+    if (error.code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+      return new AppError("VALIDATION_ERROR", undefined, 413)
+    }
   }
   return new AppError("INTERNAL_ERROR")
 }
