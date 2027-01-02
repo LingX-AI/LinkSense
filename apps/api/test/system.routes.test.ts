@@ -3,6 +3,7 @@ import Fastify, { type FastifyRequest } from "fastify"
 import { describe, expect, it, vi } from "vitest"
 
 import { AppError, errorDetails, normalizeError } from "../src/lib/errors.js"
+import { sendAppError } from "../src/lib/http.js"
 import { adminSystemRoutes, systemRoutes } from "../src/modules/system/routes.js"
 import type { AppServices } from "../src/services.js"
 
@@ -213,6 +214,31 @@ describe("admin system routes", () => {
     expect(disabledResponse.statusCode).toBe(200)
     expect(getStatus).toHaveBeenNthCalledWith(3, false, false)
     await app.close()
+  })
+
+  it("returns a validation error before checking for updates when the JSON body is empty", async () => {
+    const getStatus = vi.fn()
+    const app = Fastify()
+    app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error))
+    app.decorate("requireAdmin", async () => { throw new AppError("AUTH_REQUIRED") })
+    await app.register(adminSystemRoutes, {
+      prefix: "/api/v1/admin",
+      services: { systemUpdate: { getStatus } } as unknown as AppServices,
+    })
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/admin/system-update/check",
+        headers: { "content-type": "application/json" },
+        payload: "",
+      })
+      expect(response.statusCode).toBe(400)
+      expect(response.json()).toMatchObject({ success: false, error_code: "VALIDATION_ERROR" })
+      expect(getStatus).not.toHaveBeenCalled()
+    } finally {
+      await app.close()
+    }
   })
 
   it("rejects update checks before calling the service when admin access is denied", async () => {
